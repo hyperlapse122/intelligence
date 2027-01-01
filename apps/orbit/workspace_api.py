@@ -99,6 +99,10 @@ def dispatch(app, body):
         import personal_insights
 
         return personal_insights.dispatch(app, team, body)
+    if action == "team_insights":
+        import team_insights
+
+        return team_insights.dispatch(app, team, body)
     if action == "hybrid":
         return continuity.search(app, team, body["query"])
     if action == "search":

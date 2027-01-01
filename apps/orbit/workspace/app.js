@@ -13,6 +13,7 @@ const esc = (s) =>
       ],
   );
 const icons = {
+  team_insights: "M3 3h6v6H3zM15 3h6v6h-6zM9 16h6v5H9zM6 9v4h12V9M12 13v3",
   personal_insights: "M12 21C-9 7 7 0 12 7C17 0 33 7 12 21Z",
   autonomy: "M12 2v4M4 6h16v14H4zM8 11h1M15 11h1M8 16h8",
   conversation: "M3 3h18v13H9l-6 5zM7 8h10M7 12h6",
@@ -31,13 +32,14 @@ const icons = {
 const icon = (k) =>
   `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
 const pages = {
-  personal_insights: "생활 기록",
-  autonomy: "자율 연구",
-  conversation: "대화와 자료 추가",
   search: "지식 검색",
+  conversation: "대화와 자료 추가",
   graph: "관계 그래프",
+  team_insights: "팀 인사이트",
   life: "내 일정",
+  personal_insights: "생활 기록",
   goals: "워크플로 스튜디오",
+  autonomy: "자율 연구",
   pending: "승인 요청",
   policy: "기능 권한",
   audit: "활동 기록",
@@ -163,6 +165,7 @@ function shell() {
   $("#logout").hidden = false;
   $("nav").innerHTML = Object.keys(pages)
     .filter((k) => k !== "personal_insights" || !team)
+    .filter((k) => k !== "team_insights" || team)
     .filter((k) => k !== "admin" || (state.admin && !team))
     .filter((k) => !team || !["life", "pending"].includes(k))
     .map((k) => {
@@ -211,7 +214,7 @@ async function go(key, message = "") {
     timer = setTimeout(() => watch(epoch), 1500);
     main.innerHTML = `<h1>${pages[key]}</h1><div id="view"></div>`;
     main.focus({ preventScroll: true });
-    await { search, personal_insights, autonomy, conversation, graph, life, goals, pending, policy, audit, admin }[key]();
+    await { search, team_insights, personal_insights, autonomy, conversation, graph, life, goals, pending, policy, audit, admin }[key]();
     announce(message);
   });
 }
