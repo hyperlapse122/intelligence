@@ -140,6 +140,8 @@ internal class Orbit(
                         scope.put("conflict_revision", scope.getString("revision"))
                         save(root)
                     }
+                    // Draft conflicts do not extend access to cached documents.
+                    if (e.status in setOf(400, 403, 409)) refreshCorpus(root, team, scope)
                     throw e
                 }
             }
