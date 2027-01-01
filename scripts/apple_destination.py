@@ -42,7 +42,16 @@ def main():
     for developer in dict.fromkeys(developer_dirs()):
         print(f"Checking {developer}", flush=True)
         env = dict(os.environ, DEVELOPER_DIR=str(developer))
-        subprocess.run(["xcodebuild", "-version"], check=False, env=env)
+        version = subprocess.run(
+            ["xcodebuild", "-version"],
+            check=False,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        print(version.stdout, flush=True)
+        if version.returncode or not re.match(r"Xcode 27(?:\.|\s|$)", version.stdout):
+            continue
         # CoreSimulator may still be registering runtimes on the first query.
         for _ in range(2):
             result = subprocess.run(
