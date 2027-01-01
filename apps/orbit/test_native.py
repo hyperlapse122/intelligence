@@ -188,6 +188,17 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(listing["items"], [item])
         generation = listing["generations"]["health:mass"]
         self.assertEqual(generation, 1)
+        changed = item | {"value": 65}
+        call(phone, "save", record=changed, expected=item, status=409)
+        self.assertEqual(call(tablet, "list")["items"], [item])
+        for _ in range(2):
+            self.assertEqual(
+                call(
+                    tablet, "save", record=changed, expected=item, generation=generation
+                ),
+                changed,
+            )
+        deletion["expected"] = changed
         self.assertTrue(
             call(tablet, "delete", generation=generation, **deletion)["deleted"]
         )

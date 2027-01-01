@@ -99,7 +99,7 @@ struct InsightPanel: View {
         }
         .sheet(item:$editing) { form in
             RecordEditor(form:form,habits:rows.filter { $0["kind"] as? String == "habit" }) { record in
-                send("save",["record":record,"expected":form.record.isEmpty ? NSNull() as Any : form.record]) { saved in
+                send("save",["record":record,"generation":form.generation,"expected":form.record.isEmpty ? NSNull() as Any : form.record]) { saved in
                     editing = nil
                     rows.removeAll { $0["id"] as? String == saved["id"] as? String && $0["kind"] as? String == saved["kind"] as? String }
                     rows.append(saved)
@@ -274,14 +274,14 @@ struct InsightPanel: View {
         }
         #endif
         Section("개인 기록") {
-            Button("새 기록 추가") { editing = RecordForm(record:[:]) }
+            Button("새 기록 추가") { editing = RecordForm(record:[:], generation:0) }
             ForEach(rows.indices,id: \.self) { i in
                 let row = rows[i]
                 let kind = row["kind"] as? String ?? ""
                 let id = row["id"] as? String ?? ""
                 DisclosureGroup((labels[kind] ?? kind) + " · " + (row["name"] as? String ?? row["date"] as? String ?? row["location"] as? String ?? "")) {
                     Text(details(row.filter { $0.key != "kind" })).textSelection(.enabled)
-                    Button("수정") { editing = RecordForm(record:row) }
+                    Button("수정") { editing = RecordForm(record:row, generation:generations["\(kind):\(id)"] ?? 0) }
                     if kind == "goal" {
                         DatePicker("제안할 날짜와 시간",selection:$day)
                         Stepper("\(duration)분",value:$duration,in:1...1440)
@@ -320,6 +320,7 @@ struct InsightPanel: View {
 private struct RecordForm: Identifiable {
     let id = requestID()
     let record: Object
+    let generation: Int
 }
 
 private struct RecordEditor: View {
