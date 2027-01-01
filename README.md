@@ -15,10 +15,14 @@ cargo fmt --all -- --check
 python3 scripts/check-workspace.py
 python3 scripts/test-workspace.py
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
+cargo test --workspace --all-features --locked
 ```
 
-Pull requests and pushes to main run these checks on Ubuntu. Use
+Pull requests and pushes to main run these checks on Ubuntu with both
+default features and all features enabled. Keep `--cap-lints` out of the
+workspace Cargo configuration so it cannot weaken inherited lints. Use
 `cargo fmt --all` to correct formatting. If a manifest change makes the lockfile
 stale, run `cargo check --workspace`, review the root Cargo.lock diff and commit
 it with the manifest. Fix any Clippy diagnostic or failing test before pushing.
