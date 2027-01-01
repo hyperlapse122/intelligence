@@ -234,6 +234,11 @@ class PersonalInsightsTests(unittest.TestCase):
                 continue
             saved = self.call("import_health", **args)
             self.assertEqual(saved, self.call("import_health", **args))
+            with self.assertRaises(FileExistsError):
+                self.call(
+                    "import_health",
+                    **(args | {"keep_separate": not args["keep_separate"]}),
+                )
             self.assertNotIn("legacy_id", saved["items"][0])
             rows = self.call("list", kind="health")["items"]
             self.assertEqual(old in rows, key == "separate")
