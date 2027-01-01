@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
     private val model: OrbitModel by viewModels()
-    private var widgetRoute by mutableStateOf<Pair<Int, Int>?>(null)
+    private var widgetRoute by mutableStateOf<Int?>(null)
 
     private fun openIntent(intent: Intent) {
         if (intent.action == Intent.ACTION_SEND) {
@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
             if (uri != null) model.selectCapture(uri, fromShare = true)
             else intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { model.shareText(it.toString()) }
         } else if (intent.hasExtra("page")) {
-            widgetRoute = (widgetRoute?.first ?: 0) + 1 to intent.getIntExtra("page", 0).coerceIn(0, 3)
+            widgetRoute = intent.getIntExtra("page", 0).coerceIn(0, 3)
         }
     }
 
@@ -68,11 +68,13 @@ class MainActivity : ComponentActivity() {
                             !model.ready -> CircularProgressIndicator()
                             model.person.isEmpty() -> Pairing(model)
                             else -> {
-                                LaunchedEffect(model.pendingShare, model.team, model.busy) {
-                                    if (model.pendingShare && model.team.isNotEmpty() && !model.busy)
+                                LaunchedEffect(model.pendingShare, widgetRoute, model.team, model.busy) {
+                                    if ((model.pendingShare || widgetRoute != null) && model.team.isNotEmpty() && !model.busy)
                                         model.select("")
                                 }
-                                key(model.person, model.team) { Workspace(model, widgetRoute) }
+                                key(model.person, model.team) {
+                                    Workspace(model, widgetRoute) { widgetRoute = null }
+                                }
                             }
                         }
                     }
@@ -123,7 +125,7 @@ private enum class Destination(val label: String) {
     Chat("대화"), Graph("관계"), Activity("활동"), Capture("자료 추가"), Admin("관리"),
 }
 
-@Composable private fun Workspace(m: OrbitModel, route: Pair<Int, Int>?) {
+@Composable private fun Workspace(m: OrbitModel, route: Int?, routed: () -> Unit) {
     val personal = m.team.isEmpty()
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -141,7 +143,10 @@ private enum class Destination(val label: String) {
         if (personal && m.scope.optBoolean("admin")) add(Destination.Admin)
     }
     LaunchedEffect(route) {
-        if (personal && route != null) page = Destination.entries[route.second]
+        if (personal && route != null) {
+            page = Destination.entries[route]
+            routed()
+        }
     }
     LaunchedEffect(m.pendingShare) {
         if (personal && m.pendingShare) {

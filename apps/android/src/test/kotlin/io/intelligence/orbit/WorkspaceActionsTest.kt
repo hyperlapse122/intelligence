@@ -32,6 +32,7 @@ class WorkspaceActionsTest {
         assertFalse(empty.tooLarge)
         val text = CaptureFile.sharedText("자료")
         assertFalse(text.requiresDescription)
+        assertTrue(CaptureFile.sharedText("  \n").requiresDescription)
         assertArrayEquals("자료".toByteArray(), Base64.getDecoder().decode(text.arguments(requestID(), "").getString("data")))
     }
 

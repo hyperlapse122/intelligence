@@ -93,7 +93,8 @@ internal const val CAPTURE_DESCRIPTION_LIMIT = 2048
 internal class InvalidCapture(val tooLarge: Boolean = false) : IllegalArgumentException()
 
 internal class CaptureFile private constructor(val name: String, val mime: String, private val bytes: ByteArray) {
-    val requiresDescription: Boolean get() = !mime.startsWith("text/")
+    val requiresDescription: Boolean =
+        !mime.startsWith("text/") || bytes.toString(Charsets.UTF_8).take(CAPTURE_DESCRIPTION_LIMIT).isBlank()
 
     fun arguments(requestId: String, description: String): Obj {
         val note = description.trim()
