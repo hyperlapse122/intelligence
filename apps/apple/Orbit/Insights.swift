@@ -153,18 +153,24 @@ struct InsightPanel: View {
         }
         if let id = selected["id"] as? String {
             let status = selected["status"] as? String ?? ""
+            let revise = canReviseResearch(selected)
             Section(selected["query"] as? String ?? "조사 내용") {
                 LabeledContent("상태",value:labels[status] ?? status)
                 LabeledContent("사용량",value:"\(selected["spent"] as? Int ?? 0) / \(selected["budget"] as? Int ?? 0)")
                 if let end = selected["deadline"] as? Double { LabeledContent("마감",value:Date(timeIntervalSince1970:end).formatted()) }
-                if selected["stale"] as? Bool == true { Text("근거가 변경됐습니다. 계획을 다시 세워 주세요.") }
+                if selected["stale"] as? Bool == true { Text(revise ? "근거가 변경됐습니다. 계획을 다시 세워 주세요." : "근거가 변경되어 이전 결과를 숨겼습니다.") }
                 if status == "ready", selected["stale"] as? Bool != true { Button("한 단계 실행") { goal("run",["id":id]) } }
                 if ["ready","running"].contains(status) { Button("일시 정지") { goal("pause",["id":id]) } }
                 if status == "paused", selected["stale"] as? Bool != true { Button("계속하기") { goal("resume",["id":id]) } }
-                if status != "cancelled" {
+                if revise {
                     Button("계획 다시 세우기") { goal("replan",["id":id]) }
-                    TextField("계획에 반영할 의견",text:$feedback,axis:.vertical)
-                    Button("의견 반영하기") { goal("feedback",["id":id,"text":feedback]) }.disabled(feedback.isEmpty)
+                    if (store.snapshot?["features"] as? [String] ?? []).contains("feedback") {
+                        TextField("계획에 반영할 의견",text:$feedback,axis:.vertical)
+                        Button("의견 반영하기") { goal("feedback",["id":id,"text":feedback]) }
+                            .disabled(feedback.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                if status != "cancelled" {
                     Button("조사 취소",role:.destructive) { cancel = true }
                         .confirmationDialog("조사 단계와 결과, 의견, 추천을 모두 삭제할까요?",isPresented:$cancel,titleVisibility:.visible) {
                             Button("조사 취소",role:.destructive) { goal("cancel",["id":id]) }

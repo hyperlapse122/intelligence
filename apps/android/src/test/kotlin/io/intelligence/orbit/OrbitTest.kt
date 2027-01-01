@@ -125,6 +125,29 @@ class OrbitTest {
         assertEquals(3, current().eventLimit())
     }
 
+    @Test fun directActionsRefreshLiveStateAfterOnlineOnlyPreflight() {
+        offlineSeconds = 0
+        for (action in listOf("decide", "run")) {
+            var applied = false
+            val client = Orbit(vault, { url, body, token ->
+                if (body.getString("action") == action) {
+                    applied = true
+                    obj("ok" to true)
+                } else server(url, body, token).also {
+                    if (!applied) it.put("pending", JSONArray().put(obj("id" to "pending")))
+                }
+            }) {}
+            val root = initial()
+            val scope = root.child("scopes").child("")
+            client.delta(root, "", scope)
+            assertEquals(1, scope.list("pending").length())
+            client.call(root, "", action)
+            client.sync(root, "", preflight = true, remoteAction = action)
+            assertEquals(0, scope.getJSONArray("pending").length())
+            assertFalse(current().has("pending"))
+        }
+    }
+
     @Test fun onlineOnlyRetryReusesReceiptAfterLostResponse() {
         offlineSeconds = 0
         val requests = mutableListOf<String>()

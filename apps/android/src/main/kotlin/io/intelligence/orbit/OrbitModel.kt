@@ -99,6 +99,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     private fun perform(
         refresh: Boolean = true,
         onlineAccess: Boolean = refresh,
+        remoteAction: String? = null,
         onSynced: () -> Unit = {},
         onComplete: () -> Unit = {},
         onRejected: (Int) -> Unit = {},
@@ -121,7 +122,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
                     try {
                         if (preflight) delta(root, activeTeam, current)
                         action(root, current)
-                        if (refresh) sync(root, activeTeam, loadDelta = !preflight)
+                        if (refresh) sync(root, activeTeam, preflight, remoteAction)
                         live = current
                     } catch (e: Rejected) {
                         if (e.retainLiveScope) live = current
@@ -192,6 +193,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     }
     fun request(action: String, args: Obj) = perform(
         refresh = action !in listOf("search", "hybrid", "result"), onlineAccess = true,
+        remoteAction = action,
     ) { root, state ->
         val result = try {
             call(root, team, action, args)
