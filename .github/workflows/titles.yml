@@ -20,24 +20,16 @@ jobs:
     steps:
       - id: validate
         name: Validate Conventional Commits title
-        shell: python
-        run: |
-          import json
-          import os
-          import re
-
-          with open(os.environ["GITHUB_EVENT_PATH"]) as file:
-              event = json.load(file)
-          title = (event.get("pull_request") or event["issue"])["title"]
-          pattern = (
-              r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)"
-              r"(?:\([^()\s]+\))?!?: \S[^\r\n]*"
-          )
-          if not re.fullmatch(pattern, title):
-              if "pull_request" in event:
-                  raise SystemExit("Use type(scope): description, e.g. fix(api): handle empty responses")
-              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                  print("normalize=true", file=output)
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const {pull_request, issue} = context.payload
+            const title = (pull_request ?? issue).title
+            const pattern = /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\s]+\))?!?: \S[^\r\n]*$/u
+            if (!pattern.test(title)) {
+              if (pull_request) core.setFailed("Use type(scope): description, e.g. fix(api): handle empty responses")
+              else core.setOutput("normalize", "true")
+            }
 
   normalize-issue:
     needs: title

@@ -1,0 +1,37 @@
+services:
+  native:
+    build:
+      context: ../..
+      dockerfile: deploy/native/Dockerfile
+    environment:
+      DATABASE_URL: postgres://intelligence:intelligence-local@db:5432/intelligence
+      INTELLIGENCE_TENANT_TOKENS: ${INTELLIGENCE_TENANT_TOKENS:?Set tenant bearer tokens}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:?Set the OpenAI-compatible base URL}
+      MODEL_ROUTES: ${MODEL_ROUTES:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:?Set the chat model}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:?Set the embedding model}
+      AI_GATEWAY_TOKEN: ${AI_GATEWAY_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      INTELLIGENCE_BROWSE_HOSTS: ${INTELLIGENCE_BROWSE_HOSTS:-}
+    ports:
+      - 127.0.0.1:8080:8080
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_USER: intelligence
+      POSTGRES_PASSWORD: intelligence-local
+      POSTGRES_DB: intelligence
+    volumes:
+      - state:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "intelligence", "-d", "intelligence"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  state:

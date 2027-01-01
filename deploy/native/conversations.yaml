@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: intelligence-conversations
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: intelligence-conversations
+  template:
+    metadata:
+      labels:
+        app: intelligence-conversations
+    spec:
+      runtimeClassName: gvisor
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: jobs
+          image: intelligence-jobs:local
+          env:
+            - name: JOB_MODE
+              value: conversations
+          envFrom:
+            - secretRef:
+                name: intelligence-conversations
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

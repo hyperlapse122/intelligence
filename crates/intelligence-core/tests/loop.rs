@@ -1,0 +1,283 @@
+use intelligence_core::{Command, Effect, Run, Status};
+use serde_json::{Value, json};
+
+fn model(message: Value) -> Command {
+    Command::Model {
+        response: json!({"choices":[{"message":message}],"usage":{"total_tokens":17}}),
+    }
+}
+
+fn call(id: &str, name: &str, args: Value) -> Value {
+    json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
+}
+
+#[test]
+fn resume_approved_write_and_delegate() {
+    let mut run = Run::new("save and analyze".into()).unwrap();
+    run.apply(model(json!({"tool_calls":[
+        call("a","memory_put",json!({"key":"memo","value":"hello"})),
+        call("b","delegate",json!({"goal":"translate hello"}))
+    ]})))
+    .unwrap();
+    assert!(run.effect().is_none());
+    assert!(
+        run.apply(Command::Tool {
+            output: "forged".into()
+        })
+        .is_err()
+    );
+    run.apply(Command::Approve).unwrap();
+    let Some(Effect::Tool { key, .. }) = run.effect() else {
+        panic!()
+    };
+    run.apply(Command::Fail {
+        error: "timeout".into(),
+    })
+    .unwrap();
+    let mut run: Run = serde_json::from_value(json!(run)).unwrap();
+    run.apply(Command::Retry).unwrap();
+    assert!(matches!(run.effect(),Some(Effect::Tool{key:again,..}) if again==key));
+    run.apply(Command::Tool {
+        output: "saved".into(),
+    })
+    .unwrap();
+    let Some(Effect::Model { body }) = run.effect() else {
+        panic!()
+    };
+    assert_eq!(
+        body["messages"],
+        json!([{"role":"user","content":"translate hello"}])
+    );
+    run.apply(model(json!({"content":"안녕"}))).unwrap();
+    let Some(Effect::Model { body }) = run.effect() else {
+        panic!()
+    };
+    assert_eq!(body["messages"][3]["content"], "saved");
+    assert_eq!(body["messages"][4]["content"], "안녕");
+    run.apply(model(json!({"content":"done"}))).unwrap();
+    assert!(matches!(&run.status,Status::Completed(s) if s=="done"));
+    assert_eq!(run.tokens, 51);
+    assert!(run.apply(Command::Cancel).is_err());
+}
+
+#[test]
+fn reject_invalid_batch_atomically() {
+    let mut run = Run::new("read".into()).unwrap();
+    let before = json!(run);
+    let read = call("1", "memory_get", json!({"key":"x"}));
+    for other in [
+        read.clone(),
+        call("2", "unknown", json!({})),
+        call("2", "memory_get", json!({"key":1})),
+    ] {
+        assert!(
+            run.apply(model(json!({"tool_calls":[read,other]})))
+                .is_err()
+        );
+        assert_eq!(json!(run), before);
+    }
+    run.apply(Command::Cancel).unwrap();
+    assert!(run.effect().is_none());
+    assert!(run.apply(Command::Retry).is_err());
+}
+
+#[test]
+fn enforce_budget_before_side_effect() {
+    let mut run = Run::new("read".into()).unwrap();
+    run.apply(Command::Model{response:json!({"usage":{"total_tokens":100000},"choices":[{"message":{"tool_calls":[call("1","memory_get",json!({"key":"x"}))]}}]})}).unwrap();
+    assert!(matches!(run.status, Status::Exhausted));
+    assert!(run.effect().is_none());
+}
+
+#[test]
+fn compaction_preserves_goal_and_whole_call_groups() {
+    let mut run = Run::new("collect".into()).unwrap();
+    for i in 0..24 {
+        run.apply(model(
+            json!({"tool_calls":[call(&format!("id{i}"),"memory_get",json!({"key":"a"}))]}),
+        ))
+        .unwrap();
+        run.apply(Command::Tool {
+            output: "x".repeat(8192),
+        })
+        .unwrap();
+    }
+    assert!(run.omitted_messages > 0);
+    let Some(Effect::Model { body }) = run.effect() else {
+        panic!()
+    };
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages[1]["content"], "collect");
+    for group in messages[2..].chunks(2) {
+        assert_eq!(group[0]["tool_calls"][0]["id"], group[1]["tool_call_id"]);
+    }
+    assert_eq!(messages.last().unwrap()["tool_call_id"], "id23");
+}
+
+#[test]
+fn external_dispatch_is_claimed_once_and_never_automatically_retried() {
+    let mut run = Run::new("report".into()).unwrap();
+    run.apply(model(json!({"tool_calls":[call("a","github_issue",json!({"title":"title","body":"description"}))]}))).unwrap();
+    assert!(matches!(run.status, Status::Approval));
+    let mut rejected = run.clone();
+    rejected.apply(Command::Reject).unwrap();
+    assert!(matches!(rejected.effect(), Some(Effect::Model { .. })));
+    run.apply(Command::Approve).unwrap();
+    let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
+    assert!(matches!(restored.status, Status::External));
+    assert!(restored.effect().is_none());
+    assert!(restored.apply(Command::Retry).is_err());
+    assert!(restored.apply(Command::Approve).is_err());
+    let receipt = Command::Receipt {
+        output: "created".into(),
+    };
+    restored.apply(receipt.clone()).unwrap();
+    assert!(restored.apply(receipt).is_err());
+    assert!(matches!(restored.effect(), Some(Effect::Model { .. })));
+}
+
+#[test]
+fn manual_compaction_keeps_latest_group_and_refuses_pending_work() {
+    let mut run = Run::new("collect".into()).unwrap();
+    for id in ["first", "second"] {
+        run.apply(model(
+            json!({"tool_calls":[call(id,"memory_get",json!({"key":"note"}))]}),
+        ))
+        .unwrap();
+        assert!(run.apply(Command::Compact).is_err());
+        run.apply(Command::Tool {
+            output: "data".into(),
+        })
+        .unwrap();
+    }
+    run.apply(Command::Compact).unwrap();
+    assert_eq!(run.omitted_messages, 2);
+    assert_eq!(json!(run)["messages"][3]["tool_call_id"], "second");
+    assert!(run.apply(Command::Compact).is_err());
+}
+
+#[test]
+fn catalog_pins_delegates_and_rejects_changed_permissions() {
+    use intelligence_core::routing::Catalog;
+    let entry = json!({"alias":"analysis","tenants":["demo"],
+        "primary":{"model":"main","fallback":"backup","max_tokens":512},
+        "delegate":{"model":"small","max_tokens":128}});
+    let load = |value: Value| Catalog::load(Some(&value.to_string()), "unused".into(), None);
+    let catalog = load(json!([entry])).unwrap();
+    assert!(load(json!([entry, entry])).is_err());
+    assert!(catalog.select("other", Some("analysis")).is_none());
+    assert!(catalog.select("demo", None).is_none());
+    let mut run = Run::new("collect".into()).unwrap();
+    run.route = catalog.select("demo", Some("analysis"));
+    assert_eq!(run.target().unwrap().fallback.as_deref(), Some("backup"));
+    run.apply(model(
+        json!({"tool_calls":[call("d","delegate",json!({"goal":"consider"}))]}),
+    ))
+    .unwrap();
+    let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
+    assert!(catalog.check("demo", &mut restored));
+    assert!(!catalog.check("other", &mut restored));
+    assert_eq!(restored.target().unwrap().model, "small");
+    let Some(Effect::Model { body }) = restored.effect() else {
+        panic!()
+    };
+    assert_eq!(body["max_tokens"], 128);
+    assert!(body.get("tools").is_none());
+    let mut changed = entry.clone();
+    changed["primary"]["fallback"] = json!("different");
+    assert!(!load(json!([changed])).unwrap().check("demo", &mut restored));
+    changed["delegate"]["max_tokens"] = json!(0);
+    assert!(load(json!([changed])).is_err());
+}
+
+#[test]
+fn completion_settings_are_pinned_and_fallback_is_limited() {
+    use intelligence_core::routing::Target;
+    let target: Target =
+        serde_json::from_value(json!({"model":"basic","max_tokens":42,"fallback":"backup"}))
+            .unwrap();
+    let mut body = json!({"reasoning_effort":"high","max_completion_tokens":500,"stream":true});
+    target.prepare(&mut body).unwrap();
+    assert_eq!(
+        body,
+        json!({"model":"basic","max_tokens":42,"stream":false})
+    );
+    assert_eq!(target.fallback_for(429), Some("backup"));
+    assert_eq!(target.fallback_for(503), Some("backup"));
+    assert_eq!(target.fallback_for(403), None);
+    assert!(
+        serde_json::from_value::<Target>(
+            json!({"model":"basic","max_tokens":42,"reasoning_effort":"unknown"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
+    use intelligence_core::routing::Catalog;
+    let load = |tools: Value| {
+        Catalog::load(Some(&json!([{"alias":"default","tenants":["demo"],"tools":tools,
+        "primary":{"model":"main","max_tokens":500},"delegate":{"model":"helper","max_tokens":100}}]).to_string()),"unused".into(),None)
+    };
+    for invalid in [json!(null), json!(["unknown"]), json!(["browse", "browse"])] {
+        assert!(load(invalid).is_err());
+    }
+    let catalog = load(json!(["memory_get"])).unwrap();
+    let mut run = Run::new("read".into()).unwrap();
+    assert!(catalog.check("demo", &mut run));
+    let Some(Effect::Model { body }) = run.effect() else {
+        panic!()
+    };
+    assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tools"][0]["function"]["name"], "memory_get");
+    let snapshot = json!(run);
+    let get = call("a", "memory_get", json!({"key":"note"}));
+    let write = call("b", "memory_put", json!({"key":"note","value":"new"}));
+    assert!(run.apply(model(json!({"tool_calls":[get,write]}))).is_err());
+    assert_eq!(snapshot, json!(run));
+    run.apply(model(json!({"tool_calls":[get]}))).unwrap();
+    let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
+    assert!(catalog.check("demo", &mut restored));
+    let none = load(json!([])).unwrap();
+    assert!(!none.check("demo", &mut restored));
+    restored.route = None;
+    assert!(!none.check("demo", &mut restored));
+    let mut empty = Run::new("plain".into()).unwrap();
+    assert!(none.check("demo", &mut empty));
+    let Some(Effect::Model { body }) = empty.effect() else {
+        panic!()
+    };
+    assert!(body.get("tools").is_none());
+}
+
+#[test]
+fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
+    use intelligence_core::routing::Catalog;
+    let config = json!([{"alias":"review","tenants":["alice"],"primary":{"model":"main","max_tokens":128},"delegate":{"model":"helper","max_tokens":128},"tools":["delegate","memory_get"],"delegate_tools":["memory_get"]}]);
+    let catalog =
+        |config: Value| Catalog::load(Some(&config.to_string()), "main".into(), None).unwrap();
+    let mut run = Run::new("review".into()).unwrap();
+    run.route = catalog(config.clone()).select("alice", Some("review"));
+    let ask = |name: &str, args: Value| model(json!({"tool_calls":[call("x",name,args)]}));
+    run.apply(ask("delegate", json!({"goal":"review"})))
+        .unwrap();
+    assert!(run.apply(ask("artifact_get", json!({"key":"x"}))).is_err());
+    run.apply(ask("memory_get", json!({"key":"x"}))).unwrap();
+    let mut run: Run = serde_json::from_value(json!(run)).unwrap();
+    let mut revoked = config.clone();
+    revoked[0]["delegate_tools"] = json!([]);
+    assert!(!catalog(revoked).check("alice", &mut run));
+    assert!(catalog(config).check("alice", &mut run));
+    assert!(matches!(run.effect(),Some(Effect::Tool{name,..}) if name=="memory_get"));
+    run.apply(Command::Tool {
+        output: "note".into(),
+    })
+    .unwrap();
+    assert!(
+        matches!(run.effect(),Some(Effect::Model{body}) if body["messages"][2]["content"]=="note" && body.get("tools").is_none())
+    );
+    assert!(run.apply(ask("memory_get", json!({"key":"x"}))).is_err());
+    run.apply(model(json!({"content":"reviewed"}))).unwrap();
+    assert_eq!(run.target().unwrap().model, "main");
+}

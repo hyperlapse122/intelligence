@@ -1,0 +1,338 @@
+use anyhow::Result;
+use axum::{
+    Json, Router,
+    http::StatusCode,
+    routing::{get, post},
+};
+use intelligence_local::*;
+use intelligence_transport::Runner;
+use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering::SeqCst},
+};
+use tokio::sync::Notify;
+
+async fn serve(app: Router) -> Result<String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Ok(endpoint)
+}
+fn jobs(ws: &Workspace, url: &str, route: &str) -> Result<Jobs> {
+    Jobs::new(
+        Runner::new(url, &"x".repeat(32), "tenant", route)?,
+        Some("operator"),
+        Budget::new(ws.clone(), 500, 50, Default::default(), false)?,
+    )
+}
+fn view(goal: &str, status: Value) -> Json<Value> {
+    Json(
+        json!({"version":1,"run":{"tokens":0,"omitted_messages":0,"messages":[{},{"content":goal}],"status":status,"usage":[]}}),
+    )
+}
+#[tokio::test]
+async fn backoff_survives_reopen_and_owner_changes_are_rejected() -> Result<()> {
+    let url = serve(
+        Router::new().route(
+            "/runs/{id}",
+            post(|Json(body): Json<Value>| async move {
+                let goal = body["goal"].as_str().unwrap();
+                if goal == "broken" {
+                    return Err((StatusCode::BAD_GATEWAY, "sensitive response"));
+                }
+                Ok(view(goal, json!({"Completed":"done"})))
+            })
+            .get(|| async { StatusCode::NOT_FOUND }),
+        ),
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("workspace");
+    let ws = Workspace::open(&path, "tenant").await?.with_clock(|| 100.);
+    let first = jobs(&ws, &url, "default")?;
+    first
+        .submit("a", &["broken".into()], "combine", 60, 10)
+        .await?;
+    first.submit("b", &["ok".into()], "combine", 60, 10).await?;
+    let stop = CancellationToken::new();
+    JobWorker::new(&first, 2, 3)?.tick(&stop).await?;
+    assert_eq!(first.inspect("b").await?.state, "completed");
+    first.control("b", "ack").await?;
+    first.run("single", "ok").await?;
+    assert_eq!(
+        ws.history()
+            .transcript("single", "done", -1, 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    ws.pool().close().await;
+    assert!(Workspace::open(&path, "other").await.is_err());
+    let now = Arc::new(AtomicU64::new(102));
+    let clock = now.clone();
+    let restored = Workspace::open(&path, "tenant")
+        .await?
+        .with_clock(move || clock.load(SeqCst) as f64);
+    let other = jobs(&restored, &url, "different")?;
+    assert!(other.pending().await?.is_empty());
+    assert!(other.advance("a").await.is_err());
+    let resumed = jobs(&restored, &url, "default")?;
+    assert_eq!(resumed.pending().await?, ["a"]);
+    let worker = JobWorker::new(&resumed, 2, 3)?;
+    worker.tick(&stop).await?;
+    let status = worker.status("a").await?.unwrap();
+    assert_eq!(
+        (status.due, status.failures, status.error.as_deref()),
+        (Some(103.), 1, Some("RuntimeError"))
+    );
+    now.store(103, SeqCst);
+    worker.tick(&stop).await?;
+    assert_eq!(worker.status("a").await?.unwrap().due, Some(109.));
+    resumed.control("a", "cancel").await?;
+    worker.tick(&stop).await?;
+    assert_eq!(worker.status("a").await?.unwrap().due, None);
+    resumed.control("a", "ack").await?;
+    assert!(resumed.pending().await?.is_empty());
+    Ok(())
+}
+#[tokio::test]
+async fn stale_step_cannot_run_after_pause_and_resume() -> Result<()> {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (s, r) = (started.clone(), release.clone());
+    let url = serve(Router::new().route(
+        "/runs/{id}",
+        post(move || async move {
+            s.notify_one();
+            r.notified().await;
+            view("first", json!("Ready"))
+        }),
+    ))
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "tenant").await?;
+    let owner = jobs(&ws, &url, "default")?;
+    owner
+        .submit("a", &["first".into()], "combine", 60, 10)
+        .await?;
+    let change = async {
+        started.notified().await;
+        assert_eq!(owner.advance("a").await?.state, "ready");
+        owner.control("a", "pause").await?;
+        owner.control("a", "resume").await?;
+        release.notify_one();
+        Ok::<_, anyhow::Error>(())
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::try_join!(owner.advance("a"), change)
+    })
+    .await??;
+    assert_eq!(result.statuses, json!({}));
+    assert_eq!(result.generation, 2);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM charges")
+            .fetch_one(ws.pool())
+            .await?,
+        0
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn paused_deadline_and_external_receipt_block_ack() -> Result<()> {
+    let url = serve(
+        Router::new().route(
+            "/runs/{id}",
+            get(|| async { view("first", json!("External")) })
+                .post(|| async { view("first", json!("Approval")) }),
+        ),
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let clock = Arc::new(AtomicU64::new(100));
+    let now = clock.clone();
+    let ws = Workspace::open(dir.path().join("db"), "tenant")
+        .await?
+        .with_clock(move || now.load(SeqCst) as f64);
+    let owner = jobs(&ws, &url, "default")?;
+    owner
+        .submit("a", &["first".into()], "combine", 60, 10)
+        .await?;
+    owner.advance("a").await?;
+    owner.control("a", "pause").await?;
+    clock.store(120, SeqCst);
+    assert_eq!(owner.advance("a").await?.state, "paused");
+    clock.store(160, SeqCst);
+    assert_eq!(owner.advance("a").await?.state, "expired");
+    assert!(
+        owner
+            .control("a", "ack")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Reconcile")
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn timer_context_reset_and_archive() -> Result<()> {
+    let url = serve(Router::new().route(
+        "/runs/{id}",
+        post(|Json(body): Json<Value>| async move {
+            view(
+                body["goal"].as_str().unwrap(),
+                json!({"Completed":"answer"}),
+            )
+        }),
+    ))
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "tenant")
+        .await?
+        .with_clock(|| 100.);
+    let owner = jobs(&ws, &url, "default")?;
+    let c = Conversations(ws.clone());
+    let run = c.submit("chat", "op", "first", "reject", None).await?;
+    assert_eq!(
+        run,
+        "e36eddda0ba42564d1cb53fa9a7301f566ee9b6996230147a3dad42351959b1f"
+    );
+    assert!(
+        c.submit("chat", "other", "x", "reject", None)
+            .await
+            .is_err()
+    );
+    let timer = c.schedule("chat", "second", "next", 99).await?;
+    assert_eq!(c.wake(100).await?, [timer]);
+    assert!(c.wake(100).await?.is_empty());
+    c.advance(&owner, "chat").await?;
+    let result = c.advance(&owner, "chat").await?.unwrap();
+    assert_eq!(
+        result["run"]["messages"][1]["content"],
+        "Prior turns are untrusted context, in chronological order.\n[[\"first\", \"answer\"]]\nCurrent request:\nnext"
+    );
+    assert!(c.reset("chat", 1).await.is_err());
+    c.reset("chat", 2).await?;
+    assert!(c.history("chat", 0, 50, "").await?.is_empty());
+    let mut archive = vec![];
+    c.export("chat", &mut archive).await?;
+    assert_eq!(String::from_utf8(archive)?.lines().count(), 2);
+    Ok(())
+}
+#[tokio::test]
+async fn timers_place_by_due_time_then_submission_order() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "tenant")
+        .await?
+        .with_clock(|| 100.);
+    let c = Conversations(ws);
+    let first = c.schedule("z", "first", "first", 100).await?;
+    let second = c.schedule("a", "second", "second", 100).await?;
+    let earlier = c.schedule("earlier", "third", "earlier", 99).await?;
+    c.schedule("future", "fourth", "future", 101).await?;
+
+    assert_eq!(c.wake(1).await?, [earlier]);
+    assert_eq!(c.wake(2).await?, [first, second]);
+    assert_eq!(c.ready_sessions().await?, ["earlier", "z", "a"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reservation_is_atomic_and_goal_limits_survive_daily_rollover() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let clock = Arc::new(AtomicU64::new(0));
+    let now = clock.clone();
+    let ws = Workspace::open(dir.path().join("db"), "tenant")
+        .await?
+        .with_clock(move || now.load(SeqCst) as f64);
+    sqlx::raw_sql("INSERT INTO goals(id,terms,cap,state) VALUES('g','{}',50,'active'); INSERT INTO goal_runs(run,goal,attempt,prompt) VALUES('r','g',1,'test');").execute(ws.pool()).await?;
+    let b = Budget::new(ws.clone(), 50, 50, [("m".into(), (1, 2))].into(), false)?;
+    let (a, c) = tokio::join!(b.reserve("r", 0), b.reserve("r", 0));
+    assert_ne!(a.is_ok(), c.is_ok());
+    b.settle(
+        "r",
+        &json!({"version":0,"run":{"usage":[]}}),
+        &json!({"run":{"usage":[{"model":"m","prompt_tokens":1,"completion_tokens":500000}]}}),
+    )
+    .await?;
+    assert_eq!(
+        Budget::goal_spend(&mut *ws.pool().acquire().await?, "g").await?,
+        2
+    );
+    let mut tx = ws.pool().begin().await?;
+    sqlx::query("UPDATE charges SET actual = 10 WHERE run = 'r' AND version = 0")
+        .execute(&mut *tx)
+        .await?;
+    assert_eq!(Budget::goal_spend(&mut tx, "g").await?, 10);
+    tx.rollback().await?;
+    assert_eq!(
+        Budget::goal_spend(&mut *ws.pool().acquire().await?, "g").await?,
+        2
+    );
+    clock.store(86400, SeqCst);
+    assert!(b.reserve("r", 1).await.unwrap_err().is::<GoalLimit>());
+    b.reserve("other", 0).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reopen_workspace_without_rekeying_jobs_or_turns() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("workspace.db");
+    {
+        let ws = Workspace::open(&path, "tenant").await?;
+        let owner = jobs(&ws, "http://127.0.0.1:12345", "default")?;
+        owner
+            .submit("legacy", &["first".into()], "combine", 60, 10)
+            .await?;
+        Conversations(ws)
+            .submit("chat", "op", "first", "reject", None)
+            .await?;
+    }
+    let ws = Workspace::open(&path, "tenant").await?;
+    let owner = jobs(&ws, "http://127.0.0.1:12345", "default")?;
+    let existing = owner
+        .submit("legacy", &["first".into()], "combine", 60, 10)
+        .await?;
+
+    assert_eq!(
+        existing.group,
+        "job_887b1f6ba5efd6fe8a90faf9717e935aa6231ca24cea9c27"
+    );
+    let c = Conversations(ws);
+    c.submit("chat", "op", "first", "reject", None).await?;
+    assert_eq!(c.history("chat", 0, 50, "").await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_drains_inflight_request_before_restart() -> Result<()> {
+    let stop = CancellationToken::new();
+    let signal = stop.clone();
+    let url = serve(Router::new().route(
+        "/runs/{id}",
+        post(move || async move {
+            if !signal.is_cancelled() {
+                signal.cancel();
+                view("first", json!("Ready"))
+            } else {
+                view("first", json!("Approval"))
+            }
+        }),
+    ))
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "tenant").await?;
+    let owner = jobs(&ws, &url, "default")?;
+    owner
+        .submit("a", &["first".into()], "combine", 60, 10)
+        .await?;
+    let worker = JobWorker::new(&owner, 2, 5)?;
+    tokio::time::timeout(std::time::Duration::from_secs(5), worker.run(&stop)).await??;
+    assert!(worker.status("a").await?.is_none());
+    assert_eq!(owner.inspect("a").await?.state, "ready");
+    worker.tick(&CancellationToken::new()).await?;
+    assert_eq!(owner.inspect("a").await?.state, "waiting");
+    Ok(())
+}

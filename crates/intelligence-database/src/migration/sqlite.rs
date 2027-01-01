@@ -1,0 +1,558 @@
+use crate::entities::{
+    files::*, learning::*, monitor::*, operator::*, voice::*, work::conversation_timers,
+};
+use sea_orm_migration::prelude::*;
+pub(super) async fn create(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    {
+        use booking_evidence::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Operation).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Issuer).text().not_null())
+                    .col(ColumnDef::new(C::Revision).integer().not_null())
+                    .col(ColumnDef::new(C::Status).text().not_null())
+                    .col(ColumnDef::new(C::Expires).integer().not_null())
+                    .col(ColumnDef::new(C::Reference).text())
+                    .col(ColumnDef::new(C::Fingerprint).text())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use file_versions::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Path).text().not_null())
+                    .col(ColumnDef::new(C::Revision).integer().not_null())
+                    .col(ColumnDef::new(C::Value).text())
+                    .col(ColumnDef::new(C::Operation).text().not_null().unique_key())
+                    .col(ColumnDef::new(C::Digest).text().not_null())
+                    .primary_key(Index::create().col(C::Path).col(C::Revision))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use file_reviews::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Record).text().not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use file_batches::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Operation).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Review).text().not_null())
+                    .col(ColumnDef::new(C::Result).text().not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use goals::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Terms).text().not_null())
+                    .col(ColumnDef::new(C::Cap).integer().not_null())
+                    .col(ColumnDef::new(C::State).text().not_null())
+                    .col(ColumnDef::new(C::Attempt).integer().not_null().default(0))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use goal_runs::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Run).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Goal).text().not_null())
+                    .col(ColumnDef::new(C::Attempt).integer().not_null())
+                    .col(ColumnDef::new(C::Prompt).text().not_null())
+                    .col(ColumnDef::new(C::Checks).text())
+                    .index(Index::create().unique().col(C::Goal).col(C::Attempt))
+                    .to_owned(),
+            )
+            .await?;
+    }
+
+    {
+        use tasks::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Run).text().not_null())
+                    .col(ColumnDef::new(C::Revision).integer().not_null())
+                    .col(ColumnDef::new(C::Items).text())
+                    .primary_key(Index::create().col(C::Run).col(C::Revision))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use events::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Source).text().not_null())
+                    .col(ColumnDef::new(C::Id).text().not_null())
+                    .col(ColumnDef::new(C::Goal).text())
+                    .primary_key(Index::create().col(C::Source).col(C::Id))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use learning_owner::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(
+                        ColumnDef::new(C::Singleton)
+                            .integer()
+                            .not_null()
+                            .primary_key(),
+                    )
+                    .col(ColumnDef::new(C::Tenant).text().not_null())
+                    .check(Expr::col(C::Singleton).eq(1))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use proposals::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Name).text().not_null())
+                    .col(ColumnDef::new(C::Content).text().not_null())
+                    .col(ColumnDef::new(C::Digest).text().not_null())
+                    .col(ColumnDef::new(C::BaseContent).text().not_null())
+                    .col(ColumnDef::new(C::BaseRevision).integer().not_null())
+                    .col(
+                        ColumnDef::new(C::Status)
+                            .text()
+                            .not_null()
+                            .default("pending"),
+                    )
+                    .check(Expr::col(C::Status).is_in(["pending", "approved", "rejected"]))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use proposal_sources::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Draft).text().not_null())
+                    .col(ColumnDef::new(C::Source).text().not_null())
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from(Entity, C::Draft)
+                            .to(proposals::Entity, proposals::Column::Id),
+                    )
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from(Entity, C::Source)
+                            .to(proposals::Entity, proposals::Column::Id),
+                    )
+                    .primary_key(Index::create().col(C::Draft).col(C::Source))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use activations::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(
+                        ColumnDef::new(C::Revision)
+                            .integer()
+                            .not_null()
+                            .primary_key(),
+                    )
+                    .col(ColumnDef::new(C::Name).text().not_null())
+                    .col(ColumnDef::new(C::Proposal).text())
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from(Entity, C::Proposal)
+                            .to(proposals::Entity, proposals::Column::Id),
+                    )
+                    .to_owned(),
+            )
+            .await?;
+    }
+
+    {
+        use review_charges::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Run).text().not_null())
+                    .col(ColumnDef::new(C::Version).integer().not_null())
+                    .col(ColumnDef::new(C::Day).integer())
+                    .col(ColumnDef::new(C::Reserved).integer())
+                    .col(ColumnDef::new(C::Actual).integer())
+                    .primary_key(Index::create().col(C::Run).col(C::Version))
+                    .to_owned(),
+            )
+            .await?;
+    }
+
+    {
+        use monitor_identity::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).integer().not_null().primary_key())
+                    .col(ColumnDef::new(C::Value).text().not_null())
+                    .check(Expr::col(C::Id).eq(1))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use monitor_reminders::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Name).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Text).text().not_null())
+                    .col(ColumnDef::new(C::At).text().not_null())
+                    .col(ColumnDef::new(C::Zone).text().not_null())
+                    .col(ColumnDef::new(C::Start).text().not_null())
+                    .col(ColumnDef::new(C::NextDay).text())
+                    .col(ColumnDef::new(C::QuietStart).text())
+                    .col(ColumnDef::new(C::QuietEnd).text())
+                    .col(ColumnDef::new(C::OnceOnly).integer().not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use monitor_watches::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Name).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Path).text())
+                    .col(ColumnDef::new(C::Zone).text().not_null())
+                    .col(ColumnDef::new(C::QuietStart).text())
+                    .col(ColumnDef::new(C::QuietEnd).text())
+                    .col(ColumnDef::new(C::Baseline).text())
+                    .col(
+                        ColumnDef::new(C::Unavailable)
+                            .integer()
+                            .not_null()
+                            .default(0),
+                    )
+                    .col(ColumnDef::new(C::ObservedAt).text())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use watch_grants::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Name).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Path).text().not_null())
+                    .col(ColumnDef::new(C::Device).integer().not_null())
+                    .col(ColumnDef::new(C::Inode).integer().not_null())
+                    .col(ColumnDef::new(C::Revision).text().not_null())
+                    .col(ColumnDef::new(C::Cadence).integer().not_null())
+                    .col(ColumnDef::new(C::Expires).double().not_null())
+                    .col(ColumnDef::new(C::NextRead).double().not_null())
+                    .col(ColumnDef::new(C::Revoked).integer().not_null().default(0))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use monitor_events::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(
+                        ColumnDef::new(C::Id)
+                            .integer()
+                            .not_null()
+                            .primary_key()
+                            .auto_increment(),
+                    )
+                    .col(ColumnDef::new(C::Kind).text().not_null())
+                    .col(ColumnDef::new(C::Name).text().not_null())
+                    .col(ColumnDef::new(C::EventAt).text().not_null())
+                    .col(ColumnDef::new(C::Detail).text().not_null())
+                    .col(ColumnDef::new(C::Zone).text().not_null())
+                    .col(ColumnDef::new(C::QuietStart).text())
+                    .col(ColumnDef::new(C::QuietEnd).text())
+                    .col(ColumnDef::new(C::AckAt).text())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use js_programs::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Tenant).text().not_null())
+                    .col(ColumnDef::new(C::Id).text().not_null())
+                    .col(ColumnDef::new(C::Source).text().not_null())
+                    .col(ColumnDef::new(C::Binding).text().not_null())
+                    .col(ColumnDef::new(C::History).text().not_null())
+                    .col(ColumnDef::new(C::Pending).text())
+                    .primary_key(Index::create().col(C::Tenant).col(C::Id))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use receipts::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Key).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::RunId).text())
+                    .col(ColumnDef::new(C::Version).integer())
+                    .col(ColumnDef::new(C::Output).text())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use operator_approvals::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Key).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Tenant).text())
+                    .col(ColumnDef::new(C::Principal).text())
+                    .col(ColumnDef::new(C::Tool).text())
+                    .col(ColumnDef::new(C::Issued).integer())
+                    .col(ColumnDef::new(C::Expires).integer())
+                    .col(ColumnDef::new(C::Signature).text())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use receipt_reviews::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Key).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Reviewer).text().not_null())
+                    .col(ColumnDef::new(C::Recorded).integer().not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use skill_reviews::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Source).text().not_null())
+                    .col(ColumnDef::new(C::Skill).text().not_null())
+                    .col(ColumnDef::new(C::Operation).text().unique_key())
+                    .col(ColumnDef::new(C::Revision).integer())
+                    .col(ColumnDef::new(C::BaseDigest).text())
+                    .col(ColumnDef::new(C::Suggestion).text())
+                    .primary_key(Index::create().col(C::Source).col(C::Skill))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use schedules::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Goal).text().not_null())
+                    .col(ColumnDef::new(C::Interval).integer().not_null())
+                    .col(ColumnDef::new(C::Due).integer().not_null())
+                    .col(ColumnDef::new(C::Active).integer())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use schedule_reviews::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Tenant).text().not_null())
+                    .col(ColumnDef::new(C::Principal).text().not_null())
+                    .col(ColumnDef::new(C::Endpoint).text().not_null())
+                    .col(ColumnDef::new(C::Goal).text().not_null())
+                    .col(ColumnDef::new(C::Interval).integer().not_null())
+                    .col(ColumnDef::new(C::FirstDue).integer().not_null())
+                    .col(ColumnDef::new(C::Expires).integer().not_null())
+                    .col(ColumnDef::new(C::Decision).text().not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use schedule_routes::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Id).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Alias).text().not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use kat_owner::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(
+                        ColumnDef::new(C::Singleton)
+                            .integer()
+                            .not_null()
+                            .primary_key(),
+                    )
+                    .col(ColumnDef::new(C::Account).text())
+                    .col(ColumnDef::new(C::Caller).text())
+                    .check(Expr::col(C::Singleton).eq(1))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    {
+        use kat_calls::{Column as C, Entity};
+        manager
+            .create_table(
+                Table::create()
+                    .table(Entity)
+                    .col(ColumnDef::new(C::Operation).text().not_null().primary_key())
+                    .col(ColumnDef::new(C::Target).text().not_null())
+                    .col(ColumnDef::new(C::CallId).text().unique_key())
+                    .col(ColumnDef::new(C::Expires).integer().not_null())
+                    .col(ColumnDef::new(C::State).text().not_null().default("queued"))
+                    .col(ColumnDef::new(C::GrantHash).text().unique_key())
+                    .col(ColumnDef::new(C::Used).integer().not_null().default(0))
+                    .col(ColumnDef::new(C::Duration).integer())
+                    .col(ColumnDef::new(C::Delivered).integer().not_null().default(0))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    manager
+        .create_index(
+            Index::create()
+                .name("timer_queue")
+                .table(conversation_timers::Entity)
+                .col(conversation_timers::Column::State)
+                .col(conversation_timers::Column::Due)
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("activations_skill_revision")
+                .table(activations::Entity)
+                .col(activations::Column::Name)
+                .col(activations::Column::Revision)
+                .to_owned(),
+        )
+        .await?;
+    // SeaQuery 0.32 has no CREATE VIEW builder.
+    manager
+        .get_connection()
+        .execute_unprepared(
+            r#"CREATE VIEW proposal_state AS
+    SELECT p.id, p.name, p.digest, p.base_revision,
+    CASE WHEN EXISTS (SELECT 1 FROM proposal_sources s JOIN proposals d ON d.id=s.draft
+                      WHERE s.source=p.id AND d.status='approved') THEN 'merged'
+    ELSE p.status END AS status FROM proposals p;"#,
+        )
+        .await?;
+    Ok(())
+}
+pub(super) async fn validate(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use sea_orm::{EntityTrait, QuerySelect};
+    let db = manager.get_connection();
+    booking_evidence::Entity::find().limit(0).all(db).await?;
+    file_versions::Entity::find().limit(0).all(db).await?;
+    file_reviews::Entity::find().limit(0).all(db).await?;
+    file_batches::Entity::find().limit(0).all(db).await?;
+    goals::Entity::find().limit(0).all(db).await?;
+    goal_runs::Entity::find().limit(0).all(db).await?;
+
+    tasks::Entity::find().limit(0).all(db).await?;
+    events::Entity::find().limit(0).all(db).await?;
+    learning_owner::Entity::find().limit(0).all(db).await?;
+    proposals::Entity::find().limit(0).all(db).await?;
+    proposal_sources::Entity::find().limit(0).all(db).await?;
+    activations::Entity::find().limit(0).all(db).await?;
+
+    review_charges::Entity::find().limit(0).all(db).await?;
+
+    monitor_identity::Entity::find().limit(0).all(db).await?;
+    monitor_reminders::Entity::find().limit(0).all(db).await?;
+    monitor_watches::Entity::find().limit(0).all(db).await?;
+    watch_grants::Entity::find().limit(0).all(db).await?;
+    monitor_events::Entity::find().limit(0).all(db).await?;
+    js_programs::Entity::find().limit(0).all(db).await?;
+    receipts::Entity::find().limit(0).all(db).await?;
+    operator_approvals::Entity::find().limit(0).all(db).await?;
+    receipt_reviews::Entity::find().limit(0).all(db).await?;
+    skill_reviews::Entity::find().limit(0).all(db).await?;
+    schedules::Entity::find().limit(0).all(db).await?;
+    schedule_reviews::Entity::find().limit(0).all(db).await?;
+    schedule_routes::Entity::find().limit(0).all(db).await?;
+    kat_owner::Entity::find().limit(0).all(db).await?;
+    kat_calls::Entity::find().limit(0).all(db).await?;
+    Ok(())
+}

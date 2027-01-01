@@ -1,0 +1,22 @@
+[package]
+name = "intelligence-learning"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+intelligence-database = { path = "../intelligence-database", features = ["sqlite"] }
+anyhow = "1"
+intelligence-local = { path = "../intelligence-local" }
+serde_json.workspace = true
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tempfile = "3"
+
+[dev-dependencies]
+intelligence-storage = { path = "../intelligence-storage" }
+intelligence-tools = { path = "../intelligence-tools" }
+tokio = { version = "1", features = ["rt", "macros"] }
+
+[lints]
+workspace = true

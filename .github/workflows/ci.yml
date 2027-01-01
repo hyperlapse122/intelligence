@@ -27,9 +27,18 @@ jobs:
         with:
           version: v0.23.0
       - run: cargo fmt --all -- --check
-      - run: python3 scripts/check-workspace.py
-      - run: python3 scripts/test-workspace.py
+      - run: cargo run --locked -p workspace-check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo run --locked --manifest-path examples/rust-consumer/Cargo.toml
       - run: cargo test --workspace --locked
       - run: cargo test --workspace --all-features --locked
+      - run: cargo test --locked -p intelligence-database --all-features --example d1-migration
+      - run: cargo test --locked -p intelligence-integrations -- --ignored
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence-worker -- -D warnings
+      - run: cargo run --locked -p intelligence-database --example d1-migration --features sqlite,d1 -- "$RUNNER_TEMP/d1-migrations"
+      - run: cargo build --locked --target wasm32-unknown-unknown -p intelligence-worker
+      - run: cargo build --locked -p intelligence-native
+      - run: bash scripts/test-native.sh
+      - run: bash scripts/test-distributed.sh
