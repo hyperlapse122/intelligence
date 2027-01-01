@@ -370,7 +370,7 @@ def dispatch(app, team, body):
     elif op in ("preview_health", "import_health"):
         raw = (
             preview_records(body.get("text"))
-            if op == "preview_health"
+            if op == "preview_health" and "records" not in body
             else body.get("records")
         )
         if not isinstance(raw, list) or not 1 <= len(raw) <= 500:
@@ -411,13 +411,19 @@ def dispatch(app, team, body):
                 and records.get(kind, {}).get(key) != body["expected"]
             ):
                 raise FileExistsError("Record changed")
-            return _delete(records, plans, kind, key)
+            result = _delete(records, plans, kind, key)
+            if result["deleted"] and kind in {"health", "exercise"}:
+                state["health_deletions"] = state.get("health_deletions", 0) + 1
+            return result
         if op in ("preview_health", "import_health"):
             prior = [records.get(row["kind"], {}).get(row["id"]) for row in items]
             version = digest(
                 [
-                    [row["kind"], row["id"], old]
-                    for row, old in zip(items, prior, strict=True)
+                    state.get("health_deletions", 0),
+                    [
+                        [row["kind"], row["id"], old]
+                        for row, old in zip(items, prior, strict=True)
+                    ],
                 ]
             )
             if op == "preview_health":
@@ -430,12 +436,9 @@ def dispatch(app, team, body):
                 raise FileExistsError("Preview outdated")
             if "version" not in body:
                 for old, new in zip(prior, items, strict=True):
-                    if old and any(
-                        old.get(field) != new.get(field)
-                        for field in ("date", "metric", "unit", "activity")
-                    ):
+                    if old and old != new:
                         raise FileExistsError(
-                            "Preview required before replacing a different measurement"
+                            "Preview required before replacing a measurement"
                         )
             return {"items": [_save(records, item) for item in items]}
         if op == "summary":

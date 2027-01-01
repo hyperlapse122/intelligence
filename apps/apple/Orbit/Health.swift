@@ -7,6 +7,7 @@ struct HealthPreview: View {
     let saved: ([Object]) -> Void
     @State private var preview: [Object] = []
     @State private var chosen = Set<String>()
+    @State private var version: String?
     @State private var reading = false
     @State private var message = ""
     @State private var health = HKHealthStore()
@@ -25,11 +26,13 @@ struct HealthPreview: View {
                 let date = item["date"] as? String ?? ""
                 let info = item["minutes"].map { "운동 \($0)분" } ?? "체중 \(item["value"] as? Double ?? 0) kg"
                 Toggle(date + " · " + info,isOn:Binding(get:{ chosen.contains(id) },set:{ value in
+                    version = nil
+                    message = ""
                     if value { chosen.insert(id) } else { chosen.remove(id) }
                 }))
             }
             if !preview.isEmpty {
-                Button("선택한 기록 \(chosen.count)개 보내기") { upload() }.disabled(chosen.isEmpty)
+                Button(version == nil ? "선택한 기록 \(chosen.count)개 변경 확인" : "확인한 기록 \(chosen.count)개 저장") { upload() }.disabled(chosen.isEmpty)
                 Button("미리보기 닫기") { preview = []; chosen = [] }
             }
         } header: { Text("Apple 건강") }
@@ -37,6 +40,7 @@ struct HealthPreview: View {
     private func read() {
         let generation = store.generation
         guard store.online, store.team == nil else { return }
+        version = nil
         reading = true
         message = ""
         preview = []
@@ -76,7 +80,19 @@ struct HealthPreview: View {
         Task { @MainActor in
             guard store.online, store.team == nil, store.generation == generation, !records.isEmpty else { return }
             await store.perform {
-                let result = try await store.call("personal_insights",["op":"import_health","records":records])
+                guard let version else {
+                    let selection = chosen
+                    let batch = try await store.call("personal_insights",["op":"preview_health","records":records])
+                    guard generation == store.generation, selection == chosen,
+                          let token = batch["version"] as? String, let existing = batch["existing"] as? [Bool],
+                          existing.count == records.count else { throw Problem.invalid }
+                    let count = existing.filter { $0 }.count
+                    message = "새 기록 \(records.count - count)개를 추가하고 기존 기록 \(count)개를 선택한 값으로 저장합니다."
+                    self.version = token
+                    return
+                }
+                self.version = nil
+                let result = try await store.call("personal_insights",["op":"import_health","records":records,"version":version])
                 guard let rows = result["items"] as? [Object], rows.count == records.count else { throw Problem.invalid }
                 saved(rows)
                 preview = []
