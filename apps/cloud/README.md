@@ -10,7 +10,7 @@ operator-configured HTTPS origins.
 ## Local development
 
 Install Node.js, the Rust `wasm32-unknown-unknown` target, and
-`worker-build` 0.10.0. Run the following in `deploy/cloud`.
+`worker-build` 0.10.0. Run the following in `apps/cloud`.
 
 ```sh
 npm ci

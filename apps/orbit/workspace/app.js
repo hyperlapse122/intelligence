@@ -1,0 +1,1216 @@
+"use strict";
+const $ = (s) => document.querySelector(s),
+  main = $("#content"),
+  notice = $("#notice"),
+  dialog = $("dialog"),
+  scope = $("#scope");
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const icons = {
+  admin: "M3 21h18M5 21V4h10v17M15 10h4v11M8 8h4m-4 4h4m-4 4h4",
+  search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+  graph: "M12 8v4m-6 4v-4h12v4 M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6z",
+  life: "M3 6h18v15H3zM7 3v5m10-5v5M3 11h18M7 15h3m4 0h3",
+  goals: "M21 12a9 9 0 1 1-9-9M17 12a5 5 0 1 1-5-5m0 5 8-8m-3 0h3v3",
+  pending: "M8 5H4v16h16V5h-4M8 3h8v4H8zM8 14l3 3 5-6",
+  policy: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM9 12l2 2 4-5",
+  audit: "M3 12a9 9 0 1 0 3-6L3 9m0-6v6h6m3-2v6l3 2",
+  close: "M6 6l12 12M6 18 18 6",
+  plus: "M12 4v16M4 12h16",
+  next: "M4 12h16m-6-6 6 6-6 6",
+};
+const icon = (k) =>
+  `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
+const pages = {
+  search: "지식 검색",
+  graph: "관계 그래프",
+  life: "내 일정",
+  goals: "워크플로 스튜디오",
+  pending: "승인 요청",
+  policy: "기능 권한",
+  audit: "활동 기록",
+  admin: "조직 관리",
+};
+let team = null,
+  page = "search",
+  state,
+  epoch = 0,
+  active,
+  callbacks = [],
+  busy = false;
+const can = (k) => state.enabled.includes(k);
+function button(text, fn, cls = "", symbol = "") {
+  const id = callbacks.push(fn) - 1;
+  return `<button type="button" class="${cls}" data-do="${id}">${symbol ? icon(symbol) : ""}${esc(text)}</button>`;
+}
+const empty = (t) => `<p class="empty">${esc(t)}</p>`;
+const row = (a, b = "") =>
+  `<div class="row"><div>${a}</div><div class="actions">${b}</div></div>`;
+const pretty = (v) => `<pre>${esc(JSON.stringify(v, null, 2))}</pre>`;
+function announce(s) {
+  const el = dialog.open ? $("#feedback") : notice;
+  el.textContent = s;
+}
+function closeDialog() {
+  dialog.close();
+  $("#detail").replaceChildren();
+}
+$("#close").innerHTML = icon("close");
+$("#close").onclick = closeDialog;
+dialog.addEventListener("cancel", closeDialog);
+function show(title, html) {
+  $("#heading").textContent = title;
+  $("#detail").innerHTML = '<div role="status" id="feedback"></div>' + html;
+  if (!dialog.open) dialog.showModal();
+}
+async function post(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: active.signal,
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+async function api(action, fields = {}) {
+  const rev = epoch;
+  const result = await post("/api", { action, team, ...fields });
+  if (rev !== epoch) throw new DOMException("", "AbortError");
+  return result;
+}
+async function task(fn) {
+  if (busy) return;
+  const rev = epoch;
+  busy = true;
+  announce("처리 중…");
+  try {
+    await fn();
+    if (rev === epoch && notice.textContent === "처리 중…")
+      notice.textContent = "";
+  } catch (err) {
+    if (err.name === "AbortError" || rev !== epoch) return;
+    const errors = {
+      forbidden: scope.disabled
+        ? "세션을 확인할 수 없습니다. 터미널에 표시된 연결 주소를 여세요."
+        : "접근 권한이 없습니다. 작업 공간과 권한을 확인하세요.",
+      stale: "다른 곳에서 변경했습니다. 화면을 새로 고친 뒤 다시 검토하세요.",
+      invalid_request:
+        "요청을 처리하지 못했습니다. 입력값과 원본 상태를 확인하세요.",
+      unauthorized: "세션이 만료되었습니다. 터미널에서 새 연결 주소를 여세요.",
+    };
+    announce(
+      errors[err.message] ||
+        "처리 결과를 확인할 수 없습니다. 연결과 활동 기록을 확인하세요.",
+    );
+  } finally {
+    if (rev === epoch) {
+      busy = false;
+      if (dialog.open && $("#feedback")?.textContent === "처리 중…")
+        announce("");
+    }
+  }
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-do]");
+  if (btn) task(() => callbacks[btn.dataset.do]({ currentTarget: btn }));
+});
+function form(id, fn) {
+  $(id).onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target));
+    task(() => fn(v));
+  };
+}
+function reset() {
+  epoch++;
+  clearTimeout(timer);
+  previous = null;
+  $("#live").replaceChildren();
+  active?.abort();
+  active = new AbortController();
+  busy = false;
+  callbacks = [];
+  closeDialog();
+  main.replaceChildren();
+  notice.textContent = "";
+  $("#tools").replaceChildren();
+}
+function shell() {
+  scope.innerHTML = [
+    [null, "개인 · " + state.person],
+    ...state.teams.map((t) => [t, "팀 · " + t]),
+  ]
+    .map(
+      ([id, label]) =>
+        `<option value="${esc(id)}" ${team === id ? "selected" : ""}>${esc(label)}</option>`,
+    )
+    .join("");
+  scope.disabled = false;
+  $("#logout").hidden = false;
+  $("nav").innerHTML = Object.keys(pages)
+    .filter((k) => k !== "admin" || (state.admin && !team))
+    .filter((k) => !team || !["life", "pending"].includes(k))
+    .map((k) => {
+      const group = {
+        search: "지식",
+        life: "실행",
+        policy: "관리",
+        goals: team ? "실행" : "",
+      }[k];
+      return `${group ? "<small>" + group + "</small>" : ""}<button data-page="${k}" ${page === k ? 'aria-current="page"' : ""}>${icon(k)}${pages[k]}</button>`;
+    })
+    .join("");
+  $("#crumb").textContent =
+    (state.organization ? state.organization + " / " : "") +
+    (team ? "팀 · " + team : "개인") +
+    "  /  " +
+    pages[page];
+  document.title = pages[page] + " · Intelligence Orbit";
+}
+$("nav").onclick = (e) => {
+  const key = e.target.closest("[data-page]")?.dataset.page;
+  if (key) go(key);
+};
+scope.onchange = () => {
+  auditAfter = 0;
+  team = scope.value || null;
+  go("search");
+};
+$("#logout").onclick = async () => {
+  reset();
+  try {
+    await post("/logout", {});
+  } finally {
+    location.replace("/");
+  }
+};
+async function go(key, message = "") {
+  reset();
+  page = key;
+  $("nav").replaceChildren();
+  scope.disabled = true;
+  $("#crumb").textContent = "작업 공간";
+  task(async () => {
+    state = await api("bootstrap");
+    shell();
+    timer = setTimeout(() => watch(epoch), 1500);
+    main.innerHTML = `<h1>${pages[key]}</h1><div id="view"></div>`;
+    main.focus({ preventScroll: true });
+    await { search, graph, life, goals, pending, policy, audit, admin }[key]();
+    announce(message);
+  });
+}
+function evidence(items) {
+  return items
+    .map((x) =>
+      row(
+        `<small>${esc(x.citation.source || "개인 메모")} · ${esc(x.citation.id)}</small><p class="copy">${esc(x.quote || x.evidence)}</p>`,
+        can("resolve")
+          ? button("원문 보기", async () => {
+              const doc = await api("resolve", { citation: x.citation });
+              show(
+                doc.title || x.citation.id,
+                `<p class="copy">${esc(doc.text)}</p>`,
+              );
+            })
+          : "",
+      ),
+    )
+    .join("");
+}
+function note() {
+  show(
+    "개인 메모 추가",
+    `<form id="note" class="stack"><label>제목<input name="key" required maxlength="64"></label><label>내용<textarea name="value" required></textarea></label><button class="primary">저장</button></form>`,
+  );
+  form("#note", async (v) => {
+    await api("remember", v);
+    go("search", "메모를 저장했습니다.");
+  });
+}
+async function search() {
+  if (!team && can("memory"))
+    $("#tools").innerHTML = button("메모 추가", note, "primary", "plus");
+  if (!can("ask")) {
+    $("#view").innerHTML = empty("기능 권한에서 검색을 켜세요.");
+    return;
+  }
+  const sources = [...(!team ? ["개인 메모"] : []), ...state.sources];
+  main.innerHTML = `<div class="searchhome"><h1>무엇을 찾고 있나요?</h1>
+ <form id="find"><div class="search">${icon("search")}<input type="search" name="query" required maxlength="4096" aria-label="검색어" placeholder="키워드나 질문을 입력하세요"><button class="primary">검색 ${icon("next")}</button></div>
+ <div class="mode"><label><input type="radio" name="mode" value="search" checked>통합 검색</label>${can("reason") ? '<label><input type="radio" name="mode" value="reason">관계 따라 찾기</label>' : ""}</div></form>
+ <div id="results"><h2>검색 범위</h2><div class="sources">${sources.map((x) => `<span class="source">${esc(x)}</span>`).join("") || empty("연결된 자료가 없습니다.")}</div><div id="tips"></div></div></div>`;
+  form("#find", async (v) => {
+    $("#results").replaceChildren();
+    const r = await api(v.mode, { query: v.query.trim() });
+    const conflict = r.conflicts?.length;
+    $("#results").innerHTML =
+      `<h2>${conflict ? "서로 다른 근거가 있습니다" : r.abstained ? "답변을 찾지 못했습니다" : "검색 결과"}</h2>
+ <p class="copy">${esc(r.text || r.answer)}</p>${r.truncated ? "<p>일부 자료만 확인했습니다.</p>" : ""}
+ ${r.evidence.length ? "<h2>근거 문서</h2>" + evidence(r.evidence) : empty("다른 검색어나 문서에 나온 이름을 입력하세요.")}`;
+  });
+  if (can("recommend")) {
+    const r = await api("recommend");
+    if (r.suggestions.length)
+      $("#tips").innerHTML = "<h2>추천 자료</h2>" + evidence(r.suggestions);
+  }
+}
+const fmt = (sec) =>
+  new Date(sec * 1000).toLocaleString("ko-KR", {
+    timeZone: state.zone,
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+function schedule() {
+  show(
+    "일정 제안",
+    `<form class="stack" id="schedule"><label>제목<input name="title" maxlength="200" required></label><small>입력 시간대 · ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</small>
+ <label>시작<input type="datetime-local" name="start" required></label><label>종료 · 비워 두면 할 일로 등록<input type="datetime-local" name="end"></label>
+ <label>반복<select name="repeat"><option value="Once">반복 안 함</option><option value="DailyForever">매일</option><option value="WeeklyForever">매주</option></select></label>
+ <button class="primary">승인 목록에 추가</button></form>`,
+  );
+  form("#schedule", async (v) => {
+    const start = Date.parse(v.start) / 1000,
+      end = v.end ? Date.parse(v.end) / 1000 : null;
+    if (end !== null && !(end > start)) {
+      announce("종료 시간을 시작 시간보다 늦게 설정하세요.");
+      return;
+    }
+    await api("propose", { ...v, start, end });
+    go("pending", "일정을 제안했습니다. 승인하면 개인 일정에 추가됩니다.");
+  });
+}
+let weekly = false;
+async function life() {
+  if (can("local"))
+    $("#tools").innerHTML = button("일정 제안", schedule, "primary", "plus");
+  $("#tools").insertAdjacentHTML(
+    "beforeend",
+    button(weekly ? "오늘 보기" : "주간 보기", () => {
+      weekly = !weekly;
+      go("life");
+    }),
+  );
+  const r = await api("life", { weekly });
+  const list = (items, done = false) =>
+    items
+      .map((e) => {
+        const stage = (operation) => async () => {
+          await api("occurrence", { origin: e.origin, operation });
+          go("pending", e.title + " 변경을 제안했습니다.");
+        };
+        const buttons =
+          !done && can("local") && e.origin?.series
+            ? (e.end ? "" : button("완료 제안", stage("Complete"))) +
+              button("취소 제안", stage("Cancel"))
+            : "";
+        return row(
+          `<strong>${esc(e.title)}</strong><p>${fmt(e.start)}${e.end ? " – " + fmt(e.end) : ""}</p>`,
+          buttons || esc(e.source || ""),
+        );
+      })
+      .join("");
+  $("#view").innerHTML =
+    `<p class="muted">${fmt(r.start)} ~ ${fmt(r.end)} · ${esc(state.zone)}</p>
+ ${r.overdue.length ? "<h2>기한이 지난 일</h2>" + list(r.overdue) : ""}
+ <h2>${weekly ? "이번 주" : "오늘"} 일정</h2>${list(r.agenda) || empty("예정된 일정이 없습니다.")}
+ <h2>완료한 일</h2>${list(r.completed, true) || empty("완료한 일이 없습니다.")}
+ ${r.truncated ? "일부 일정만 표시합니다." : ""}${button("승인 요청 보기", () => go("pending"), "quiet", "next")}`;
+}
+const kinds = {
+  local: "개인 일정",
+  extracted: "자료에서 추출",
+  external: "외부 서비스",
+};
+async function pending() {
+  const { titles = {}, ...data } = await api("pending");
+  $("#view").innerHTML =
+    Object.entries(data)
+      .flatMap(([kind, items]) =>
+        Object.entries(items).map(([id, expected]) => {
+          const event = (expected.change || expected).Create;
+          const label =
+            event?.title ||
+            expected.action?.title ||
+            expected.name ||
+            (expected.Cancel
+              ? "일정 취소"
+              : expected.Complete
+                ? "할 일 완료"
+                : id);
+          const context = titles[id]
+            ? "<p>" +
+              esc(titles[id]) +
+              " · " +
+              ((expected.Complete || expected.Cancel).index + 1) +
+              "번째 일정</p>"
+            : "";
+          const details =
+            kind === "external" &&
+            expected.action?.kind === "event" &&
+            expected.action.verb === "create"
+              ? eventSummary(expected)
+              : event
+                ? `<p>${fmt(event.start)}${event.end ? " – " + fmt(event.end) : ""} · ${esc(event.zone)}</p>`
+                : context;
+          function review() {
+            const decide = (approve) => async () => {
+              await api("decide", { kind, id, expected, approve });
+              go(
+                "pending",
+                approve
+                  ? kind === "external"
+                    ? "승인했습니다. 외부 전송 대기 중입니다."
+                    : "승인했습니다."
+                  : "거절했습니다.",
+              );
+            };
+            show(
+              kinds[kind] + " 검토",
+              `<h3>${esc(label)}</h3>${details}<p>${kind === "external" ? "승인하면 예약 작업이 아래 대상에 변경 내용을 전송합니다." : "승인하면 아래 변경 사항을 개인 일정에 적용합니다."}</p>${pretty(expected)}<div class="actions">${button("거절", decide(false))}${button("승인", decide(true), "primary")}</div>`,
+            );
+          }
+          return row(
+            `<small>${kinds[kind]}</small><h3>${esc(label)}</h3>${details}`,
+            button("검토", review),
+          );
+        }),
+      )
+      .join("") || empty("검토할 요청이 없습니다.");
+}
+const statusNames = {
+  pending: "대기 중",
+  running: "실행 중",
+  completed: "완료",
+  cancelled: "취소됨",
+  expired: "기한 만료",
+  exhausted: "예산 소진",
+};
+const stepNames = {
+  reason: "근거를 찾아 답변 작성",
+  consolidate: "관련 지식 통합",
+  recommend: "자료 추천",
+  propose: "승인 요청 생성",
+};
+const outcomes = {
+  completed: "완료",
+  permission_denied: "권한 부족",
+  step_failed: "단계 실행 실패",
+  interrupted: "실행 중단",
+};
+const localTime = (seconds) => {
+  if (seconds == null) return "";
+  const date = new Date(seconds * 1000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 19);
+};
+function eventSummary(write) {
+  const { title, start, end } = write.action;
+  const date = (time) =>
+    new Date(time * 1000).toLocaleString("ko-KR", {
+      timeZone: state.zone,
+      timeZoneName: "longOffset",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+  return `<p>대상 캘린더 · <strong>${esc(write.name)}</strong></p>
+    <p>추가할 일정 · ${esc(title)}</p>
+    <p>시작 · ${date(start)}<br>종료 · ${date(end)}</p>`;
+}
+
+function studio() {
+  $("#view").innerHTML = `<div id="studio">
+    <div>
+      <div id="conversation" role="log" aria-label="워크플로 대화"></div>
+      <form id="composer">
+        <label for="message">어떤 작업을 맡길까요?</label>
+        <textarea id="message" name="message" required maxlength="4000" placeholder="지난 회의에서 결정한 사항을 정리하고 관련 자료를 추천해 줘"></textarea>
+        <div class="bar"><small>${team ? "팀 자료만 읽습니다." : "초안을 만들 때는 작업을 실행하지 않습니다."}</small>
+        <button class="primary">초안 만들기 ${icon("next")}</button></div>
+      </form>
+    </div>
+    <div id="editor"></div>
+  </div>
+  <div class="bar runs"><h2>실행 기록</h2>${button("새로 고침", goals)}</div>
+  <div id="runs"></div>`;
+  let draft, submission;
+  const composer = $("#composer");
+  const conversation = $("#conversation");
+
+  function readPlan() {
+    const fields = new FormData($("#goal"));
+    const query = fields.get("query").trim();
+    const writes = fields.getAll("target").map((name, i) => ({
+      name,
+      action: {
+        kind: "event",
+        verb: "create",
+        title: fields.getAll("eventTitle")[i].trim(),
+        start: Date.parse(fields.getAll("start")[i]) / 1000,
+        end: Date.parse(fields.getAll("end")[i]) / 1000,
+      },
+    }));
+    return {
+      query,
+      steps: [...draft.steps],
+      ...(writes.length > 1 ? { writes } : { write: writes[0] ?? null }),
+    };
+  }
+
+  function initEvents(writes) {
+    const panel = $("#event"),
+      list = $("#event-list"),
+      add = $("#add-event");
+    function renumber() {
+      [...list.children].forEach((item, i) => {
+        item.querySelector("legend").textContent = "일정 " + (i + 1);
+        item
+          .querySelector("button")
+          .setAttribute("aria-label", "일정 " + (i + 1) + " 삭제");
+      });
+      add.disabled = list.children.length >= 21;
+    }
+    function append(write) {
+      const event = write?.action;
+      const target =
+        write?.name ?? (draft.targets.length === 1 ? draft.targets[0] : "");
+      list.insertAdjacentHTML(
+        "beforeend",
+        `<fieldset class="event-row stack">
+          <legend></legend>
+          <label>대상 캘린더<select name="target" required><option value="">선택하세요</option>${draft.targets.map((name) => `<option ${name === target ? "selected" : ""} value="${esc(name)}">${esc(name)}</option>`).join("")}</select></label>
+          <label>일정 제목<input name="eventTitle" required maxlength="200" pattern=".*\\S.*" value="${esc(event?.title)}"></label>
+          <label>시작<input type="datetime-local" step="1" required name="start" value="${localTime(event?.start)}"></label>
+          <label>종료<input type="datetime-local" step="1" required name="end" value="${localTime(event?.end)}"></label>
+          <button type="button" data-remove-event>일정 삭제</button>
+        </fieldset>`,
+      );
+      const item = list.lastElementChild;
+      item.oninput = () =>
+        item.querySelector("[name=end]").setCustomValidity("");
+      item.querySelector("button").onclick = () => {
+        const next = item.nextElementSibling ?? item.previousElementSibling;
+        item.remove();
+        renumber();
+        if (next) next.querySelector("input").focus();
+        else {
+          $("#include-event").checked = false;
+          toggle();
+          $("#include-event").focus();
+        }
+      };
+      renumber();
+      return item;
+    }
+    function toggle() {
+      panel.disabled = panel.hidden = !$("#include-event").checked;
+      if (!panel.hidden && !list.children.length) append();
+    }
+    writes.forEach(append);
+    add.onclick = () => append().querySelector("input").focus();
+    $("#include-event").onchange = toggle;
+    toggle();
+  }
+
+  form("#composer", async ({ message }) => {
+    if (!message.trim()) {
+      $("#message").focus();
+      return announce("맡길 작업을 입력하세요.");
+    }
+    if (draft && !$("#goal").reportValidity()) return;
+    const previous = draft ? readPlan() : undefined;
+    const title = draft && $("#goal [name=title]").value;
+    const editor = $("#editor");
+    editor.inert = true;
+    composer.inert = true;
+    try {
+      draft = await api("draft", { message, previous });
+    } finally {
+      composer.inert = editor.inert = false;
+    }
+    conversation.insertAdjacentHTML(
+      "beforeend",
+      `<p class="copy request">${esc(message)}</p><p class="copy">${esc(draft.reply)}</p>`,
+    );
+    conversation.scrollTop = conversation.scrollHeight;
+    composer.reset();
+    $("#composer label").textContent = "무엇을 바꿀까요?";
+    $("#message").placeholder = "추천 단계를 빼 줘";
+    $("#composer button").textContent = "초안 수정";
+    $("#composer button").className = "";
+    $("#studio").classList.add("editing");
+    const writes = draft.writes ?? (draft.write ? [draft.write] : []);
+    editor.innerHTML = `<h2 tabindex="-1">실행 초안</h2>
+      <form class="stack" id="goal">
+      <label>워크플로 이름<input name="title" required maxlength="120" pattern=".*\\S.*" value="${esc(title ?? Array.from(draft.query).slice(0, 40).join(""))}"></label>
+      <label>질문<textarea required name="query" maxlength="4096">${esc(draft.query)}</textarea></label>
+      <div id="steps"></div>
+      ${
+        team
+          ? ""
+          : draft.targets.length
+            ? `
+        <label class="include"><input type="checkbox" id="include-event" ${writes.length ? "checked" : ""}>캘린더에 일정 추가 제안</label>
+        <fieldset class="stack" id="event">
+          <legend>일정 정보 · ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</legend>
+          <div class="stack" id="event-list"></div>
+          <button type="button" id="add-event">일정 하나 더 추가</button>
+          <small>최대 21개까지 제안할 수 있습니다. 실행 후 승인한 일정만 외부 캘린더에 전송됩니다.</small>
+        </fieldset>`
+            : "<small>일정을 제안할 수 있는 캘린더가 없습니다.</small>"
+      }
+      <button class="primary">실행 계획 검토</button>
+      </form>`;
+    if ($("#include-event")) initEvents(writes);
+    renderSteps();
+    $("#editor h2").focus();
+    form("#goal", ({ title }) => {
+      const plan = readPlan();
+      if (!plan.query) {
+        $("#goal textarea").focus();
+        return announce("질문을 입력하세요.");
+      }
+      const events = plan.writes ?? (plan.write ? [plan.write] : []);
+      const invalid = events.findIndex(
+        ({ action }) => !(action.end > action.start),
+      );
+      if (invalid >= 0) {
+        const end = document.querySelectorAll("#event [name=end]")[invalid];
+        end.setCustomValidity("시작 시간보다 늦은 종료 시간을 입력하세요.");
+        return end.reportValidity();
+      }
+      const duplicate = events.findIndex((event, index) =>
+        events
+          .slice(0, index)
+          .some((other) => JSON.stringify(other) === JSON.stringify(event)),
+      );
+      if (duplicate >= 0) {
+        document
+          .querySelectorAll("#event [name=eventTitle]")
+          [duplicate].focus();
+        return announce(
+          `일정 ${duplicate + 1}이 앞선 일정과 같습니다. 내용을 바꾸거나 삭제하세요.`,
+        );
+      }
+      const key = JSON.stringify([title, plan]);
+      if (submission?.key !== key)
+        submission = { key, id: crypto.randomUUID().replaceAll("-", "") };
+      const request_id = submission.id;
+      show(
+        "실행 계획 검토",
+        `<small>${esc(scope.selectedOptions[0].textContent)}</small>
+        <h3>${esc(title)}</h3><p class="copy">${esc(plan.query)}</p>
+        <ol>${plan.steps.map((s) => `<li>${stepNames[s]}</li>`).join("")}
+        ${events.length ? `<li>일정 추가 승인 요청 ${events.length}건</li>` : ""}</ol>
+        ${events.length ? `<ol>${events.map((w) => `<li>${eventSummary(w)}</li>`).join("")}</ol><p>실행 후 각 일정을 따로 승인하세요. 승인한 일정만 전송됩니다.</p>` : "<p>자료를 읽기만 합니다.</p>"}
+        <p>등록하면 예약 실행 대상이 됩니다. 재시도를 포함해 24시간 안에 최대 ${Math.max(6, 3 + events.length)}단계를 실행합니다.</p>
+        <div class="actions">${button("다시 편집", closeDialog)}
+        ${button(
+          "워크플로 등록",
+          async () => {
+            await api("submit", { request_id, title: title.trim(), ...plan });
+            go("goals", "워크플로를 등록했습니다.");
+          },
+          "primary",
+        )}</div>`,
+      );
+    });
+  });
+
+  function renderSteps(focus) {
+    const { steps } = draft;
+    const controls = (step, i) => {
+      const control = (label, offset) =>
+        `<button type="button" data-index="${i}" data-offset="${offset}" aria-label="${stepNames[step]} ${label}">${label}</button>`;
+      return i === 0
+        ? "<small>필수</small>"
+        : (i > 1 ? control("위로", -1) : "") +
+            (i < steps.length - 1 ? control("아래로", 1) : "") +
+            control("삭제", 0);
+    };
+    const panel = $("#steps");
+    panel.innerHTML = `<h3>실행 순서</h3><ol>${steps.map((s, i) => `<li><div class="bar"><span tabindex="-1">${stepNames[s]}</span><div class="actions">${controls(s, i)}</div></div></li>`).join("")}</ol>
+    <div class="actions">${["consolidate", "recommend"]
+      .filter((s) => !steps.includes(s))
+      .map(
+        (s) =>
+          `<button type="button" data-add="${s}">${icon("plus")}${stepNames[s]}</button>`,
+      )
+      .join("")}</div>`;
+    panel.onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn || busy) return;
+      const { add, index, offset } = btn.dataset;
+      if (add) steps.push(add);
+      else {
+        const [removed] = steps.splice(Number(index), 1);
+        if (Number(offset))
+          steps.splice(Number(index) + Number(offset), 0, removed);
+      }
+      renderSteps(
+        add
+          ? steps.length - 1
+          : Math.min(Number(index) + Number(offset), steps.length - 1),
+      );
+      announce("실행 순서 · " + steps.map((s) => stepNames[s]).join(", "));
+    };
+    if (focus !== undefined) panel.querySelectorAll("li span")[focus].focus();
+  }
+}
+async function goals() {
+  if (!$("#runs")) studio();
+  const { items } = await api("goals");
+  $("#runs").innerHTML =
+    items
+      .reverse()
+      .map((g) => {
+        async function run() {
+          const r = await api("run", { id: g.id });
+          await goals();
+          if (r.results) display(r);
+          else
+            announce(
+              statusNames[r.state] +
+                (r.error
+                  ? " · 실행에 실패했습니다. 권한과 연결을 확인하세요."
+                  : ""),
+            );
+        }
+        function display(r) {
+          const reason = r.results.reason;
+          const partial = Object.entries(r.results)
+            .filter(([, v]) => v.truncated || v.next_after != null)
+            .map(([key]) => stepNames[key]);
+          const approval =
+            r.proposal_staged || g.proposal_staged
+              ? button("승인 요청 보기", () => go("pending"))
+              : "";
+          show(
+            "실행 결과",
+            `${partial.length ? "<p>일부 자료만 확인했습니다. 해당 단계 · " + partial.join(", ") + "</p>" : ""}${approval}<p class="copy">${esc(reason?.answer || "확인된 답변이 없습니다.")}</p>${evidence(reason?.evidence || [])}<details><summary>단계별 결과</summary>${pretty(r.results)}</details>`,
+          );
+        }
+        function cancel() {
+          show(
+            "워크플로 취소",
+            `<p>${esc(g.title)}의 다음 단계부터 실행을 중단합니다.</p>${button(
+              "취소 확인",
+              async () => {
+                await api("cancel", { id: g.id });
+                closeDialog();
+                await goals();
+                announce("워크플로를 취소했습니다.");
+              },
+              "primary",
+            )}`,
+          );
+        }
+        const history = g.history || [];
+        const details = history.length
+          ? `<details><summary>실행 이력 ${history.length}건</summary>
+          <ol>${history.map((h) => `<li>${fmt(h.at)} · ${outcomes[h.outcome] || esc(h.outcome)} · 누적 ${h.spent}단계</li>`).join("")}</ol></details>`
+          : "";
+        return row(
+          `<small>${statusNames[g.state]} · ${g.spent}/${g.budget}단계 사용</small><h3>${esc(g.title)}</h3>
+          <p>${(g.steps || []).map((s) => stepNames[s]).join(" → ")}</p>
+          <small>기한 ${fmt(g.expires)}${g.error ? " · " + (outcomes[g.error] || "실행 오류") : ""}</small>
+          ${g.next_attempt ? `<p>자동 재시도 · ${fmt(g.next_attempt)} 이후</p>` : ""}${details}`,
+          (["pending", "running"].includes(g.state)
+            ? button("취소", cancel)
+            : "") +
+            (g.state === "pending"
+              ? button(g.error ? "다시 실행" : "지금 실행", run, "primary")
+              : "") +
+            (g.has_result
+              ? button("결과 보기", async () =>
+                  display(await api("result", { id: g.id })),
+                )
+              : "") +
+            (g.proposal_staged && !team
+              ? button("승인 요청 보기", () => go("pending"))
+              : ""),
+        );
+      })
+      .join("") || empty("등록한 워크플로가 없습니다.");
+}
+const features = {
+  read: "자료 읽기",
+  ask: "통합 검색",
+  graph: "관계 그래프",
+  index: "관계 색인",
+  reason: "다단계 추론",
+  resolve: "원문 열기",
+  memory: "개인 메모 저장",
+  local: "개인 일정 변경",
+  goals: "에이전트 목표",
+  learn: "관심사 학습",
+  feedback: "선호도 반영",
+  extract: "일정 추출",
+  ai: "AI 모델 사용",
+  analyze: "일정 분석",
+  audit: "활동 기록",
+  admin: "조직 관리",
+  consolidate: "지식 통합",
+  schedule: "예약 실행",
+  external: "외부 서비스 변경",
+  recommend: "추천",
+  notify: "알림",
+  policy: "기능 권한",
+  report: "일정 조회",
+  pending: "승인 목록",
+  decide: "승인 결정",
+  propose: "일정 제안",
+};
+async function devices() {
+  const panel = $("#devices");
+  const { devices: items } = await api("devices");
+  async function pair() {
+    const { code, expires } = await api("pair_code");
+    show(
+      "기기 연결",
+      `<p>연결할 기기에 아래 코드를 입력하세요. 다른 사람에게 공유하지 마세요.</p>
+      <strong id="pair-code">${esc(code)}</strong><p>만료 시각 · ${fmt(expires)}</p>
+      ${button("닫기", closeDialog)}`,
+    );
+  }
+  function revoke(device) {
+    show(
+      "기기 연결 해제",
+      `<p>${esc(device.name)} 기기가 더 이상 이 계정에 접근할 수 없습니다. 연결을 해제할까요?</p>
+      <div class="actions">${button("취소", closeDialog)}${button(
+        "연결 해제",
+        async () => {
+          await api("revoke_device", { id: device.id });
+          closeDialog();
+          await devices();
+          panel.querySelector("button").focus();
+          announce("기기 연결을 해제했습니다.");
+        },
+        "primary",
+      )}</div>`,
+    );
+  }
+  panel.innerHTML = `<div class="bar"><h2>연결된 기기</h2><div class="actions">${button("새로 고침", devices)}${button("연결 코드 발급", pair)}</div></div>
+    <small>새 코드를 발급하면 이전 코드는 만료됩니다.</small>
+    ${
+      items
+        .map((d) =>
+          row(
+            `<strong>${esc(d.name)}</strong><p>마지막 접속 · ${fmt(d.last_seen)}</p>`,
+            button("연결 해제", () => revoke(d)),
+          ),
+        )
+        .join("") || empty("연결된 기기가 없습니다.")
+    }`;
+}
+
+async function policy() {
+  $("#view").innerHTML =
+    `<p class="muted">${state.editable ? "이 작업 공간에서 내 계정이 사용할 기능을 정합니다. 관리자 제한은 변경할 수 없습니다." : "읽기 전용입니다. 운영 설정에서 workspace_preferences 경로를 지정하면 직접 제한할 수 있습니다."}</p>` +
+    state.features
+      .filter(
+        (k) =>
+          !team ||
+          ![
+            "memory",
+            "local",
+            "external",
+            "schedule",
+            "notify",
+            "extract",
+            "analyze",
+          ].includes(k),
+      )
+      .map((k) => {
+        const locked = state.locked.includes(k),
+          denied = state.denied.includes(k),
+          dep = !can(k) && !denied && !locked;
+        return row(
+          `<label for="f-${k}">${esc(features[k] || k)}</label>`,
+          `<small>${locked ? "관리자 제한" : dep ? "관련 기능 꺼짐" : denied ? "꺼짐" : "켜짐"}</small><input type="checkbox" id="f-${k}" data-feature="${k}" ${can(k) ? "checked" : ""} ${!state.editable || locked || dep ? "disabled" : ""}>`,
+        );
+      })
+      .join("");
+  $("#view").onchange = (e) => {
+    const el = e.target,
+      feature = el.dataset.feature,
+      enabled = el.checked;
+    el.checked = !enabled;
+    task(async () => {
+      const change = await api("policy", {
+        feature,
+        enabled,
+        revision: state.revision,
+      });
+      Object.assign(state, change);
+      await policy();
+      $("#f-" + feature).focus();
+      announce(
+        features[feature] +
+          (enabled ? " 기능을 켰습니다." : " 기능을 껐습니다."),
+      );
+    });
+  };
+  if (!team && can("read")) {
+    $("#view").insertAdjacentHTML(
+      "afterbegin",
+      '<section id="devices"></section>',
+    );
+    await devices();
+  }
+}
+let auditAfter = 0;
+async function audit() {
+  const { items } = await api("audit", { after: auditAfter });
+  $("#tools").innerHTML =
+    (auditAfter
+      ? button("이전 기록", () => {
+          auditAfter = Math.max(0, auditAfter - 100);
+          go("audit");
+        })
+      : "") +
+    (items.length === 100
+      ? button("다음 기록", () => {
+          auditAfter = items.at(-1).sequence;
+          go("audit");
+        })
+      : "");
+  $("#view").innerHTML =
+    items
+      .reverse()
+      .map((r) =>
+        row(
+          `<strong>${esc(features[r.feature] || r.feature)}</strong><p class="muted">${fmt(Date.parse(r.at) / 1000)}</p>`,
+          esc(
+            { allowed: "허용", denied: "거부", failed: "실패" }[r.outcome] ||
+              r.outcome,
+          ),
+        ),
+      )
+      .join("") || empty("기록된 활동이 없습니다.");
+}
+
+async function exportGraph(kind) {
+  const { signal } = active;
+  try {
+    const handle = await window.showSaveFilePicker({
+      suggestedName: `orbit-${kind}.ndjson`,
+    });
+    signal.throwIfAborted();
+    announce("그래프 자료를 저장하고 있습니다…");
+    const response = await fetch("/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "export", team, kind }),
+      signal,
+    });
+    if (!response.ok) throw new Error("export");
+    // Keep a single incomplete line. Rejecting flush aborts the file before commit.
+    let tail = "",
+      end;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const validate = new TransformStream({
+      transform(chunk, controller) {
+        const lines = (tail + decoder.decode(chunk, { stream: true })).split(
+          "\n",
+        );
+        tail = lines.pop();
+        for (const line of lines) {
+          if (end) throw new Error("unexpected record");
+          const record = JSON.parse(line);
+          if (record.type === "end") end = record;
+        }
+        controller.enqueue(chunk);
+      },
+      flush() {
+        if (tail || decoder.decode() || !end) throw new Error("incomplete");
+      },
+    });
+    const file = await handle.createWritable();
+    await response.body.pipeThrough(validate).pipeTo(file, { signal });
+    if (!signal.aborted)
+      announce(
+        end.source_truncated
+          ? "파일을 저장했습니다. 원본 자료 중 일부만 포함되어 있습니다."
+          : "그래프 자료를 저장했습니다.",
+      );
+  } catch (error) {
+    if (!signal.aborted)
+      announce(
+        error.name === "AbortError"
+          ? "저장을 취소했습니다."
+          : "저장을 완료하지 못했습니다. 권한과 연결을 확인하고 다시 시도하세요.",
+      );
+  }
+}
+function exportOptions() {
+  show(
+    "그래프 내보내기",
+    `<p>${esc(scope.selectedOptions[0].textContent)}의 자료를 NDJSON 파일로 저장합니다.</p>
+    <form class="stack" id="export">
+    <label>내보낼 자료<select name="kind">
+      <option value="index">관계와 근거</option>
+      <option value="interests">관심사별 가중치</option>
+      <option value="consolidate">통합 지식과 근거</option>
+    </select></label>
+    <button class="primary">파일 저장</button></form>`,
+  );
+  form("#export", ({ kind }) => {
+    closeDialog();
+    return exportGraph(kind);
+  });
+}
+async function graph() {
+  if (window.showSaveFilePicker)
+    $("#tools").innerHTML = button("내보내기", exportOptions);
+  const view = $("#view");
+  view.innerHTML = `<form id="nodes" class="search"><input type="search" aria-label="항목 이름" name="filter" placeholder="그래프에서 이름 찾기"><button>찾기</button></form><div id="map"></div>`;
+  async function draw(filter = "", node = null, offset = 0, generation = null) {
+    const map = $("#map");
+    map.replaceChildren();
+    let r;
+    try {
+      r = await api("neighborhood", { filter, node, offset, generation });
+    } catch (error) {
+      if (error.message !== "stale") throw error;
+      map.innerHTML =
+        empty("자료가 변경되었습니다. 최신 그래프에서 다시 확인하세요.") +
+        button("처음부터 보기", () => draw(filter));
+      return;
+    }
+    if (!r.node || !r.links) {
+      map.innerHTML = empty(
+        filter ? "일치하는 항목이 없습니다." : "표시할 관계가 없습니다.",
+      );
+      return;
+    }
+    const side = (field) =>
+      [...new Set(r.edges.map((e) => e[field]).filter((n) => n !== r.node))]
+        .map((n) => button(n, () => draw("", n)))
+        .join("");
+    const left = side("subject"),
+      right = side("object");
+    map.innerHTML = `<label>중심 항목 · 전체 ${r.count}개<select id="node">${[...new Set([r.node, ...r.names])].map((n) => `<option>${esc(n)}</option>`).join("")}</select></label>
+ ${r.matches > 50 ? "<small>앞 50개만 표시합니다. 이름 검색으로 범위를 좁히세요.</small>" : ""}
+ <div class="graph"><div class="stack">${left || "<span>연결 없음</span>"}</div>${left ? icon("next") : "<span></span>"}<strong style="text-align:center">${esc(r.node)}</strong>${right ? icon("next") : "<span></span>"}<div class="stack">${right || "<span>연결 없음</span>"}</div></div>
+ <div class="bar"><h2>연결 근거 ${offset + 1}–${offset + r.edges.length} / ${r.links}</h2><div class="actions">${offset ? button("이전", () => draw(filter, r.node, offset - 16, r.generation)) : ""}${r.links > offset + 16 ? button("다음", () => draw(filter, r.node, offset + 16, r.generation)) : ""}</div></div>
+ ${r.truncated ? "일부 자료만 표시합니다." : ""}${evidence(r.edges.map((e) => ({ ...e, quote: e.subject + " → " + e.predicate + " → " + e.object + "\n" + e.quote })))}`;
+    $("#node").onchange = (e) => task(() => draw(filter, e.target.value));
+  }
+  form("#nodes", (v) => draw(v.filter.trim()));
+  await draw();
+}
+async function admin() {
+  const data = await api("admin");
+  const view = $("#view");
+  async function update(operation, v) {
+    await api("admin", { operation, ...v, revision: data.revision });
+    go("admin", "조직 설정을 저장했습니다.");
+  }
+  function confirmChange(label, operation, v) {
+    show(
+      "변경 확인",
+      `<p>${esc(label)}</p>${button("변경 적용", () => update(operation, v), "primary")}`,
+    );
+  }
+  const users = Object.keys(data.users);
+  const teams = Object.keys(data.teams);
+  const options = (list) =>
+    list.map((n) => `<option>${esc(n)}</option>`).join("");
+  view.innerHTML = `<p class="muted">이 조직의 앱 접근을 관리합니다. 원본 자료의 공유 권한은 유지됩니다.</p>
+ <form class="search" id="org"><input required maxlength="80" aria-label="조직 이름" name="value" value="${esc(data.organization)}"><button>이름 변경</button></form>
+ <h2>사용자 · ${users.length}명</h2>${users
+   .map((target) => {
+     const u = data.users[target];
+     return row(
+       `<strong>${esc(target)}</strong> · ${u.admin ? "관리자" : "구성원"} · ${u.active ? "활성" : "중지"}`,
+       target === state.person
+         ? "내 계정"
+         : ["admin", "active"]
+             .map((k) => {
+               const label =
+                 k === "admin"
+                   ? u.admin
+                     ? "관리자 해제"
+                     : "관리자 지정"
+                   : u.active
+                     ? "사용 중지"
+                     : "사용 재개";
+               return button(label, () =>
+                 confirmChange(target + " · " + label, k, {
+                   target,
+                   value: !u[k],
+                 }),
+               );
+             })
+             .join(""),
+     );
+   })
+   .join("")}
+ <h2>팀과 자료 접근</h2><form class="search" id="create"><input name="group" required aria-label="새 팀 ID" placeholder="팀 ID · 영문, 숫자, 하이픈, 밑줄" maxlength="64"><button>팀 추가</button></form>
+ <div class="access">${teams.length ? `<label>팀<select id="teamChoice">${options(teams)}</select></label><div id="members"></div>` : empty("등록한 팀이 없습니다.")}</div>`;
+  form("#org", (v) => update("rename", v));
+  form("#create", (v) => update("create", v));
+  if (!teams.length) return;
+  function members() {
+    const group = $("#teamChoice").value,
+      g = data.teams[group];
+    $("#members").innerHTML = users
+      .map((target) => {
+        const member = g.members.includes(target),
+          label = member ? "팀에서 제외" : "팀에 추가";
+        const controls = member
+          ? g.sources
+              .map((source) => {
+                const rule = g.deny[target]?.[source] || {},
+                  docs = rule.documents || [];
+                const change = (value, document) =>
+                  confirmChange(
+                    [
+                      target,
+                      group,
+                      source,
+                      document,
+                      value ? "제한 해제" : "접근 제한",
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                    "access",
+                    { group, target, source, document, value },
+                  );
+                return `<details><summary>${esc(source)} · ${rule.blocked ? "출처 차단" : "제한 문서 " + docs.length + "개"}</summary>
+ ${button(rule.blocked ? "출처 제한 해제" : "출처 차단", () => change(!!rule.blocked))}
+ ${docs
+   .map((doc) =>
+     row(
+       esc(doc),
+       button("제한 해제", () => change(true, doc)),
+     ),
+   )
+   .join("")}
+ <div class="search"><input aria-label="제한할 문서 ID" placeholder="근거에 표시된 문서 ID">${button(
+   "문서 차단",
+   (e) => {
+     const input = e.currentTarget.previousElementSibling;
+     if (input.value.trim()) change(false, input.value.trim());
+     else input.focus();
+   },
+ )}</div></details>`;
+              })
+              .join("")
+          : "";
+        return (
+          row(
+            esc(target),
+            button(label, () =>
+              confirmChange(group + " · " + target + " · " + label, "member", {
+                group,
+                target,
+                value: !member,
+              }),
+            ),
+          ) + controls
+        );
+      })
+      .join("");
+  }
+  $("#teamChoice").onchange = members;
+  members();
+}
+let previous = null,
+  timer;
+async function watch(rev) {
+  if (rev !== epoch) return;
+  try {
+    if (document.hidden) return;
+    const now = await api("activity");
+    if (rev !== epoch) return;
+    if (
+      JSON.stringify(state.enabled) !== JSON.stringify(now.permissions) ||
+      now.revision !== state.directory_revision
+    ) {
+      go("search", "권한이나 조직 설정이 변경되었습니다.");
+      return;
+    }
+    if (previous && JSON.stringify(previous) !== JSON.stringify(now)) {
+      const changed =
+        JSON.stringify(previous.goals) !== JSON.stringify(now.goals);
+      if (now.notify)
+        $("#live").innerHTML =
+          (changed
+            ? "워크플로 상태가 변경되었습니다."
+            : "승인 요청이 변경되었습니다.") +
+          button("확인", () =>
+            changed && page === "goals"
+              ? goals()
+              : go(changed ? "goals" : "pending"),
+          );
+      if (!dialog.open && !busy && page === "goals" && changed) await goals();
+      if (
+        !dialog.open &&
+        !busy &&
+        page === "pending" &&
+        previous.approvals !== now.approvals
+      )
+        await pending();
+    }
+    previous = now;
+  } catch (e) {
+    if (rev === epoch && e.message === "forbidden") {
+      reset();
+      team = null;
+      go("search", "현재 작업 공간에 접근할 수 없습니다.");
+      return;
+    }
+    if (rev === epoch)
+      $("#live").textContent = "상태 확인이 지연되고 있습니다.";
+  } finally {
+    if (rev === epoch) timer = setTimeout(() => watch(rev), 3000);
+  }
+}
+async function start() {
+  reset();
+  const secret = location.hash.slice(1);
+  history.replaceState(null, "", "/");
+  try {
+    if (secret && secret !== "failed") await post("/session", { secret });
+    const info = await (await fetch("/providers")).json();
+    if (info.authenticated) {
+      await go("search");
+      return;
+    }
+    document.body.classList.add("signedout");
+    main.innerHTML = `<div id="signin"><h1>Intelligence Orbit 로그인</h1><p>${secret === "failed" ? "로그인을 완료하지 못했습니다. 등록된 계정과 동의 여부를 확인하세요." : info.providers.length ? "조직에 등록된 계정으로 로그인하세요." : "서버 터미널에 표시된 일회용 연결 주소를 여세요."}</p>${info.providers
+      .map((p) =>
+        button(
+          p === "entra"
+            ? "Microsoft Entra ID로 로그인"
+            : "Google Workspace로 로그인",
+          async () => {
+            const r = await post("/login", { provider: p });
+            location.assign(r.url);
+          },
+          p === "entra" ? "primary" : "",
+        ),
+      )
+      .join("")}</div>`;
+  } catch {
+    notice.textContent =
+      "연결 주소를 사용할 수 없습니다. 터미널에서 새 주소를 열어 주세요.";
+  }
+}
+start();

@@ -8,6 +8,8 @@ publish.workspace = true
 intelligence-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ring = "0.17"
+jiff = "0.2"
 
 [lints]
 workspace = true

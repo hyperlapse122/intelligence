@@ -1,16 +1,32 @@
 //! Embedded harness. Keep the host and its snapshots in trusted application code.
+mod vectors;
+pub use vectors::WordVectors;
+mod batch;
+pub use batch::{Batch, Item};
+mod federation;
+pub use federation::agent;
+pub use federation::{Access, Brain, Embedder, EmbeddingIndex, Hit, Ranked, Scope, Sources, Teams};
+pub mod life;
 mod memory;
 mod pending;
+mod reminders;
 use intelligence_core::space::{Directory, valid_id};
 pub use intelligence_core::{Command, Effect, PendingAction, Run, Status};
 pub use memory::{MemoryEntry, MemorySource};
 pub use pending::Pending;
+pub use reminders::Reminder;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Data {
     turns: Vec<Turn>,
+    #[serde(default, skip_serializing_if = "agent::State::empty")]
+    knowledge: agent::State,
+    #[serde(default)]
+    life: life::Ledger,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reminders: BTreeMap<String, reminders::Link>,
     memory: BTreeMap<String, String>,
     #[serde(default)]
     metadata: BTreeMap<String, memory::Metadata>,
@@ -78,12 +94,14 @@ impl Host {
             .authenticate(authorization)
             .ok_or(Error::Unauthorized)?;
         Ok(Session {
+            person: space.id(),
             data: self.spaces.entry(space.id().to_owned()).or_default(),
         })
     }
 }
 
 pub struct Session<'a> {
+    person: &'a str,
     data: &'a mut Data,
 }
 pub struct Work<'a> {

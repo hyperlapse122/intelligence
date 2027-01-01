@@ -7,7 +7,7 @@
     "db:generate": "cargo run --locked -p intelligence-database --example d1-migration --features sqlite,d1 -- migrations",
     "pretest:spaces": "npm run db:generate",
     "test:spaces": "node test-spaces.mjs",
-    "build:wasm": "cd ../../crates/intelligence-worker && worker-build --release --out-dir ../../deploy/cloud/build -- --locked",
+    "build:wasm": "cd ../../crates/intelligence-worker && worker-build --release --out-dir ../../apps/cloud/build -- --locked",
     "build": "npm run build:wasm && cf build",
     "dev": "npm run build:wasm && cf dev"
   },

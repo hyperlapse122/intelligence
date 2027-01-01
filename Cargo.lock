@@ -1113,6 +1113,8 @@ name = "intelligence"
 version = "0.1.0"
 dependencies = [
  "intelligence-core",
+ "jiff",
+ "ring",
  "serde",
  "serde_json",
 ]
@@ -1198,6 +1200,15 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "intelligence-life-host"
+version = "0.1.0"
+dependencies = [
+ "intelligence",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
