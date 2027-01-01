@@ -1,0 +1,57 @@
+name: Conventional titles
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  issues:
+    types: [opened, edited, reopened, transferred]
+
+permissions: {}
+
+concurrency:
+  group: title-${{ github.event_name }}-${{ github.event.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-24.04
+    outputs:
+      normalize: ${{ steps.validate.outputs.normalize }}
+    steps:
+      - id: validate
+        name: Validate Conventional Commits title
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as file:
+              event = json.load(file)
+          title = (event.get("pull_request") or event["issue"])["title"]
+          pattern = (
+              r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)"
+              r"(?:\([^()\s]+\))?!?: \S[^\r\n]*"
+          )
+          if not re.fullmatch(pattern, title):
+              if "pull_request" in event:
+                  raise SystemExit("Use type(scope): description, e.g. fix(api): handle empty responses")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("normalize=true", file=output)
+
+  normalize-issue:
+    needs: title
+    if: github.event_name == 'issues' && needs.title.outputs.normalize == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const issue = context.payload.issue
+            const params = { ...context.repo, issue_number: issue.number }
+            const { data } = await github.rest.issues.get(params)
+            if (data.title === issue.title) {
+              await github.rest.issues.update({ ...params, title: 'chore: ' + data.title.trim() })
+            }

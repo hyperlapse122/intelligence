@@ -52,3 +52,16 @@ bindings in their own crates as those targets arrive. They can depend on
 portable libraries. Keep platform SDKs out of the portable dependency graph.
 SwiftUI and Jetpack Compose will consume generated bindings. The desktop
 and web clients will use React and TanStack Router.
+
+## Commit, pull request and issue titles
+
+Use Conventional Commits for all three. Start with a lowercase type, an
+optional scope in parentheses, an optional breaking-change marker (`!`),
+a colon, one space and a description. Examples include `fix(api): handle empty responses`
+and `feat(sync)!: replace the wire format`.
+
+Allowed types are `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
+`refactor`, `revert`, `style` and `test`. A scope cannot contain spaces
+or parentheses. The title check fails on invalid pull requests. For issues,
+the workflow adds a fallback `chore: ` prefix to an invalid title. Edit the
+title to use a more specific type when appropriate.
