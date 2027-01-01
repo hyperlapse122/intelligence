@@ -242,7 +242,7 @@ internal fun personalRequest(kind: String, id: String, values: Map<String, Strin
             else -> data.put(key, raw)
         }
     }
-    return if (kind == "plan") data.put("op", "plan")
+    return if (kind == "plan") data.put("op", "plan").put("operation", id)
         else obj("op" to "save", "expected" to Obj.NULL, "record" to data.put("kind", kind).put("id", id))
 }
 
@@ -370,7 +370,7 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                 if (mode == "plan") Text("여행 중에는 여행지 시간을 사용합니다. 승인하면 일정에 추가됩니다.")
                 fields.getValue(mode).forEach { field ->
                     val label = labels.getValue(field)
-                    val edit = { value: String -> values[field] = value; message = "" }
+                    val edit = { value: String -> values[field] = value; id = requestID(); message = "" }
                     when (field) {
                         "habit_id", "goal_id" -> {
                             if (options.isNullOrEmpty()) {
@@ -386,7 +386,9 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                 val request = personalRequest(mode, id, values)
                 Button({
                     m.online("personal_insights", requireNotNull(request), { it }) { reply ->
-                        message = if (mode == "plan")
+                        message = if (mode == "plan" && !reply.optBoolean("pending"))
+                            "이미 처리한 요청입니다. 다시 제안하려면 일정을 확인해 주세요."
+                        else if (mode == "plan")
                             "${reply.getString("date")} ${reply.getString("time")} (${reply.getString("zone")}) 일정을 제안했습니다. 승인 탭에서 확인하세요."
                             else "개인 기록을 저장했습니다."
                         values.clear()

@@ -296,11 +296,13 @@ def _plan_request(body):
 
 
 def _plan(app, state, records, plans, operation, request):
+    operation = state.get("personal_plan_aliases", {}).get(operation, operation)
     if operation in plans:
         saved = plans[operation]
         if any(saved[key] != value for key, value in request.items()):
             raise ValueError("Plan operation already used")
-        return saved
+        pending = app._host(state, "pending")
+        return {**saved, "pending": pending.get(operation) == saved["change"]}
     goal = records.get("goal", {}).get(request["goal_id"])
     if goal is None:
         raise ValueError("Goal not found")
@@ -328,6 +330,15 @@ def _plan(app, state, records, plans, operation, request):
             "zone": zone.key,
         }
     }
+    pending = app._host(state, "pending")
+    for key, proposal in pending.items():
+        if (
+            proposal == change
+            and key in plans
+            and all(plans[key][k] == v for k, v in request.items())
+        ):
+            state.setdefault("personal_plan_aliases", {})[operation] = key
+            return {**plans[key], "pending": True}
     app._host(state, "propose", id=operation, change=change)
     plan = dict(
         request,
@@ -337,7 +348,7 @@ def _plan(app, state, records, plans, operation, request):
         zone=zone.key,
     )
     plans[operation] = plan
-    return plan
+    return {**plan, "pending": True}
 
 
 def dispatch(app, team, body):

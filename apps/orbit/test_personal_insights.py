@@ -270,7 +270,8 @@ class PersonalInsightsTests(unittest.TestCase):
             self.assertEqual(self.app.report()["agenda"], [])
             workspace_api.dispatch(self.app, approval)
             self.assertEqual(self.app.report()["agenda"][0]["title"], "Practice French")
-        self.assertEqual(self.call("plan", **fields), plan)
+        self.assertTrue(plan.pop("pending"))
+        self.assertEqual(self.call("plan", **fields), {**plan, "pending": False})
         self.assertEqual(self.app.pending()["local"], {})
         self.assertEqual(self.call("summary", date=day)["plans"], [plan])
 
@@ -376,3 +377,28 @@ class PersonalInsightsTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.call("import_health", records=[item], version=batch["version"])
         self.assertEqual(self.call("list")["items"], [])
+
+    def test_reproposal_after_rejection_and_retry(self):
+        self.save("goal", "learn", name="French", action="Lesson")
+        args = {"goal_id": "learn", "date": "2027-03-12", "time": "12:00"}
+        first = self.call("plan", operation="first", **args)
+        self.assertTrue(first["pending"])
+        self.assertEqual(self.call("plan", operation="duplicate", **args), first)
+        workspace_api.dispatch(
+            self.app,
+            {
+                "action": "decide",
+                "team": None,
+                "kind": "local",
+                "id": "first",
+                "expected": first["change"],
+                "approve": False,
+            },
+        )
+        self.save("goal", "learn", name="French", action="Vocabulary")
+        self.assertFalse(self.call("plan", operation="first", **args)["pending"])
+        self.assertFalse(self.call("plan", operation="duplicate", **args)["pending"])
+        second = self.call("plan", operation="second", **args)
+        self.assertTrue(second["pending"])
+        self.assertEqual(second["change"]["Create"]["title"], "Vocabulary")
+        self.assertEqual(self.app.pending()["local"], {"second": second["change"]})
