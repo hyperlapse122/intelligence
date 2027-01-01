@@ -97,10 +97,24 @@ import CryptoKit
         }
         let bytes = try Data(contentsOf:s.file("a","corpus"))
         precondition(bytes.range(of:Data("Synthetic private document".utf8)) == nil)
-        try await s.refreshCorpus("a",limits:limits,invalidate:{}) { cursor in
+        var invalidations = 0
+        try await s.refreshCorpus("a",limits:limits,invalidate:{ invalidations += 1 }) { cursor in
             precondition(cursor == "one")
-            return ["reset":false,"cursor":"two","upserts":[far],"deleted":["2"]]
+            return ["reset":false,"cursor":"added","upserts":[far],"deleted":[]]
         }
+        precondition(invalidations == 0)
+        var replacement = other
+        replacement["title"] = "Updated"
+        try await s.refreshCorpus("a",limits:limits,invalidate:{ invalidations += 1 }) { cursor in
+            precondition(cursor == "added")
+            return ["reset":false,"cursor":"updated","upserts":[replacement],"deleted":[]]
+        }
+        precondition(invalidations == 1)
+        try await s.refreshCorpus("a",limits:limits,invalidate:{ invalidations += 1 }) { cursor in
+            precondition(cursor == "updated")
+            return ["reset":false,"cursor":"two","upserts":[],"deleted":["2"]]
+        }
+        precondition(invalidations == 2)
         let cached = try s.loadJSON("a","corpus")
         let docs = cached["byID"] as? [String:Object] ?? [:]
         precondition(Offline.valid(cached) && Set(docs.keys) == ["1","3"] && cached["cursor"] as? String == "two")

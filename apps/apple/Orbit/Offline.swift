@@ -39,15 +39,18 @@ extension Session {
         guard let reset = payload["reset"] as? Bool, let cursor = payload["cursor"] as? String,
               let deleted = payload["deleted"] as? [String], let updates = payload["upserts"] as? [Object] else { throw Problem.invalid }
         var docs: [String:Object] = reset ? [:] : old["byID"] as? [String:Object] ?? [:]
+        // A pure addition cannot revoke evidence for an existing answer.
+        var invalidatesAnswer = reset || !deleted.isEmpty
         for id in deleted { docs[id] = nil }
         for doc in updates {
             guard let id = doc["id"] as? String, !id.isEmpty, doc["vector"] is [Double],
                   doc["source"] is String, doc["title"] is String, doc["text"] is String else { throw Problem.invalid }
+            if docs[id] != nil { invalidatesAnswer = true }
             docs[id] = doc
         }
+        if invalidatesAnswer { invalidate() }
         try saveJSON(["cursor":cursor,"byID":docs,"limits":limits,
                       "validated":Date().timeIntervalSince1970],team,"corpus")
-        if reset || !updates.isEmpty || !deleted.isEmpty { invalidate() }
     }
 
     func purge(_ team: String?) {
