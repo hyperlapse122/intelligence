@@ -66,7 +66,7 @@ struct InsightPanel: View {
                 do {
                     var args = fields
                     args["op"] = op
-                    let value = try await store.call(action,args)
+                    let value = try await store.call(op == "resolve" ? "resolve" : action, op == "resolve" ? fields : args)
                     guard store.online, store.generation == generation, page.allowed(store) else { return }
                     apply(value)
                 } catch {
@@ -180,6 +180,10 @@ struct InsightPanel: View {
         }
     }
 
+    @State private var nextAudit: Int?
+    @State private var sourceText: String?
+    @State private var sourceIndex: Int?
+
     private func report(after: Int? = nil) {
         var args: Object = [:]
         if !["audit","policy"].contains(operation) {
@@ -187,8 +191,12 @@ struct InsightPanel: View {
             if synthesize { args["synthesize"] = true }
         }
         if let after { args["after"] = after }
+        sourceText = nil
+        let argsOperation = operation
         send(operation,args) { result in
+            guard operation == argsOperation else { return }
             let batch = result["items"] as? [Object] ?? []
+            nextAudit = batch.count == 100 ? batch.last?["sequence"] as? Int : nil
             if after == nil { rows = batch } else { rows += batch }
             if batch.isEmpty { notice = "표시할 결과가 없습니다." }
         }
@@ -198,7 +206,7 @@ struct InsightPanel: View {
         Section(store.team ?? "팀") {
             Picker("보기",selection:$operation) {
                 ForEach(operations.indices,id: \.self) { i in Text(titles[i]).tag(operations[i]) }
-            }.onChange(of:operation) { _,_ in rows = []; notice = "" }
+            }.onChange(of:operation) { _,_ in rows = []; notice = ""; nextAudit = nil; sourceText = nil }
             if !["audit","policy"].contains(operation) {
                 TextField("프로젝트 또는 회의 이름",text:$query)
                 Toggle("종합 분석 포함",isOn:$synthesize)
@@ -211,11 +219,23 @@ struct InsightPanel: View {
                 let text = row["text"] as? String ?? ""
                 Text(labels[text] ?? text).textSelection(.enabled)
                 if let citation = row["citation"] {
-                    DisclosureGroup("출처") { Text(details(citation)).textSelection(.enabled) }
+                    if sourceIndex == i, let sourceText {
+                        Text(sourceText).textSelection(.enabled)
+                        Button("출처 접기") { self.sourceText = nil }
+                    } else {
+                        Button("출처 보기") {
+                            let current = operation
+                            send("resolve", ["citation": citation]) { result in
+                                guard current == operation else { return }
+                                sourceIndex = i
+                                sourceText = result["text"] as? String
+                            }
+                        }
+                    }
                 }
             }
         }
-        if operation == "audit", let sequence = rows.last?["sequence"] as? Int {
+        if operation == "audit", let sequence = nextAudit {
             Button("다음 기록") { report(after:sequence) }
         }
     }

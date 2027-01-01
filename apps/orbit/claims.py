@@ -182,6 +182,8 @@ def extract(config, documents):
             for pattern in (_PIPE, _LABEL, _ENGLISH, _KOREAN):
                 for match in pattern.finditer(text):
                     a, b, c = match.groups()
+                    if pattern is _LABEL and b.casefold() == "lead":
+                        a, c = c, a
                     if pattern is _KOREAN:
                         b, c = c, b
                     add(_claim(doc, field, a, b, c, match.group(0), "local"))

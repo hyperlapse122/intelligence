@@ -187,6 +187,7 @@ def _report(app, team, op, query, after, synthesize):
             }
             for e in app.audit_log(team=team, after=after, limit=2**63 - 1)
             if e["feature"].startswith("team_insights.")
+            and e["feature"] != "team_insights.audit"
         ][:100]
 
     def page(offset, limit):

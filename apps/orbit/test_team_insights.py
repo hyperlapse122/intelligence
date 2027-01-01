@@ -63,6 +63,20 @@ class TeamInsightsTests(unittest.TestCase):
             self.auth,
         )
 
+    def test_project_lead_direction(self):
+        for claim in (
+            "Billing: lead: Ada",
+            "Ada leads Billing",
+            "Billing: manager: Ada",
+        ):
+            doc = {
+                "title": "Review",
+                "text": "Atlas | depends on | Billing\n" + claim,
+                "citation": {},
+            }
+            rows = team_insights._view([doc], "risks", "atlas", {"ada"})
+            self.assertEqual([r["kind"] for r in rows], ["dependency"], claim)
+
     def test_late_relationships(self):
         document = {
             "title": "status",
@@ -132,6 +146,11 @@ class TeamInsightsTests(unittest.TestCase):
         self.assertEqual(events[0]["title"], "team_insights.pre")
         self.assertIn("denied", events[0]["text"])
         self.assertNotIn("sensitive", str(events))
+        for _ in range(2):
+            page = team_insights.dispatch(
+                app, "eng", {"op": "audit", "after": events[-1]["sequence"]}
+            )
+            self.assertEqual(page["items"], [])
         self.roster["users"]["ada"]["admin"] = False
         self.directory.write_text(json.dumps(self.roster))
         with self.assertRaises(PermissionError):
