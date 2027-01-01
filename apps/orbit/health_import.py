@@ -92,7 +92,7 @@ def _observation(resource, *, full_url=None):
     return record
 
 
-def preview_records(text):
+def preview_records(text, *, legacy_ids=None):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Expected file text")
     text = text.removeprefix("\ufeff").lstrip()
@@ -109,8 +109,13 @@ def preview_records(text):
             isinstance(e, dict) for e in entries
         ):
             raise ValueError("Expected a list of Bundle entries")
-        return [
-            _observation(e.get("resource"), full_url=e.get("fullUrl")) for e in entries
-        ]
+        rows = []
+        for entry in entries:
+            resource = entry.get("resource")
+            row = _observation(resource, full_url=entry.get("fullUrl"))
+            if legacy_ids is not None and entry.get("fullUrl") is not None:
+                legacy_ids[row["id"]] = _observation(resource)["id"]
+            rows.append(row)
+        return rows
     except (csv.Error, RecursionError, OverflowError, ValueError):
         raise ValueError("Check the health export format and values") from None

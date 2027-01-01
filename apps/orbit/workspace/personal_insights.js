@@ -241,16 +241,22 @@ async function personal_insights() {
         return;
       }
       const preview = records.map((record, index) => {
-        const old = existing[index];
-        return `<li>${old ? "덮어쓰기" : "추가"} · ${esc(describe(record))}</li>`;
+        const action = record.legacy_id ? "출처 확인" : existing[index] ? "덮어쓰기" : "추가";
+        return `<li>${action} · ${esc(describe(record))}</li>`;
       });
+      const save = async (keepSeparate) => {
+        const saved = await request("import_health", { records, version, keep_separate: keepSeparate });
+        await refresh(saved.items[0].kind, saved.items.length + "건을 가져왔습니다.");
+      };
+      const match = records.some((record) => record.legacy_id);
       show(
         "건강·운동 기록 " + records.length + "건을 가져올까요?",
         `<p>종류와 ID가 같은 기존 기록을 덮어씁니다.</p><ul>${preview.join("")}</ul>` +
-          button("가져오기", async () => {
-            const saved = await request("import_health", { records, version });
-            await refresh(saved.items[0].kind, saved.items.length + "건을 가져왔습니다.");
-          }),
+          (match
+            ? "<p>출처 확인 항목은 출처가 없는 이전 기록과 ID 및 측정값이 일치합니다. 모두 같은 출처라면 기존 기록에 연결하세요. 별도로 저장하면 두 기록이 모두 남습니다.</p>" +
+              button("기존 기록에 출처 연결 후 저장", () => save(false)) +
+              button("별도 기록으로 저장", () => save(true))
+            : button("가져오기", () => save(false))),
       );
     });
   }
