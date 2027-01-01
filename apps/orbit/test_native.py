@@ -220,6 +220,15 @@ class DeviceTests(unittest.TestCase):
         self.assertNotIn("results", goals.tick(self.app)[0])
         sync = self.post(mac, "sync")
         self.assertTrue(sync["goals"][0]["has_result"])
+        with patch.dict(self.app.config, targets={}):
+            receipt = self.post(phone, "submit", **request)
+            self.assertEqual(receipt["state"], "completed")
+            self.assertEqual(receipt["proposal_ids"], queued["proposal_ids"])
+            self.post(
+                phone, "submit", status=400, **(request | {"request_id": uuid4().hex})
+            )
+            self.post(mac, "submit", status=409, **(request | {"title": "changed"}))
+            self.assertEqual(len(self.local("goals")["items"]), 1)
         self.assertEqual(len(sync["pending"]), 2)
         self.assertIn(
             "Orbit",
