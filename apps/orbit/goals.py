@@ -209,7 +209,8 @@ def submit(
     marker = " / 일정 추가: "
     if steps is not None and marker in query:
         raise ValueError("Use the reviewed calendar fields")
-    if marker in query:
+    inline_calendar = marker in query
+    if inline_calendar:
         if (
             team is not None
             or write is not None
@@ -316,6 +317,24 @@ def submit(
             if default_budget and goal.get("default_budget"):
                 terms[4] = goal["budget"]
                 fingerprint = hashlib.sha256(_encoded(terms)).hexdigest()
+            if inline_calendar and "title_version" not in goal:
+                # Older inline requests stored the event title in both slots.
+                # Recover only the existing receipt. Bind the first replay's
+                # workspace title because the original was never persisted.
+                if goal["fingerprint"] != fingerprint:
+                    legacy = terms[:-1] if title is not None else terms.copy()
+                    legacy.append({"workspace_title": event_title.strip()})
+                    if (
+                        goal["fingerprint"]
+                        != hashlib.sha256(_encoded(legacy)).hexdigest()
+                    ):
+                        raise ValueError("Goal ID already has different inputs")
+                    goal["fingerprint"] = fingerprint
+                    if title is None:
+                        goal.pop("workspace_title", None)
+                    else:
+                        goal["workspace_title"] = title
+                goal["title_version"] = 2
             if goal["fingerprint"] != fingerprint:
                 raise ValueError("Goal ID already has different inputs")
             _refresh(goal, now)
@@ -359,6 +378,7 @@ def submit(
                 proposal_id = proposal_ids[0]
             goal = goals[goal_id] = {
                 "fingerprint": fingerprint,
+                **({"title_version": 2} if write is not None else {}),
                 "default_budget": default_budget,
                 "kind": kind,
                 "query": query,

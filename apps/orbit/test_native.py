@@ -250,6 +250,31 @@ class DeviceTests(unittest.TestCase):
             **(request | {"query": request["query"] + " changed"}),
         )
 
+    def test_upgrade_calendar_receipt_binds_recovered_title_once(self):
+        phone = self.enroll("Phone")
+        request = {
+            "request_id": uuid4().hex,
+            "title": "Staff meeting",
+            "query": "Atlas / 일정 추가: home 2027-04-05T09:00+09:00 2027-04-05T10:00+09:00 Staff meeting",
+        }
+        receipt = self.post(phone, "submit", **request)
+        retry = request | {"title": "Research Atlas"}
+        self.post(phone, "submit", status=409, **retry)
+        # Recreate the old stored fingerprint, which used the event title.
+        with goals._edit(self.app, None) as state:
+            state["goals"][receipt["id"]].pop("title_version")
+        self.post(
+            phone,
+            "submit",
+            status=409,
+            **(retry | {"query": "Other " + retry["query"]}),
+        )
+        for _ in range(2):
+            self.assertEqual(self.post(phone, "submit", **retry)["id"], receipt["id"])
+        self.post(phone, "submit", status=409, **request)
+        saved = self.post(phone, "sync")["goals"]
+        self.assertEqual([entry["title"] for entry in saved], ["Research Atlas"])
+
     def test_studio_replays_receipt_after_target_removal(self):
         phone = self.enroll("Phone")
         request = {
