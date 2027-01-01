@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 import unittest
@@ -127,6 +128,48 @@ class PersonalInsightsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("delete", kind="habit", id="read")
 
+    def test_preview_health_formats_and_confirmed_replay(self):
+        csv = '\ufeffdate,metric,value,unit,activity,minutes\r\n2026-02-01,"Mass, body",62.5,kg,,\r\n2026-02-01,,,,Walk,30'
+        observation = {
+            "resourceType": "Observation",
+            "id": "weight.123",
+            "effectiveDateTime": "2026-02-02T00:15:00+09:00",
+            "code": {"coding": [{"display": "Weight"}]},
+            "valueQuantity": {"value": 63, "code": "kg"},
+        }
+        bundle = {"resourceType": "Bundle", "entry": [{"resource": observation}]}
+
+        def preview(text):
+            return self.call("preview_health", text=text)["items"]
+
+        with self.assertRaises(PermissionError):
+            self.call("preview_health", team="work", text=csv)
+        rows = preview(csv)
+        self.assertEqual((rows[0]["metric"], rows[0]["value"]), ("Mass, body", 62.5))
+        self.assertEqual((rows[1]["kind"], rows[1]["minutes"]), ("exercise", 30))
+        measurements = preview(json.dumps(bundle))
+        self.assertEqual(measurements, preview(json.dumps(observation)))
+        self.assertEqual(measurements[0]["date"], "2026-02-02")
+        self.assertEqual(preview(json.dumps(rows)), rows)
+        self.assertEqual(self.call("list")["items"], [])
+        self.call("import_health", records=rows + measurements)
+        observation["valueQuantity"]["value"] = 64
+        self.call("import_health", records=preview(csv) + preview(json.dumps(bundle)))
+        saved = self.call("list")["items"]
+        self.assertEqual(len(saved), 3)
+        self.assertIn(dict(measurements[0], value=64), saved)
+
+    def test_preview_rejects_invalid_batches(self):
+        for text in (
+            "date,metric,value,unit\n2026-01-01,Weight,60,kg\n2026-01-02,Weight,nan,kg",
+            "date,activity,minutes\n2026-01-01,Walk,20\n2026-01-01,Walk,20",
+            '{"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Patient"}}]}',
+            '{"resourceType":"Observation","code":{},"valueQuantity":[]}',
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.call("preview_health", text=text)
+        self.assertEqual(self.call("list")["items"], [])
+
     def test_health_import_validation_replay_and_summary(self):
         health = {
             "kind": "health",
@@ -225,3 +268,47 @@ class PersonalInsightsTests(unittest.TestCase):
         self.assertEqual(self.call("plan", **fields), plan)
         self.assertEqual(self.app.pending()["local"], {})
         self.assertEqual(self.call("summary", date=day)["plans"], [plan])
+
+    def test_preview_conflict_and_idempotent_retry(self):
+        csv = "id,date,metric,value,unit\nx,2026-01-01,Weight,60,kg"
+        preview = self.call("preview_health", text=csv)
+        self.assertEqual(preview["existing"], [False])
+        self.save(
+            "health", "x", date="2026-01-02", metric="Pulse", value=78, unit="bpm"
+        )
+        for args in ({}, {"version": preview["version"]}):
+            with self.assertRaises(FileExistsError):
+                self.call("import_health", records=preview["items"], **args)
+        reviewed = self.call("preview_health", text=csv)
+        self.assertEqual(reviewed["existing"], [True])
+        for _ in range(2):
+            self.call(
+                "import_health", records=reviewed["items"], version=reviewed["version"]
+            )
+        self.assertEqual(self.call("list")["items"], preview["items"])
+
+    def test_observation_identity_and_offset(self):
+        def preview(number, offset):
+            obs = {
+                "resourceType": "Observation",
+                "status": "final",
+                "effectiveDateTime": "2026-01-03T00:15:00" + offset,
+                "code": {"text": "Weight"},
+                "valueQuantity": {"value": number, "unit": "kg"},
+            }
+            return self.call("preview_health", text=json.dumps(obs))["items"][0]
+
+        self.assertEqual(preview(60, "+09:00"), preview(60.0, "+09:00"))
+        for offset in ("+00:99", "-14:01", "+15:00"):
+            with self.assertRaises(ValueError):
+                preview(60, offset)
+
+    def test_stale_removal(self):
+        first = self.save("habit", "walk", name="Walk")
+        latest = self.save("habit", "walk", name="Walk outside")
+        with self.assertRaises(FileExistsError):
+            self.call("delete", kind="habit", id="walk", expected=first)
+        self.assertEqual(self.call("list")["items"], [latest])
+        self.assertTrue(
+            self.call("delete", kind="habit", id="walk", expected=latest)["deleted"]
+        )

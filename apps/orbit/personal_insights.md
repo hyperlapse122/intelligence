@@ -17,6 +17,7 @@ names and outcomes.
 | `list` | Optional `kind` | `items` in kind and ID order |
 | `save` | `record` | Saved record. A matching kind and ID replace the full prior record. |
 | `delete` | `kind`, `id` | `deleted` reports whether the record existed. Remove a habit's logs before removing the habit. Orbit retains goals linked to proposals. |
+| `preview_health` | `text` | Validated `items` from a UTF-8 file. No records are saved. |
 | `import_health` | `records` | `items` containing the saved records. Submit 1 to 500 distinct health or exercise records in a single batch. Stable IDs let you retry the batch. Invalid records reject the batch. |
 | `summary` | Optional `date` | Personal insights as of the date. The default is today in the account's time zone. |
 | `plan` | `goal_id`, `date`, `time`, optional `minutes` and `operation` | A plan with the operation ID in `id`, the exact Life proposal in `change`, and its `goal_id`, `date`, `time`, `minutes`, `location`, and `zone`. |
@@ -41,8 +42,24 @@ returns strings. Currency codes use three uppercase letters.
 | `contact` | `name`, `relationship` | `email`, `phone`, `birthday` |
 | `goal` | `name`, `action` for a calendar block | `target_date` |
 
-Health and exercise imports accept these record objects as JSON. Each entry
-uses the metric, unit, date, and identifier supplied in the request.
+## Import health and exercise records
+
+Select a file and preview the records. Check the entries marked for replacement
+before confirming. The workspace sends the file text to the personal service
+for preview and submits only the validated records to `import_health` on confirmation.
+
+- JSON arrays use the record fields above, including IDs.
+- CSV uses a header row. Use `date,metric,value,unit` for measurements or
+  `date,activity,minutes` for exercise. Mixed files can include both sets
+  with unused cells empty. Optional columns are `kind` and `id`. Without an
+  ID, Orbit derives one from the row values. Give identical sessions distinct IDs.
+- FHIR JSON accepts a single Observation or a Bundle of Observations.
+  Each needs an `effectiveDateTime` (date or timestamp with time zone),
+  `code.text` or the first coding’s display or code, and an exact
+  `valueQuantity.value` with a unit or unit code. Orbit keeps the source
+  calendar date and unit. It derives IDs from the Observation ID or, if
+  absent, the timestamp and measurement. Use one source per ID namespace.
+  Only import your own observations. Orbit does not verify patient identity.
 
 ## Summary
 
@@ -80,3 +97,10 @@ settings for summaries, notifications, and export approvals.
 Resubmit the same goal, date, time, and duration to retrieve the same plan.
 An explicit `operation` sets the proposal ID and binds it to those inputs.
 Use a new operation ID to submit again after rejection.
+
+A preview includes a per-row `existing` flag and a `version` of the
+affected records. Return that version with `import_health` to guard
+the confirmation. A conflicting change returns HTTP 409 and requires
+a fresh preview. Retrying an already applied batch succeeds. Direct
+imports without a version can update a value for the same measurement
+but cannot replace a different date, metric, activity or unit.

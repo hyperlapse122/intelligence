@@ -8,6 +8,7 @@ from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from health_import import preview_records
 from life import digest, identifier
 
 
@@ -333,7 +334,15 @@ def dispatch(app, team, body):
     if team is not None:
         raise PermissionError("Personal scope required")
     op = body.get("op") if isinstance(body, dict) else None
-    if op not in ("list", "save", "delete", "import_health", "summary", "plan"):
+    if op not in (
+        "list",
+        "save",
+        "delete",
+        "preview_health",
+        "import_health",
+        "summary",
+        "plan",
+    ):
         raise ValueError("Unknown personal insights operation")
     app.require("read", "local")
     if op == "summary":
@@ -348,8 +357,12 @@ def dispatch(app, team, body):
     elif op in ("list", "delete"):
         kind = _kind(body.get("kind")) if op == "delete" or "kind" in body else None
         key = identifier(body.get("id")) if op == "delete" else None
-    elif op == "import_health":
-        raw = body.get("records")
+    elif op in ("preview_health", "import_health"):
+        raw = (
+            preview_records(body.get("text"))
+            if op == "preview_health"
+            else body.get("records")
+        )
         if not isinstance(raw, list) or not 1 <= len(raw) <= 500:
             raise ValueError("Import 1 to 500 health or exercise records")
         items = [_record(item) for item in raw]
@@ -362,7 +375,7 @@ def dispatch(app, team, body):
         operation, request = _plan_request(body)
 
     with app.edit("personal_insights_" + op) as state:
-        if op in ("summary", "list"):
+        if op in ("summary", "list", "preview_health"):
             records = state.get("personal_records", {})
             plans = state.get("personal_plans", {})
         else:
@@ -380,8 +393,37 @@ def dispatch(app, team, body):
         if op == "save":
             return _save(records, item)
         if op == "delete":
+            if (
+                "expected" in body
+                and records.get(kind, {}).get(key) != body["expected"]
+            ):
+                raise FileExistsError("Record changed")
             return _delete(records, plans, kind, key)
-        if op == "import_health":
+        if op in ("preview_health", "import_health"):
+            prior = [records.get(row["kind"], {}).get(row["id"]) for row in items]
+            version = digest(
+                [
+                    [row["kind"], row["id"], old]
+                    for row, old in zip(items, prior, strict=True)
+                ]
+            )
+            if op == "preview_health":
+                return {
+                    "items": items,
+                    "version": version,
+                    "existing": [old is not None for old in prior],
+                }
+            if "version" in body and body["version"] != version and prior != items:
+                raise FileExistsError("Preview outdated")
+            if "version" not in body:
+                for old, new in zip(prior, items, strict=True):
+                    if old and any(
+                        old.get(field) != new.get(field)
+                        for field in ("date", "metric", "unit", "activity")
+                    ):
+                        raise FileExistsError(
+                            "Preview required before replacing a different measurement"
+                        )
             return {"items": [_save(records, item) for item in items]}
         if op == "summary":
             return _summary(records, plans, day, app.zone)

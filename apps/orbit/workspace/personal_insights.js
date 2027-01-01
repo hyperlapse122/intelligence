@@ -189,7 +189,7 @@ async function personal_insights() {
     const goals = records("goal");
     view.innerHTML = `<div class="bar"><label>기록 종류<select id="recordKind">${options(Object.entries(kinds), kind)}</select></label>${button("기록 추가", () => edit($("#recordKind").value), "primary", "plus")}</div>
  <section id="entries"></section>
- <details><summary>건강·운동 기록 가져오기</summary><form id="importHealth" class="stack"><label>건강 또는 운동 기록 1~500건이 담긴 JSON 배열 파일<input type="file" name="file" accept=".json,application/json" required></label><small>종류와 ID가 같은 기존 기록을 덮어씁니다.</small><button>가져오기</button></form></details>
+ <details><summary>건강·운동 기록 가져오기</summary><form id="importHealth" class="stack"><label>건강·운동 기록 파일 (CSV, JSON, FHIR JSON)<input type="file" name="file" accept=".csv,.json,text/csv,application/json,application/fhir+json" required></label><small>한 번에 1~500건을 가져올 수 있습니다.</small><button>미리 보기</button></form></details>
  <h2>목표를 일정으로 제안</h2>
  ${goals.length ? `<form class="stack" id="planGoal"><label>목표<select name="goal_id">${options(goals.map((x) => [x.id, x.name + " · " + x.action]))}</select></label>${field("date")}<label>시작 시각<input type="time" name="time" required></label>${field("minutes", 30)}<small>여행 중에는 여행지 시간대를 적용합니다. 승인하면 내 일정에 추가됩니다.</small><button>승인 요청</button></form><p id="proposed" role="status"></p>` : empty("목표를 추가하면 일정을 제안할 수 있습니다.")}
  ${can("analyze") ? '<form class="bar" id="summaryDate"><label>요약 기준일 (기본값은 오늘)<input type="date" name="date"></label><button>하루 요약 보기</button></form><section id="daily"></section>' : empty("하루 요약에는 일정 분석 권한이 필요합니다.")}`;
@@ -218,28 +218,33 @@ async function personal_insights() {
     if (can("analyze")) form("#summaryDate", summary);
     form("#importHealth", async ({ file }) => {
       const rev = epoch;
-      let records;
+      let text;
       try {
-        records = JSON.parse(await file.text());
+        text = await file.text();
       } catch {
-        if (rev !== epoch) return;
-        announce("파일을 읽을 수 없습니다. JSON 형식을 확인하세요.");
+        if (rev === epoch) announce("파일을 읽을 수 없습니다. 다시 선택하세요.");
         return;
       }
       if (rev !== epoch) return;
-      if (
-        !Array.isArray(records) ||
-        !records.length ||
-        records.length > 500 ||
-        records.some((x) => !["health", "exercise"].includes(x?.kind))
-      ) {
-        announce("건강 또는 운동 기록을 1~500건 선택하세요.");
+      let records, version, existing;
+      try {
+        ({ items: records, version, existing } = await request("preview_health", { text }));
+      } catch (error) {
+        if (error.message !== "invalid_request") throw error;
+        announce("저장한 기록이 없습니다. 파일 형식과 값, 중복 ID를 확인하세요.");
         return;
       }
-      const saved = await request("import_health", { records });
-      await refresh(
-        saved.items[0].kind,
-        saved.items.length + "건을 가져왔습니다.",
+      const preview = records.map((record, index) => {
+        const old = existing[index];
+        return `<li>${old ? "덮어쓰기" : "추가"} · ${esc(describe(record))}</li>`;
+      });
+      show(
+        "건강·운동 기록 " + records.length + "건을 가져올까요?",
+        `<p>종류와 ID가 같은 기존 기록을 덮어씁니다.</p><ul>${preview.join("")}</ul>` +
+          button("가져오기", async () => {
+            const saved = await request("import_health", { records, version });
+            await refresh(saved.items[0].kind, saved.items.length + "건을 가져왔습니다.");
+          }),
       );
     });
   }
