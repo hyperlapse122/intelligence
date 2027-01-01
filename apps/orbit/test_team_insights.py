@@ -66,6 +66,8 @@ class TeamInsightsTests(unittest.TestCase):
     def test_project_lead_direction(self):
         for claim in (
             "Billing: lead: Ada",
+            "Billing | lead | Ada",
+            "Ada | leads | Billing",
             "Ada leads Billing",
             "Billing: manager: Ada",
         ):

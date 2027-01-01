@@ -20,6 +20,32 @@ class ClaimTests(unittest.TestCase):
             (row,) = claims.extract({}, [doc])
             self.assertEqual((row["subject"], row["object"]), ("민수", "Atlas"))
 
+    def test_korean_subject_starts_at_word_boundary(self):
+        text = (
+            "A" * 15900
+            + " 관리한다. prefix민수는 Atlas를 관리한다. 민수는 Vega를 관리한다"
+        )
+        (row,) = claims.extract({}, [{"text": text, "citation": {}}])
+        self.assertEqual((row["subject"], row["object"]), ("민수", "Vega"))
+
+    def test_model_and_local_pipe_lead_agree(self):
+        text = "Billing | lead | Ada"
+        proposal = {
+            "document": 0,
+            "field": "text",
+            "subject": "Billing",
+            "predicate": "leads",
+            "object": "Ada",
+            "quote": text,
+        }
+        with patch("claims.life_ai._completion", return_value=json.dumps([proposal])):
+            (row,) = claims.extract({}, [{"text": text, "citation": {}}])
+        self.assertEqual(
+            (row["subject"], row["predicate"], row["object"]),
+            ("Ada", "leads", "Billing"),
+        )
+        self.assertEqual(row["method"], "model")
+
     def test_local_relationships_and_utf8_offsets(self):
         text = (
             "서론\nAlice | leads | Atlas\nAtlas: owner: Ada\n민수는 아틀라스를 관리한다"
