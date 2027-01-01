@@ -79,7 +79,9 @@ enum Offline {
     }
 
     static func events(_ data: Object) -> Int {
-        max(0,(data["limits"] as? Object)?["events"] as? Int ?? 0)
+        guard let limits = data["limits"] as? Object else { return 0 }
+        let available = max(1, limits["budget"] as? Int ?? 24) - 1
+        return min(available, max(0, limits["events"] as? Int ?? 0))
     }
     static func valid(_ data: Object, now: Double = Date().timeIntervalSince1970) -> Bool {
         guard let checked = data["validated"] as? Double else { return false }

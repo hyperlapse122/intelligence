@@ -25,6 +25,19 @@ class ReplicaTest {
         assertSame(edit, state.getJSONObject("edit"))
     }
 
+    @Test fun newCalendarGoalsReserveOneReadStep() {
+        val limits = obj("events" to 3, "budget" to 2)
+        val state = obj("limits" to limits)
+        assertEquals(1, state.eventLimit())
+        state.stage("one", "read", JSONArray().put(obj()))
+        assertThrows(IllegalArgumentException::class.java) {
+            state.stage("two", "read", JSONArray().put(obj()).put(obj()))
+        }
+        limits.put("budget", 1)
+        assertEquals(0, state.eventLimit())
+        assertEquals(1, state.list("outbox").length())
+    }
+
     @Test fun onlySecureOrigins() {
         assertEquals("https://example.org:123/native", endpoint("https://example.org:123/"))
         for (origin in listOf("http://example.org", "https://x@y", "https://x/path", "https://x?q=1")) {
