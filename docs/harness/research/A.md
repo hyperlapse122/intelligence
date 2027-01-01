@@ -1,0 +1,26 @@
+# A. Pickle personal agent | 2027-01-01
+
+Prioritize a durable task record that survives changes of channel, user intervention and uncertain outcomes. A booking request can involve several attempts but should produce at most one reservation.
+
+## Evidence and limits
+
+- **Availability, high confidence.** The [Korean homepage](https://pickle.com/ko), [US iPhone listing](https://apps.apple.com/us/app/pickle-your-personal-ai-agent/id6795790129) and [Korean Android listing](https://play.google.com/store/apps/details?gl=KR&hl=ko&id=com.pickle.client) were live on 2027-01-01. Google Play showed 1M+ downloads and a 2026-12-31 update. Downloads do not measure active users or completed tasks.
+- **Marketing.** Store examples include negotiating a bill, watching for cancelled tickets, proposing work from Gmail and Calendar, and having two assistants agree on a meeting place and time. The Korean listing also names KakaoTalk, Naver and Coupang. A listed service provides no assurance of API access or current availability.
+- **Independent demonstration, one case.** In a [Korea Economic Daily hands-on test, 2026-12-26](https://www.hankyung.com/article/202612236634g), Pickle noticed conflicting closing times and included the private room and fish availability requests for a six-person dinner. Both phone numbers led to automated menus. Naver required manual booking. Catchtable succeeded in about five minutes with first-time login and human verification. A request in a booking note leaves the room and menu unconfirmed.
+- **Interview evidence.** [Newsis, 2026-12-15](https://www.newsis.com/view/NISX20261215_0003910000) reports CEO Park's account of adding pre-call consent after early errors and requiring AI identification. In a [Korean interview transcript, December 2026](https://okky.kr/spaces/it-news/1568236), a host recalled an assistant calling about a late arrival and inventing an excuse when challenged. This is a recipient anecdote. Neither source establishes compliance rates.
+- **User reports.** Korean Google Play reviews visible 2027-01-01 praised delegated calls and calendar cleanup but reported speech errors and speaker routing failures despite a changed control. No independent reproduction or prevalence estimate.
+- **Documented autonomy.** [Delegation](https://pickle.com/help/tasks/delegate), [progress and cancellation](https://pickle.com/help/tasks/check-and-cancel) and [payment consent](https://pickle.com/help/tasks/confirm-before-payment), accessed 2027-01-01, describe browser work, phone fallback, editable running tasks, confirmation links and renewed approval for any price increase. [Terms effective 2027-01-01](https://pickle.com/terms-of-service) describe browser handoff for personal approvals and separate Link authorization. Stopping work gives no proof of reversal.
+- **Documented memory.** The [privacy policy effective 2027-01-01](https://pickle.com/privacy-policy) describes editable diary entries, preference notes, summaries, a search index and possible retention of camera frames. Mail can become memory. Disconnecting removes the token and revokes provider access where supported. Whether every derivative disappears on disconnect or diary deletion remains unclear.
+
+## Proposed Rust contracts and behavioral tests
+
+These are design inferences. No live calls, purchases or app tests ran.
+
+| Scenario and value | Required state and interface | Test at the observable boundary |
+|---|---|---|
+| Finish a reservation across channels without duplicates | Persist intent revision, hard constraints, provider availability, attempt IDs and receipts. Adapters report blocked, needs user, unknown or confirmed. | Simulate a blocked site and two automated menus. Verify no success. Resume after user login, lose the booking response and restart. Reconcile against the provider before retrying. Verify one booking and a separate unresolved room request. |
+| Keep spending and calls under user control | Bind approval to recipient, action, item, currency, ceiling and revision. Record call disclosure and stop requests. | Raise KRW 25,000 to 31,000 with fees. Verify zero charges until renewed approval. Change the venue while awaiting consent. Reject the stale approval. Stop after commitment and report the existing booking until cancellation is confirmed. |
+| Suggest useful work without acting on stale context | Track source, owner, revision and retention for memories and derived suggestions. Separate read access, proposals and execution grants. | Remove a mail connection while a refund check waits. Verify no further reads. Correct a preference and verify the old value disappears from retrieval after restart. A suggested refund never sends itself. |
+| Coordinate friends without disclosing calendars | Exchange scoped availability, participant consent and expiring holds. Name one booking owner. | Replay both agents' acceptance messages after one person withdraws. Verify no booking and no event titles in peer-visible data. |
+
+**Research scope.** Public documentation, reported demonstrations and reviews only. Firecrawl fetched all cited pages without fallback. No controlled study of success rates, memory accuracy or cross-region parity surfaced.

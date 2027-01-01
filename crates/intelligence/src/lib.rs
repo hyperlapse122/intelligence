@@ -1,6 +1,10 @@
 //! Embedded harness. Keep the host and its snapshots in trusted application code.
+mod memory;
+mod pending;
 use intelligence_core::space::{Directory, valid_id};
-pub use intelligence_core::{Command, Effect, Run, Status};
+pub use intelligence_core::{Command, Effect, PendingAction, Run, Status};
+pub use memory::{MemoryEntry, MemorySource};
+pub use pending::Pending;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -8,6 +12,8 @@ use std::collections::BTreeMap;
 struct Data {
     turns: Vec<Turn>,
     memory: BTreeMap<String, String>,
+    #[serde(default)]
+    metadata: BTreeMap<String, memory::Metadata>,
     #[serde(default)]
     artifacts: BTreeMap<String, String>,
 }
@@ -19,10 +25,20 @@ struct Turn {
     due: u64,
     version: u64,
     run: Option<Run>,
+    #[serde(default)]
+    expected: BTreeMap<String, u64>,
     withdrawn: bool,
     placement: Option<u64>,
+    #[serde(default)]
+    excluded_from_history: bool,
 }
 impl Turn {
+    fn observe(&mut self, revisions: Vec<(String, u64)>) {
+        for (key, revision) in revisions {
+            self.expected.entry(key).or_insert(revision);
+        }
+    }
+
     fn finished(&self) -> bool {
         self.run.as_ref().is_some_and(|r| {
             matches!(
@@ -77,13 +93,6 @@ pub struct Work<'a> {
 }
 
 impl Session<'_> {
-    pub fn remember(&mut self, key: &str, value: &str) -> Result<(), Error> {
-        if !valid_id(key) || value.len() > 16384 {
-            return Err(Error::Invalid);
-        }
-        self.data.memory.insert(key.into(), value.into());
-        Ok(())
-    }
     pub fn recall(&self, key: &str) -> Option<&str> {
         self.data.memory.get(key).map(String::as_str)
     }
@@ -124,8 +133,10 @@ impl Session<'_> {
             due,
             version: 0,
             run: None,
+            expected: BTreeMap::new(),
             withdrawn: false,
             placement: None,
+            excluded_from_history: false,
         });
         Ok(())
     }
@@ -145,6 +156,25 @@ impl Session<'_> {
             run: t.run.as_ref().ok_or(Error::Missing)?,
         })
     }
+    /// Exclude completed turns from future prompts. Retain the original records for replay checks.
+    pub fn reset_context(&mut self, session: &str) -> Result<(), Error> {
+        if !valid_id(session) {
+            return Err(Error::Invalid);
+        }
+        if self
+            .pending()
+            .any(|p| p.session == session && p.status.is_some())
+        {
+            return Err(Error::Conflict);
+        }
+        for turn in &mut self.data.turns {
+            if turn.session == session && turn.finished() {
+                turn.excluded_from_history = true;
+            }
+        }
+        Ok(())
+    }
+
     /// Return active work first, then the earliest due input. The host supplies UTC seconds.
     pub fn next(&mut self, session: &str, now: u64) -> Result<Option<Work<'_>>, Error> {
         let turns = &mut self.data.turns;
@@ -164,7 +194,7 @@ impl Session<'_> {
         if turns[i].run.is_none() {
             let mut history: Vec<_> = turns
                 .iter()
-                .filter(|t| t.session == session && t.finished())
+                .filter(|t| t.session == session && t.finished() && !t.excluded_from_history)
                 .collect();
             history.sort_by_key(|t| t.placement);
             let mut pairs = Vec::new();
@@ -211,26 +241,41 @@ impl Session<'_> {
         operation: &str,
         version: u64,
     ) -> Result<(), Error> {
-        let work = self.get(session, operation)?;
-        if work.version != version {
+        let i = self.index(session, operation)?;
+        let turn = &self.data.turns[i];
+        let run = turn.run.as_ref().ok_or(Error::Missing)?;
+        if turn.version != version {
             return Err(Error::Conflict);
         }
         let Some(Effect::Tool {
             name, arguments, ..
-        }) = work.run.effect()
+        }) = run.effect()
         else {
             return Err(Error::Conflict);
         };
+        let mut observed = Vec::new();
+        if name == "memory_search" {
+            let output = self.search_output(
+                arguments["query"].as_str().ok_or(Error::Invalid)?,
+                &mut observed,
+            )?;
+            self.apply(session, operation, version, Command::Tool { output })?;
+            self.data.turns[i].observe(observed);
+            return Ok(());
+        }
         let key = arguments["key"]
             .as_str()
             .filter(|key| valid_id(key))
             .ok_or(Error::Invalid)?;
         let value = arguments["value"].as_str();
         let (output, write) = match name.as_str() {
-            "memory_get" => (
-                self.recall(key).unwrap_or("Memory not found").to_owned(),
-                None,
-            ),
+            "memory_get" => {
+                observed.push((key.to_owned(), self.data.revision(key)));
+                (
+                    self.recall(key).unwrap_or("Memory not found").to_owned(),
+                    None,
+                )
+            }
             "artifact_get" => (
                 self.data
                     .artifacts
@@ -245,14 +290,27 @@ impl Session<'_> {
             }
             _ => return Err(Error::Invalid),
         };
+        if name == "memory_put" {
+            let revision = self.data.revision(key);
+            if turn.expected.get(key) != Some(&revision) || revision == u64::MAX {
+                return Err(Error::Conflict);
+            }
+        }
         self.apply(session, operation, version, Command::Tool { output })?;
+        self.data.turns[i].observe(observed);
         if let Some(value) = write {
-            let store = if name == "memory_put" {
-                &mut self.data.memory
+            if name == "memory_put" {
+                self.data.update(
+                    key,
+                    Some(value),
+                    MemorySource::Operation {
+                        session: session.into(),
+                        operation: operation.into(),
+                    },
+                )?;
             } else {
-                &mut self.data.artifacts
-            };
-            store.insert(key.into(), value.into());
+                self.data.artifacts.insert(key.into(), value.into());
+            }
         }
         Ok(())
     }
@@ -266,14 +324,38 @@ impl Session<'_> {
         command: Command,
     ) -> Result<(), Error> {
         let i = self.index(session, operation)?;
-        let turn = &mut self.data.turns[i];
+        let turn = &self.data.turns[i];
         if turn.version != version {
             return Err(Error::Conflict);
         }
         let mut run = turn.run.clone().ok_or(Error::Missing)?;
+        if matches!(command, Command::Approve)
+            && let Some(action) = run.pending_action()
+            && action.name == "memory_put"
+        {
+            let key = action.arguments["key"].as_str().ok_or(Error::Invalid)?;
+            if turn.expected.get(key) != Some(&self.data.revision(key)) {
+                return Err(Error::Conflict);
+            }
+        }
+        let new_batch = matches!(command, Command::Model { .. }) && run.pending_calls().len() == 0;
         run.apply(command).map_err(Error::Transition)?;
+        let expected = new_batch.then(|| {
+            run.pending_calls()
+                .filter(|call| call.name == "memory_put")
+                .filter_map(|call| call.arguments["key"].as_str())
+                .map(|key| (key.to_owned(), self.data.revision(key)))
+                .collect::<Vec<_>>()
+        });
+        let turn = &mut self.data.turns[i];
         turn.version = version.checked_add(1).ok_or(Error::Conflict)?;
+        if let Some(expected) = expected {
+            turn.observe(expected);
+        }
         turn.run = Some(run);
+        if turn.finished() {
+            turn.expected.clear();
+        }
         Ok(())
     }
 }
