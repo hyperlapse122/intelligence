@@ -13,6 +13,7 @@ root. Rustup reads the pinned toolchain and components from
 ```sh
 cargo fmt --all -- --check
 python3 scripts/check-workspace.py
+python3 scripts/test-workspace.py
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
