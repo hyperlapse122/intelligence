@@ -348,3 +348,78 @@ class DeviceTests(unittest.TestCase):
         ):
             self.post(device, "delta", cursor=initial["cursor"], status=500)
         self.assertFalse(self.post(device, "delta", cursor=initial["cursor"])["reset"])
+
+    def test_incremental_documents_scopes_and_policy(self):
+        phone = self.enroll("Phone")
+        self.app.config["limits"] = {"offline_seconds": 120, "events": 40, "budget": 50}
+        self.assertEqual(
+            self.post(phone, "delta", cursor="")["limits"]["offline_seconds"], 120
+        )
+
+        def fetch(cursor=""):
+            return self.post(phone, "corpus_delta", cursor=cursor)
+
+        def put(key, value, expected=0):
+            self.app.knowledge(
+                {"action": "remember", "key": key, "value": value, "expected": expected}
+            )
+
+        put("alpha", "project timeline")
+        put("beta", "Tuesday")
+        first = fetch()
+        self.assertEqual(len(first["upserts"]), 2)
+        self.assertEqual(fetch(first["cursor"])["upserts"], [])
+        put("alpha", "project timeline changed", 1)
+        change = fetch(first["cursor"])
+        self.assertEqual(len(change["upserts"]), 1)
+        self.assertEqual(len(change["deleted"]), 1)
+        self.assertTrue(fetch(first["cursor"])["reset"])
+        self.app.config["search_aliases"] = {"schedule": "timeline"}
+        result = self.post(phone, "hybrid", query="schedule")
+        self.assertIn("timeline", result["items"][0]["text"])
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        model = folder / "model.txt"
+        model.write_text("3 2\ntimeline 1 0\nroadmap 1 0\ntuesday 0 1\n")
+        self.app.config["embedding_file"] = str(model)
+        semantic = self.post(phone, "hybrid", query="roadmap")
+        self.assertEqual(len(semantic["items"]), 1)
+        self.assertIn("timeline", semantic["items"][0]["text"])
+        self.assertEqual(
+            self.post(phone, "corpus_delta", team="lab", cursor=first["cursor"])[
+                "upserts"
+            ],
+            [],
+        )
+        self.app.config["permissions"] = {"index": False}
+        self.post(phone, "corpus_delta", cursor="", status=403)
+
+    def test_disjoint_merge_validates_original_and_replay(self):
+        a, b = self.enroll("one"), self.enroll("two")
+
+        def save(device, revision, draft, base, **kwargs):
+            return self.post(
+                device,
+                "save_draft",
+                revision=revision,
+                draft=draft,
+                base_draft=base,
+                request_id=uuid4().hex,
+                **kwargs,
+            )
+
+        base = "first\nsecond"
+        rev = save(a, "0", base, "")["revision"]
+        save(a, rev, "one\nsecond", base)
+        save(b, rev, "first\ntwo", "forged", status=409)
+        save(b, rev, "clash\nsecond", base, status=409)
+        body = {
+            "revision": rev,
+            "draft": "first\ntwo",
+            "base_draft": base,
+            "request_id": uuid4().hex,
+        }
+        reply = self.post(b, "save_draft", **body)
+        self.assertEqual(reply["draft"], "one\ntwo")
+        self.assertEqual(reply, self.post(b, "save_draft", **body))
+        save(a, reply["revision"], base, reply["draft"])
+        self.post(b, "save_draft", status=409, **body)

@@ -94,13 +94,13 @@ import BackgroundTasks
             }
             .task(id:store.searchValidation) {
                 guard let start = store.searchValidation else { return }
-                do { try await Task.sleep(for:.seconds(max(0,min(86400,start + 86400 - Date().timeIntervalSince1970)))) }
+                do { try await Task.sleep(for:.seconds(max(0,min(86400,start - Date().timeIntervalSince1970)))) }
                 catch { return }
                 store.expire()
             }
-            .task(id:store.snapshot?["validated"] as? Double) {
-                guard let start = store.snapshot?["validated"] as? Double else { return }
-                do { try await Task.sleep(for:.seconds(max(0,min(86400,start + 86400 - Date().timeIntervalSince1970)))) }
+            .task(id:store.deadline) {
+                guard let start = store.deadline else { return }
+                do { try await Task.sleep(for:.seconds(max(0,min(86400,start - Date().timeIntervalSince1970)))) }
                 catch { return }
                 store.expire()
             }

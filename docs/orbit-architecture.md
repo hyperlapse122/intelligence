@@ -63,3 +63,15 @@ Each device keeps a server manifest of row hashes for up to 16 scopes. An unknow
 Corpus requests read the existing Rust knowledge projection in pages of 64. They require read, ask, graph, resolve and index. The stamp binds the person, scope and projected content. A matching first page renews offline use. A changed corpus invalidates the old copy and requires downloading all pages. Changes during pagination produce HTTP 409. Clients publish only complete downloads. Offline keyword matching uses authorized document text and metadata. The original files and server inference stay on the server.
 
 The account and corpus each have a 24-hour offline window measured by the device clock. A known loss of access invalidates the affected local view. A disconnected device cannot receive immediate revocations. Reconnect to check permissions and replay queued goal submissions under their original IDs. Explicitly disabled goal access discards pending local goal edits. The Apple Handoff activity and both platforms' widgets carry a destination without the document, query, draft or device credential.
+
+## Phase 1. Search and sync policy
+
+The native clients use `corpus_delta` for a per-device, per-scope diff. The original `corpus` endpoint remains available to older clients. A changed citation removes its old ID and adds the new document. The server pages through the authorized corpus at a consistent stamp and records only row hashes in the device manifest. Cold sync and a stale cursor require a complete replacement in one response. The server still scans the corpus and holds the response in memory.
+
+Configure `embedding_file` on the personal or team profile to load a local word2vec text file. Its first line contains the word count and dimensions. Each subsequent line contains one case-folded word and its coordinates. The server averages normalized vectors, weights repeated terms up to four times and expands the query with matching documents. Without a model, the fallback uses sparse hashed word features and optional `search_aliases` (a per-scope dictionary from word to canonical term). It cannot infer unseen synonyms without matching context. The mobile clients use the supplied document vectors and lexical matches to find related entries locally.
+
+Account [limits](../apps/orbit/goals.md) can shorten offline validity to zero. Changes reach disconnected devices on their next contact. A client that supplies the original draft text can reconcile independent line edits against one of 32 recent revision hashes. Overlapping edits or a structural change require manual resolution.
+
+### Design decision
+
+Arena considered a shared dispatcher (A), a distinct corpus cursor (B), host-backed incremental extensions (C), and a policy envelope (D). B preserved old clients and isolated corpus rollback from agenda updates. We kept A's dispatcher, C's Rust projection and D's policy fields. Swarm assigned separate files to each platform and domain. All panel models were from the same vendor, so no independent vendor vote was available.

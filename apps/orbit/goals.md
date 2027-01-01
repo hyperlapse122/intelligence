@@ -25,14 +25,14 @@ budget has room, the model can select a list of distinct read steps starting
 with reasoning. It receives the caller's query, goal type, and step limit.
 Invalid responses fall back to the deterministic plan.
 
-The default budget is six attempts. A calendar batch raises this default
-when needed to cover all its events plus three reads. Each planning model
-request, read, or proposal reserves one attempt before it starts, including
-on retries.
-The maximum budget is 24. Pass `expires` as an absolute Unix timestamp in
-whole seconds. By default a goal expires after 24 hours. Submitting the same
-ID with the same inputs returns its current metadata and preserves the
-original deadline. Use a new ID to change the terms.
+The default budget is six attempts, up to the account's budget limit. A
+calendar batch raises this default when needed to cover all its events plus
+three reads, within the same limit. Each planning model request, read, or
+proposal reserves one attempt before it starts, including on retries.
+Pass `expires` as an absolute Unix timestamp in whole seconds. By default a
+goal expires after 24 hours. Submitting the same ID with the same inputs
+returns its current metadata and preserves the original deadline. Use a new
+ID to change the terms.
 
 The encrypted PostgreSQL store records the goal and execution metadata.
 The query and optional change are removed from goal state when it finishes,
@@ -47,10 +47,11 @@ scope, current permissions and source evidence again before returning data.
 A change in access or evidence can prevent retrieval even when `has_result`
 is true.
 
-The encrypted personal store retains up to 16 scheduled results per person
-across all scopes. Results expire 24 hours after completion. The next
-scheduler tick or access to that goal removes expired data. A scheduled
-result larger than 512 KiB in JSON fails the attempt before staging changes.
+The encrypted personal store retains scheduled results across all scopes
+according to the account's limits. When the store exceeds the result count
+limit, it removes the oldest results first. The next scheduler tick or goal
+access removes expired data. If retention is enabled, a scheduled result
+that exceeds the byte limit fails the attempt before staging changes.
 Narrow the query if the result exceeds this limit.
 
 After a source failure, a later attempt starts the reads again.
@@ -119,9 +120,9 @@ The authenticated workspace `submit` action also accepts `write` or `change`, `b
 
 ## Personal calendar batches
 
-Pass `writes` to submit up to 21 distinct events in one goal. Supply whole
-Unix seconds for the start and end. Use a separate goal for a ledger change
-or a single `write`.
+Pass `writes` to submit distinct events in one goal, up to the account's
+event limit. Supply whole Unix seconds for the start and end. Use a separate
+goal for a ledger change or a single `write`.
 
 ```python
 writes = [
@@ -143,3 +144,23 @@ in one transaction. Read `proposal_ids` from the completed goal in event
 order. An identical event on the same target reuses its existing review
 unless it was rejected. Each review needs its own decision. Cancelling before
 completion prevents staging the entire batch.
+
+## Account limits
+
+Set `limits` in the operator-managed personal account profile. Each omitted
+field uses its default. Values must be integers in the ranges below.
+
+| Field | Default | Range | Applies to |
+| --- | ---: | ---: | --- |
+| `events` | 21 | 0–256 | Calendar events per goal. Zero disables calendar event proposals in goals. |
+| `budget` | 24 | 1–512 | Attempts per goal, including retries and proposals. Every goal needs at least one attempt for a read. |
+| `result_count` | 16 | 0–100 | Scheduled results retained across the account. Zero turns off result retention. |
+| `result_bytes` | 524288 | 1–2097152 | Maximum JSON size in bytes for one scheduled result. |
+| `result_ttl` | 86400 | 1–2592000 | Seconds to keep a scheduled result after completion. |
+| `offline_seconds` | 86400 | 0–86400 | Seconds a device can use a cached workspace view without connecting. Zero disables offline use. |
+
+The event and budget limits apply when a goal is submitted. A batch also
+needs enough budget for at least one read and one proposal per event. A
+retention change can remove saved results. Raising the time limit applies
+to new results. A new offline validity period takes effect when a device
+next syncs.

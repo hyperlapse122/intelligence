@@ -64,18 +64,34 @@ internal class Orbit(
         schedule(false)
     }
 
-    fun save(root: Obj) = vault.save(root)
+    fun save(root: Obj) {
+        val scopes = root.child("scopes")
+        val online = scopes.keys().asSequence().filter { scopes.getJSONObject(it).lease() == 0L }.toList()
+        if (online.isEmpty()) {
+            vault.save(root)
+            return
+        }
+        val stored = Obj(root.toString())
+        val storedScopes = stored.child("scopes")
+        for (team in online) {
+            storedScopes.put(team, obj("limits" to scopes.getJSONObject(team).getJSONObject("limits")))
+        }
+        vault.save(stored)
+    }
     fun call(root: Obj, team: String, action: String, args: Obj = Obj()): Obj {
         val body = Obj(args.toString()).put("action", action).put("team", if (team.isEmpty()) Obj.NULL else team)
         return send(root.getString("url"), body, root.getString("token"))
     }
 
-    private fun delta(root: Obj, team: String, scope: Obj) {
+    fun delta(root: Obj, team: String, scope: Obj) {
         val reply = try {
             call(root, team, "delta", obj("cursor" to scope.optString("cursor")))
         } catch (error: Rejected) {
             if (error.status == 403) {
-                if (team.isEmpty()) erase()
+                if (team.isEmpty()) {
+                    erase()
+                    root.keys().asSequence().toList().forEach(root::remove)
+                }
                 else {
                     root.child("scopes").remove(team)
                     root.put("teams", JSONArray(root.list("teams").strings() - team))
@@ -89,65 +105,64 @@ internal class Orbit(
         root.put("teams", JSONArray(teams))
         val scopes = root.child("scopes")
         scopes.keys().asSequence().toList().filter { it.isNotEmpty() && it !in teams }.forEach { scopes.remove(it) }
-        check(team.isEmpty() || team in teams)
+        if (team.isNotEmpty() && team !in teams) {
+            save(root)
+            throw Rejected(403)
+        }
+        val offline = scope.lease() > 0L
         scope.applyDelta(reply, System.currentTimeMillis())
+        if (offline && scope.lease() == 0L) {
+            scope.remove("edit")
+            scope.remove("outbox")
+        }
         save(root)
     }
 
-    fun sync(root: Obj, team: String) {
+    fun sync(root: Obj, team: String, loadDelta: Boolean = true) {
         if (!root.has("token")) return
         val scope = root.child("scopes").child(team)
-        delta(root, team, scope)
+        if (loadDelta) delta(root, team, scope)
         val edit = scope.optJSONObject("edit")
         if (edit != null && !scope.conflict()) {
             if (edit.getString("draft") != scope.getString("draft")) {
                 try {
                     val saved = call(root, team, "save_draft", edit)
-                    scope.put("revision", saved.getString("revision")).put("draft", edit.getString("draft"))
+                    scope.put("revision", saved.getString("revision"))
+                        .put("draft", saved.optString("draft", edit.getString("draft")))
                 } catch (e: Rejected) {
-                    if (e.status == 409) delta(root, team, scope)
+                    if (e.status == 403 || e.status == 409) delta(root, team, scope)
+                    if (e.status == 409) {
+                        scope.put("conflict_revision", scope.getString("revision"))
+                        save(root)
+                    }
                     throw e
                 }
             }
             scope.remove("edit")
+            scope.remove("conflict_revision")
             save(root)
+        } else if (edit != null && scope.lease() == 0L) {
+            throw Rejected(409)
         }
         val pending = scope.list("outbox").length()
         val rejected = scope.flushGoals(
             submit = { call(root, team, "submit", it) },
             checkpoint = { save(root) }
         )
-        if (scope.list("outbox").length() < pending) delta(root, team, scope)
+        if (scope.list("outbox").length() < pending || rejected?.status == 403) delta(root, team, scope)
         refreshCorpus(root, team, scope)
         if (rejected != null) throw rejected
     }
 
     private fun refreshCorpus(root: Obj, team: String, scope: Obj) {
-        if (!scope.list("features").strings().containsAll(corpusFeatures)) return
-        var offset = 0
-        var stamp = scope.optString("stamp")
-        val documents = JSONArray()
+        if (scope.lease() == 0L || !scope.list("features").strings().containsAll(corpusFeatures)) return
+        val cursor = scope.optJSONObject("corpus")?.getString("cursor").orEmpty()
         try {
-            while (true) {
-                val page = call(root, team, "corpus", obj("offset" to offset, "stamp" to stamp))
-                if (page.getBoolean("unchanged")) break
-                if (offset > 0) check(stamp == page.getString("stamp"))
-                stamp = page.getString("stamp")
-                if (offset == 0) {
-                    scope.clearIndex()
-                    save(root)
-                }
-                page.getJSONArray("documents").objects().forEach { documents.put(it) }
-                if (page.isNull("next")) {
-                    scope.put("docs", documents).put("stamp", stamp)
-                    break
-                }
-                offset = page.getInt("next").also { check(it > offset) }
-            }
-            scope.put("indexed", System.currentTimeMillis())
+            val reply = call(root, team, "corpus_delta", obj("cursor" to cursor))
+            scope.applyCorpusDelta(reply, System.currentTimeMillis())
             save(root)
         } catch (e: Rejected) {
-            if (e.status == 403 || e.status == 409) {
+            if (e.status == 403) {
                 scope.clearIndex()
                 save(root)
             }

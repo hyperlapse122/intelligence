@@ -72,6 +72,25 @@ func requestID() -> String { UUID().uuidString.lowercased().replacingOccurrences
 struct Draft: Codable {
     var revision, text: String
     var request: String?
+    var base: String?
+
+    mutating func edit(_ value: String) {
+        if request == nil { base = text }
+        request = requestID()
+        text = value
+    }
+    var payload: Object {
+        var result: Object = ["revision":revision,"draft":text,"request_id":request ?? ""]
+        if let base { result["base_draft"] = base }
+        return result
+    }
+    mutating func accept(_ response: Object) throws {
+        guard let next = response["revision"] as? String else { throw Problem.invalid }
+        revision = next
+        text = response["draft"] as? String ?? text
+        request = nil
+        base = nil
+    }
     func conflicts(_ remote: Draft) -> Bool {
         request != nil && revision != remote.revision && text != remote.text
     }
