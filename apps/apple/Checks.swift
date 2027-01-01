@@ -125,10 +125,12 @@ import CryptoKit
         try s.saveJSON(["items":[proposal]],nil,"queue")
         let items = try s.loadJSON(nil,"queue")["items"] as? [Object]
         precondition(items?.first?["request_id"] as? String == id && (items?.first?["writes"] as? [Object])?.count == 1)
-        let blocked = try await s.deliverGoals(nil,eventLimit:0) { _ in fatalError("event cap ignored") }
+        precondition(!Offline.canEnqueue(proposal,eventLimit:0))
+        precondition(Offline.canEnqueue(proposal,eventLimit:2))
+        let blocked = try await s.deliverGoals(nil) { _ in throw Problem.invalid }
         precondition(!blocked)
         do {
-            _ = try await s.deliverGoals(nil,eventLimit:2) { item in
+            _ = try await s.deliverGoals(nil) { item in
                 precondition(item["request_id"] as? String == id)
                 throw URLError(.networkConnectionLost)
             }
@@ -136,12 +138,19 @@ import CryptoKit
         } catch let error as URLError where error.code == .networkConnectionLost {}
         let retryQueue = try s.queuedGoals(nil)
         precondition(retryQueue.count == 1 && retryQueue.first?["request_id"] as? String == id)
+        precondition(!Offline.canEnqueue(proposal,eventLimit:0))
+        let recovered = try await s.deliverGoals(nil) { item in
+            precondition(item["request_id"] as? String == id)
+            return ["id":id]
+        }
+        let afterRecovery = try s.queuedGoals(nil)
+        precondition(recovered && afterRecovery.isEmpty)
         let second = requestID()
         let third = requestID()
         let pending: [Object] = [proposal,["team":NSNull(),"request_id":second],
                                  ["team":NSNull(),"request_id":third],["team":NSNull()]]
         try s.saveJSON(["items":pending],nil,"queue")
-        let delivered = try await s.deliverGoals(nil,eventLimit:2) { item in
+        let delivered = try await s.deliverGoals(nil) { item in
             if item["request_id"] as? String == id { throw Problem.restricted }
             if item["request_id"] as? String == second { return ["id":"unrelated"] }
             return ["id":third]
@@ -151,7 +160,7 @@ import CryptoKit
         precondition(remaining.compactMap { $0["request_id"] as? String } == [id,second])
         _ = try s.removeGoal(nil,at:2,matching:remaining[2])
         _ = try s.removeGoal(nil,at:1,matching:remaining[1])
-        let retried = try await s.deliverGoals(nil,eventLimit:2) { item in
+        let retried = try await s.deliverGoals(nil) { item in
             precondition(item["request_id"] as? String == id)
             return ["id":id]
         }

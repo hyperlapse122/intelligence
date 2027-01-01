@@ -69,6 +69,12 @@ enum Offline {
     static func seconds(_ data: Object) -> Int {
         max(0,min(86400,(data["limits"] as? Object)?["offline_seconds"] as? Int ?? 0))
     }
+    static func canEnqueue(_ item: Object, eventLimit: Int) -> Bool {
+        guard let writes = item["writes"] else { return true }
+        guard let events = writes as? [Object] else { return false }
+        return events.count <= eventLimit
+    }
+
     static func events(_ data: Object) -> Int {
         max(0,(data["limits"] as? Object)?["events"] as? Int ?? 0)
     }
@@ -156,13 +162,14 @@ extension Session {
     }
 
     @MainActor
-    func deliverGoals(_ team: String?, eventLimit: Int, submit: (Object) async throws -> Object) async throws -> Bool {
+    func deliverGoals(_ team: String?, submit: (Object) async throws -> Object) async throws -> Bool {
         let original = try queuedGoals(team)
         var delivered = 0
         for (index,item) in original.enumerated() {
             try Task.checkCancellation()
-            guard (item["writes"] as? [Object] ?? []).count <= eventLimit,
-                  (team == nil ? item["team"] is NSNull : item["team"] as? String == team),
+            // An earlier attempt may have committed before a limit change.
+            // The server distinguishes its receipt from a new submission.
+            guard (team == nil ? item["team"] is NSNull : item["team"] as? String == team),
                   team == nil || item["writes"] == nil,
                   let id = item["request_id"] as? String, id.utf8.count == 32,
                   id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { continue }
