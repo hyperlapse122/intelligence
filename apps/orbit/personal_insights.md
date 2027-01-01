@@ -57,8 +57,12 @@ for preview and submits only the validated records to `import_health` on confirm
   Each needs an `effectiveDateTime` (date or timestamp with time zone),
   `code.text` or the first coding’s display or code, and an exact
   `valueQuantity.value` with a unit or unit code. Orbit keeps the source
-  calendar date and unit. It derives IDs from the Observation ID or, if
-  absent, the timestamp and measurement. Use one source per ID namespace.
+  calendar date and unit. A Bundle entry’s absolute `fullUrl` identifies the
+  measurement across imports, so different providers can reuse a local ID.
+  Orbit hashes the URI locally. Without it, Orbit uses the Observation ID
+  or, if absent, the timestamp and measurement. Keep those IDs unique across
+  sources. Earlier imports did not retain the URI, so check the preview for
+  duplicates when importing an older Bundle again.
   Only import your own observations. Orbit does not verify patient identity.
 
 ## Summary

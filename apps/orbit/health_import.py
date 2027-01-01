@@ -41,7 +41,7 @@ def measurement_time(when):
     return when
 
 
-def _observation(resource):
+def _observation(resource, *, full_url=None):
     if not isinstance(resource, dict) or resource.get("resourceType") != "Observation":
         raise ValueError("Expected a FHIR Observation")
     code = resource.get("code")
@@ -79,7 +79,14 @@ def _observation(resource):
     key = resource.get("id")
     if key is not None and (not isinstance(key, str) or not key.strip()):
         raise ValueError("Invalid observation ID")
-    record["id"] = digest(["fhir", key or [when, record]])
+    if full_url is not None:
+        if not isinstance(full_url, str) or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", full_url
+        ):
+            raise ValueError("Expected an absolute observation URI")
+        record["id"] = digest(["fhir-full-url", full_url])
+    else:
+        record["id"] = digest(["fhir", key or [when, record]])
     if len(when) > 10:
         record["measured_at"] = when
     return record
@@ -102,6 +109,8 @@ def preview_records(text):
             isinstance(e, dict) for e in entries
         ):
             raise ValueError("Expected a list of Bundle entries")
-        return [_observation(e.get("resource")) for e in entries]
+        return [
+            _observation(e.get("resource"), full_url=e.get("fullUrl")) for e in entries
+        ]
     except (csv.Error, RecursionError, OverflowError, ValueError):
         raise ValueError("Check the health export format and values") from None
