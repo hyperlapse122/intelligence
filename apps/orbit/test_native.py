@@ -163,6 +163,40 @@ class DeviceTests(unittest.TestCase):
         )
         self.assertEqual(self.post(tablet, "personal_insights", op="list")["items"], [])
 
+    def test_restored_measurement_requires_current_delete_generation(self):
+        phone, tablet = self.enroll("Phone"), self.enroll("Tablet")
+
+        def call(device, op, **args):
+            return self.post(device, "personal_insights", op=op, **args)
+
+        item = {
+            "kind": "health",
+            "id": "mass",
+            "date": "2027-01-02",
+            "metric": "Weight",
+            "value": 60,
+            "unit": "kg",
+        }
+        call(phone, "import_health", records=[item])
+        deletion = {"kind": "health", "id": "mass", "expected": item}
+        self.assertTrue(call(phone, "delete", **deletion)["deleted"])
+        restore = call(tablet, "preview_health", records=[item])
+        call(tablet, "import_health", records=[item], version=restore["version"])
+        self.assertTrue(call(phone, "delete", **deletion)["restored"])
+        call(phone, "delete", kind="health", id="mass", status=409)
+        listing = call(tablet, "list")
+        self.assertEqual(listing["items"], [item])
+        generation = listing["generations"]["health:mass"]
+        self.assertEqual(generation, 1)
+        self.assertTrue(
+            call(tablet, "delete", generation=generation, **deletion)["deleted"]
+        )
+        self.assertTrue(
+            call(tablet, "delete", generation=generation, **deletion)["deleted"]
+        )
+        call(phone, "delete", status=409, **deletion)
+        self.assertEqual(call(phone, "list")["items"], [])
+
     def test_simultaneous_drafts_and_stale_replay(self):
         mac, phone = self.enroll("Mac"), self.enroll("Phone")
         base = self.post(mac, "sync")["revision"]

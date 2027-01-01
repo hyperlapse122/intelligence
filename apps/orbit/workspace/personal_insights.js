@@ -62,7 +62,7 @@ async function personal_insights() {
           `<option value="${esc(key)}" ${key === value ? "selected" : ""}>${esc(label)}</option>`,
       )
       .join("");
-  let { items } = await request("list");
+  let { items, generations = {} } = await request("list");
   const records = (kind) => items.filter((x) => x.kind === kind);
   function describe(item) {
     return fields[item.kind]
@@ -125,19 +125,20 @@ async function personal_insights() {
   }
   async function refresh(kind, message) {
     closeDialog();
-    ({ items } = await request("list"));
+    ({ items, generations = {} } = await request("list"));
     render(kind);
     announce(message);
   }
   function remove(item) {
     const { kind, id } = item;
+    const generation = generations[`${kind}:${id}`] ?? 0;
     show(
       kinds[kind] + " 기록을 삭제할까요?",
       `<p>${esc(describe(item))}</p>${kind === "habit" ? "<p>실천 기록이 있으면 먼저 삭제하세요.</p>" : kind === "goal" ? "<p>일정에 연결된 목표는 삭제할 수 없습니다.</p>" : ""}${button(
         "삭제",
         async () => {
-          await request("delete", { kind, id, expected: item });
-          await refresh(kind, "기록을 삭제했습니다.");
+          const result = await request("delete", { kind, id, expected: item, generation });
+          await refresh(kind, result.restored ? "다른 기기에서 복원한 기록을 유지했습니다." : "기록을 삭제했습니다.");
         },
       )}`,
     );

@@ -320,6 +320,7 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
         }
         var options by remember { mutableStateOf<Map<String, String>?>(null) }
         var lines by remember { mutableStateOf<List<String>?>(null) }
+        var generations by remember { mutableStateOf(Obj()) }
         var saved by remember { mutableStateOf<List<Obj>?>(null) }
         var raw by remember { mutableStateOf("") }
         var preview by remember { mutableStateOf<Obj?>(null) }
@@ -327,7 +328,10 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
         val load = {
             if (mode == "records") {
                 saved = null
-                m.online("personal_insights", obj("op" to "list"), { it.list("items").objects() }) { saved = it }
+                m.online("personal_insights", obj("op" to "list"), { it }) {
+                    generations = it.optJSONObject("generations") ?: Obj()
+                    saved = it.list("items").objects()
+                }
             } else if (relation != null) {
                 m.online("personal_insights", obj("op" to "list", "kind" to relation), {
                     it.list("items").objects().associate { row -> row.getString("id") to row.getString("name") }
@@ -360,11 +364,16 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                     Text(kinds[kind] ?: kind)
                     Text(detail)
                     if (kind in kinds) TextButton({ editRecord(row) }, enabled = !m.busy) { Text("기록 수정") }
+                    val generation = generations.optLong("$kind:${row.getString("id")}")
                     ConfirmRemoval("기록 삭제", detail, !m.busy) {
                         m.online("personal_insights", obj("op" to "delete", "kind" to kind,
-                            "id" to row.getString("id"), "expected" to row), { it.getBoolean("deleted") }) {
-                            saved = saved?.filterNot { current -> current === row }
-                            message = if (it) "기록을 삭제했습니다." else "이미 삭제된 기록입니다."
+                            "id" to row.getString("id"), "expected" to row, "generation" to generation), { it }) {
+                            if (it.optBoolean("restored")) {
+                                message = "다른 기기에서 복원한 기록을 유지했습니다. 기록을 새로고침해 주세요."
+                            } else {
+                                saved = saved?.filterNot { current -> current === row }
+                                message = if (it.getBoolean("deleted")) "기록을 삭제했습니다." else "이미 삭제된 기록입니다."
+                            }
                         }
                     }
                     HorizontalDivider()

@@ -513,16 +513,23 @@ def dispatch(app, team, body):
         else:
             records = state.setdefault("personal_records", {})
             plans = state.setdefault("personal_plans", {})
-        if op == "list":
-            return {
-                "items": [
-                    item
-                    for name in sorted(records)
-                    if kind is None or name == kind
-                    for _, item in sorted(records[name].items())
-                ]
-            }
         deleted = state.get("deleted_personal_ids", {})
+        if op == "list":
+            rows = [
+                item
+                for name in sorted(records)
+                if kind is None or name == kind
+                for _, item in sorted(records[name].items())
+            ]
+            generations = {
+                f"{row['kind']}:{row['id']}": generation
+                for row in rows
+                if (generation := deleted.get(digest([row["kind"], row["id"]])))
+            }
+            return {
+                "items": rows,
+                **({"generations": generations} if generations else {}),
+            }
         if op == "save":
             current = records.get(item["kind"], {}).get(item["id"])
             if current is None and digest([item["kind"], item["id"]]) in deleted:
@@ -534,10 +541,30 @@ def dispatch(app, team, body):
             current = records.get(kind, {}).get(key)
             marker = digest([kind, key])
             receipts = state.get("personal_delete_receipts", {})
-            if "expected" in body and current != body["expected"]:
-                if current is None and receipts.get(marker) == digest(body["expected"]):
-                    return {"deleted": True}
-                raise FileExistsError("Record changed")
+            generation = deleted.get(marker, 0)
+            expected_generation = body.get("generation", 0)
+            if type(expected_generation) is not int or expected_generation < 0:
+                raise ValueError("Invalid record generation")
+            if (
+                "expected" not in body
+                and current is not None
+                and generation != expected_generation
+            ):
+                raise FileExistsError("Record restored. Refresh before deleting")
+            if "expected" in body:
+                if expected_generation != generation:
+                    if (
+                        expected_generation == generation - 1
+                        and receipts.get(marker) == digest(body["expected"])
+                        and (current is None or current == body["expected"])
+                    ):
+                        return {
+                            "deleted": True,
+                            **({"restored": True} if current else {}),
+                        }
+                    raise FileExistsError("Record restored. Refresh before deleting")
+                if current != body["expected"]:
+                    raise FileExistsError("Record changed")
             result = _delete(records, plans, kind, key)
             if result["deleted"]:
                 state.setdefault("deleted_personal_ids", {})[marker] = (
