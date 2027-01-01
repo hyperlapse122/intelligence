@@ -401,6 +401,9 @@ def dispatch(app, team, body):
                 ]
             }
         if op == "save":
+            current = records.get(item["kind"], {}).get(item["id"])
+            if "expected" in body and current != body["expected"] and current != item:
+                raise FileExistsError("Record changed")
             return _save(records, item)
         if op == "delete":
             if (

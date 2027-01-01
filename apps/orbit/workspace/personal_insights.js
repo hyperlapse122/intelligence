@@ -112,13 +112,14 @@ async function personal_insights() {
       kinds[kind] + (item.id ? " 수정" : " 추가"),
       `<form class="stack" id="recordEdit">${fields[kind].map((k) => field(k, item[k])).join("")}<button class="primary">저장</button></form>`,
     );
+    const id = item.id || crypto.randomUUID();
     form("#recordEdit", async (values) => {
-      const record = { kind, id: item.id || crypto.randomUUID() };
+      const record = { kind, id };
       for (const [k, v] of Object.entries(values))
         if (v.trim())
           record[k] = ["minutes", "value"].includes(k) ? Number(v) : v.trim();
       if (item.measured_at && record.date === item.date) record.measured_at = item.measured_at;
-      await request("save", { record });
+      await request("save", { record, expected: item.id ? item : null });
       await refresh(kind, "기록을 저장했습니다.");
     });
   }
@@ -135,7 +136,7 @@ async function personal_insights() {
       `<p>${esc(describe(item))}</p>${kind === "habit" ? "<p>실천 기록이 있으면 먼저 삭제하세요.</p>" : kind === "goal" ? "<p>일정에 연결된 목표는 삭제할 수 없습니다.</p>" : ""}${button(
         "삭제",
         async () => {
-          await request("delete", { kind, id });
+          await request("delete", { kind, id, expected: item });
           await refresh(kind, "기록을 삭제했습니다.");
         },
       )}`,

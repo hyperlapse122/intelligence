@@ -94,7 +94,7 @@ struct InsightPanel: View {
         }
         .sheet(item:$editing) { form in
             RecordEditor(form:form,habits:rows.filter { $0["kind"] as? String == "habit" }) { record in
-                send("save",["record":record]) { saved in
+                send("save",["record":record,"expected":form.record.isEmpty ? NSNull() as Any : form.record]) { saved in
                     editing = nil
                     rows.removeAll { $0["id"] as? String == saved["id"] as? String && $0["kind"] as? String == saved["kind"] as? String }
                     rows.append(saved)
@@ -280,7 +280,7 @@ struct InsightPanel: View {
         }.confirmationDialog("이 기록을 삭제할까요?",isPresented:Binding(get:{ deletion != nil },set:{ if !$0 { deletion = nil } }),titleVisibility:.visible,presenting:deletion) { i in
             Button("삭제",role:.destructive) {
                 guard rows.indices.contains(i) else { return }
-                send("delete",["kind":rows[i]["kind"] as? String ?? "","id":rows[i]["id"] as? String ?? ""]) { _ in
+                send("delete",["expected":rows[i],"kind":rows[i]["kind"] as? String ?? "","id":rows[i]["id"] as? String ?? ""]) { _ in
                     rows.remove(at:i); summary = [:]
                 }
             }
@@ -320,6 +320,10 @@ private struct RecordEditor: View {
                 guard let n = Double(value), n.isFinite else { return nil }
                 result[key] = n
             } else { result[key] = value }
+        }
+        if kind == "health", let date = result["date"] as? String,
+           date == form.record["date"] as? String {
+            result["measured_at"] = form.record["measured_at"]
         }
         return result
     }

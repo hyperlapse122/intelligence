@@ -304,6 +304,29 @@ class PersonalInsightsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preview(60, offset)
 
+    def test_competing_record_edits_and_lost_receipt(self):
+        original = self.save(
+            "health",
+            "mass",
+            date="2027-01-02",
+            metric="weight",
+            value=60,
+            unit="kg",
+            measured_at="2027-01-02T18:00:00Z",
+        )
+        updated = {**original, "value": 61}
+        for _ in range(2):
+            self.assertEqual(
+                self.call("save", record=updated, expected=original), updated
+            )
+        for expected in (original, None):
+            with self.assertRaises(FileExistsError):
+                self.call("save", record={**original, "value": 62}, expected=expected)
+        self.assertEqual(self.call("list", kind="health")["items"], [updated])
+        self.call("delete", kind="health", id="mass", expected=updated)
+        with self.assertRaises(FileExistsError):
+            self.call("save", record=original, expected=updated)
+
     def test_stale_removal(self):
         first = self.save("habit", "walk", name="Walk")
         latest = self.save("habit", "walk", name="Walk outside")
