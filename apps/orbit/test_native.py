@@ -146,6 +146,23 @@ class DeviceTests(unittest.TestCase):
         )
         self.assertEqual(self.post(phone, "sync")["person"], "owner")
 
+    def test_lost_personal_delete_response(self):
+        phone, tablet = self.enroll("Phone"), self.enroll("Tablet")
+        item = {"kind": "habit", "id": "walk", "name": "Walk"}
+        self.post(phone, "personal_insights", op="save", record=item, expected=None)
+        args = {"op": "delete", "kind": "habit", "id": "walk", "expected": item}
+        for device in (phone, phone, tablet):
+            self.assertEqual(
+                self.post(device, "personal_insights", **args), {"deleted": True}
+            )
+        self.post(
+            tablet,
+            "personal_insights",
+            status=409,
+            **(args | {"expected": item | {"name": "Run"}}),
+        )
+        self.assertEqual(self.post(tablet, "personal_insights", op="list")["items"], [])
+
     def test_simultaneous_drafts_and_stale_replay(self):
         mac, phone = self.enroll("Mac"), self.enroll("Phone")
         base = self.post(mac, "sync")["revision"]

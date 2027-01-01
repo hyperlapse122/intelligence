@@ -414,6 +414,17 @@ class PersonalInsightsTests(unittest.TestCase):
             self.call("import_health", records=[item], version=batch["version"])
         self.assertEqual(self.call("list")["items"], [])
 
+        restore = self.call("preview_health", records=[item])
+        self.assertTrue(
+            self.call("delete", kind="health", id=item["id"], expected=edited)[
+                "deleted"
+            ]
+        )
+        self.call("import_health", records=[item], version=restore["version"])
+        with self.assertRaises(FileExistsError):
+            self.call("delete", kind="health", id=item["id"], expected=edited)
+        self.assertEqual(self.call("list")["items"], [item])
+
     def test_reproposal_after_rejection_and_retry(self):
         self.save("goal", "learn", name="French", action="Lesson")
         args = {"goal_id": "learn", "date": "2027-03-12", "time": "12:00"}

@@ -420,17 +420,25 @@ def dispatch(app, team, body):
                 raise FileExistsError("Record changed")
             return _save(records, item)
         if op == "delete":
-            if (
-                "expected" in body
-                and records.get(kind, {}).get(key) != body["expected"]
-            ):
+            current = records.get(kind, {}).get(key)
+            marker = digest([kind, key])
+            receipts = state.get("personal_delete_receipts", {})
+            if "expected" in body and current != body["expected"]:
+                if current is None and receipts.get(marker) == digest(body["expected"]):
+                    return {"deleted": True}
                 raise FileExistsError("Record changed")
             result = _delete(records, plans, kind, key)
             if result["deleted"]:
-                marker = digest([kind, key])
                 state.setdefault("deleted_personal_ids", {})[marker] = (
                     deleted.get(marker, 0) + 1
                 )
+                # Keep only the last confirmed deletion, without retaining its contents.
+                if "expected" in body:
+                    state.setdefault("personal_delete_receipts", {})[marker] = digest(
+                        body["expected"]
+                    )
+                else:
+                    receipts.pop(marker, None)
             return result
         if op in ("preview_health", "import_health"):
             prior = [records.get(row["kind"], {}).get(row["id"]) for row in items]
