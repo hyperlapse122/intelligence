@@ -179,6 +179,53 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(self.post(mac, "sync")["draft"], "reconciled")
         self.post(mac, "save_draft", **next_edit, status=409)
 
+    def test_calendar_instruction_keeps_workspace_title_and_identity(self):
+        phone = self.enroll("Phone")
+        request = {
+            "request_id": uuid4().hex,
+            "title": "Research Atlas",
+            "query": "Atlas / 일정 추가: home 2027-04-05T09:00+09:00 2027-04-05T10:00+09:00 Staff meeting",
+        }
+        receipt = self.post(phone, "submit", **request)
+        self.assertEqual(
+            self.post(phone, "sync")["goals"][0]["title"], request["title"]
+        )
+        self.assertEqual(self.post(phone, "submit", **request), receipt)
+        self.post(phone, "submit", status=409, **(request | {"title": "Different"}))
+        self.post(
+            phone,
+            "submit",
+            status=409,
+            **(request | {"query": request["query"] + " changed"}),
+        )
+
+    def test_studio_replays_receipt_after_target_removal(self):
+        phone = self.enroll("Phone")
+        request = {
+            "request_id": uuid4().hex,
+            "title": "Studio",
+            "query": "Atlas",
+            "steps": ["reason"],
+            "write": {
+                "name": "home",
+                "action": {
+                    "kind": "event",
+                    "verb": "create",
+                    "title": "Meeting",
+                    "start": 100,
+                    "end": 160,
+                },
+            },
+        }
+        receipt = self.post(phone, "submit", **request)
+        with patch.dict(self.app.config, targets={}):
+            self.assertEqual(self.post(phone, "submit", **request), receipt)
+            self.post(
+                phone, "submit", status=400, **(request | {"request_id": uuid4().hex})
+            )
+            self.post(phone, "submit", status=409, **(request | {"title": "Different"}))
+            self.assertEqual(len(self.local("goals")["items"]), 1)
+
     def test_batch_scheduled_results_and_competing_approvals(self):
         mac, phone = self.enroll("Mac"), self.enroll("Phone")
         self.app.knowledge(
