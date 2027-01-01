@@ -86,7 +86,10 @@ class Personal:
 
         return execute(self, request, team)
 
-    def validate_goal(self, team, results):
+    def validate_goal(self, team, results, *, state=None):
+        if state is None:
+            with life_store.edit(self.config) as current:
+                return self.validate_goal(team, results, state=current)
         from advanced import _policy
 
         enabled = _policy(self, team, "reason")
@@ -101,22 +104,21 @@ class Personal:
             row["citation"]
             for row in results.get("recommend", {}).get("suggestions", [])
         )
-        with life_store.edit(self.config) as state:
-            response = self._host(
-                state,
-                "knowledge",
-                team=team,
-                denied=sorted(KNOWLEDGE - enabled),
-                request={
-                    "action": "corpus_page",
-                    "limit": 0,
-                    "offset": 0,
-                    "proofs": results["reason"]["evidence"],
-                    "references": references,
-                },
-            )
-            if "error" in response:
-                raise PermissionError("Goal evidence changed")
+        response = self._host(
+            state,
+            "knowledge",
+            team=team,
+            denied=sorted(KNOWLEDGE - enabled),
+            request={
+                "action": "corpus_page",
+                "limit": 0,
+                "offset": 0,
+                "proofs": results["reason"]["evidence"],
+                "references": references,
+            },
+        )
+        if "error" in response:
+            raise PermissionError("Goal evidence changed")
 
     def require(self, *features):
         if not self.enabled.issuperset(features):

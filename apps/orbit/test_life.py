@@ -713,6 +713,44 @@ class PersonalTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             dispatch(app, cursor)
 
+    def test_concurrent_edit_invalidates_goal_before_publication(self):
+        memory = {"action": "remember", "key": "atlas"}
+        self.app.knowledge(memory | {"value": "Atlas | leads | Alice", "expected": 0})
+        write = {
+            "name": "home",
+            "action": {
+                "kind": "event",
+                "verb": "create",
+                "title": "Atlas follow-up",
+                "start": 1800000000,
+                "end": 1800003600,
+            },
+        }
+        queued = goals.submit(self.app, "race", "Atlas", write=write)
+        other = Personal(self.config, self.auth)
+        edit = goals._edit
+        encode = goals._encoded
+
+        def edit_while_sizing_results(value):
+            # Scheduled runs size their output after the last reservation
+            # and just before acquiring the publication transaction.
+            if isinstance(value, dict) and "reason" in value:
+                other.knowledge(
+                    memory | {"value": "Atlas | leads | Bob", "expected": 1}
+                )
+            return encode(value)
+
+        with (
+            patch.object(goals, "_encoded", edit_while_sizing_results),
+            self.assertRaises(PermissionError),
+        ):
+            goals.run(self.app, "race", _scheduled=True)
+        self.assertNotIn(queued["proposal_id"], self.app.pending()["external"])
+        with edit(self.app, None) as state:
+            goal = state["goals"]["race"]
+            self.assertNotIn("result", goal)
+            self.assertEqual(goal["error"], "permission_denied")
+
     def test_workflow_stages_once_before_manual_approval(self):
         from workspace_api import dispatch
 
