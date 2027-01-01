@@ -1,5 +1,7 @@
 package io.intelligence.orbit
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.core.content.IntentCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -30,10 +34,30 @@ import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
     private val model: OrbitModel by viewModels()
+    private var widgetRoute by mutableStateOf<Pair<Int, Int>?>(null)
+
+    private fun openIntent(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND) {
+            val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+            if (uri != null) model.selectCapture(uri, fromShare = true)
+            else intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { model.shareText(it.toString()) }
+        } else if (intent.hasExtra("page")) {
+            widgetRoute = (widgetRoute?.first ?: 0) + 1 to intent.getIntExtra("page", 0).coerceIn(0, 3)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openIntent(intent)
+    }
+
     override fun onResume() { super.onResume(); model.resume() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) openIntent(intent)
         setContent {
             val scheme = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFB8BFFF))
                          else lightColorScheme(primary = Color(0xFF404BB5), surface = Color(0xFFFAF9FF))
@@ -43,7 +67,13 @@ class MainActivity : ComponentActivity() {
                         when {
                             !model.ready -> CircularProgressIndicator()
                             model.person.isEmpty() -> Pairing(model)
-                            else -> key(model.person,model.team) { Workspace(model, intent.getIntExtra("page", 0).coerceIn(0,3)) }
+                            else -> {
+                                LaunchedEffect(model.pendingShare, model.team, model.busy) {
+                                    if (model.pendingShare && model.team.isNotEmpty() && !model.busy)
+                                        model.select("")
+                                }
+                                key(model.person, model.team) { Workspace(model, widgetRoute) }
+                            }
                         }
                     }
                 }
@@ -88,11 +118,38 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun Workspace(m: OrbitModel, initial: Int) {
+private enum class Destination(val label: String) {
+    Agenda("일정"), Search("검색"), Goals("목표"), Draft("초안"), Approvals("승인"),
+    Chat("대화"), Graph("관계"), Activity("활동"), Capture("자료 추가"), Admin("관리"),
+}
+
+@Composable private fun Workspace(m: OrbitModel, route: Pair<Int, Int>?) {
+    val personal = m.team.isEmpty()
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var tab by rememberSaveable { mutableIntStateOf(if (m.team.isEmpty()) initial else 0) }
-    val tabs = if (m.team.isEmpty()) listOf("일정","검색","목표","초안","승인") else listOf("검색","목표","초안")
+    var page by rememberSaveable { mutableStateOf(if (personal) Destination.Agenda else Destination.Search) }
+    val savedState = rememberSaveableStateHolder()
+    val features = m.scope.list("features").strings()
+    val tabs = buildList {
+        if (personal) add(Destination.Agenda)
+        addAll(listOf(Destination.Search, Destination.Goals, Destination.Draft))
+        if (personal) add(Destination.Approvals)
+        if (features.containsAll(corpusFeatures)) add(Destination.Chat)
+        if (features.containsAll(setOf("graph", "index", "resolve"))) add(Destination.Graph)
+        add(Destination.Activity)
+        if (personal && ("memory" in features || m.hasCapture)) add(Destination.Capture)
+        if (personal && m.scope.optBoolean("admin")) add(Destination.Admin)
+    }
+    LaunchedEffect(route) {
+        if (personal && route != null) page = Destination.entries[route.second]
+    }
+    LaunchedEffect(m.pendingShare) {
+        if (personal && m.pendingShare) {
+            page = Destination.Capture
+            m.routeShare()
+        }
+    }
+    val selected = if (page in tabs) page else if (personal) Destination.Agenda else Destination.Search
     val scope = m.scope
     Column(Modifier.widthIn(max = 840.dp).fillMaxSize().padding(horizontal = 16.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
@@ -111,31 +168,46 @@ class MainActivity : ComponentActivity() {
             Text("공간을 열려면 서버에 연결해 동기화하세요.")
             return@Column
         }
-        PrimaryScrollableTabRow(tab, edgePadding = 0.dp) {
-            tabs.forEachIndexed { index, label -> Tab(tab == index,{ if (tab != index) { m.output = ""; m.hits = emptyList(); tab = index } },text = { Text(label) }) }
+        PrimaryScrollableTabRow(tabs.indexOf(selected), edgePadding = 0.dp) {
+            tabs.forEach { destination ->
+                Tab(selected == destination, {
+                    if (selected != destination) {
+                        m.output = ""
+                        m.hits = emptyList()
+                        page = destination
+                    }
+                }, text = { Text(destination.label) })
+            }
         }
-        val page = tabs[tab]
         val rows = scope.getJSONObject("rows")
         val values = rows.keys().asSequence().map { rows.getJSONObject(it) }.filter {
-            it.getString("collection") == if (page == "일정") "agenda" else "goals"
+            it.getString("collection") == if (selected == Destination.Agenda) "agenda" else "goals"
         }.map { it.getJSONObject("value") }.toList()
-        if (page in listOf("목표","초안") && "goals" !in scope.list("features").strings()) Text("목표 권한이 꺼져 있습니다.")
-        else when (page) {
-            "검색" -> Search(m)
-            "일정" -> LazyColumn {
-                item { Heading("이번 주 일정과 할 일") }
-                if (values.isEmpty()) item { Text("이번 주 일정이 없습니다.") }
-                items(values.sortedBy { it.getLong("start") }) { row ->
-                    val date = Instant.ofEpochSecond(row.getLong("start")).atZone(ZoneId.systemDefault())
-                    val state = when (row.optString("status")) { "completed" -> "완료"; "overdue" -> "기한 지남"; else -> "예정" }
-                    ListItem(headlineContent = { Text(row.getString("title")) }, supportingContent = {
-                        Text(date.format(DateTimeFormatter.ofPattern("M월 d일 HH:mm")) + " · " + state)
-                    })
+        savedState.SaveableStateProvider(selected.name) {
+            if (selected in listOf(Destination.Goals, Destination.Draft) && "goals" !in features) {
+                Text("목표 권한이 꺼져 있습니다.")
+            } else when (selected) {
+                Destination.Search -> Search(m)
+                Destination.Agenda -> LazyColumn {
+                    item { Heading("이번 주 일정과 할 일") }
+                    if (values.isEmpty()) item { Text("이번 주 일정이 없습니다.") }
+                    items(values.sortedBy { it.getLong("start") }) { row ->
+                        val date = Instant.ofEpochSecond(row.getLong("start")).atZone(ZoneId.systemDefault())
+                        val state = when (row.optString("status")) { "completed" -> "완료"; "overdue" -> "기한 지남"; else -> "예정" }
+                        ListItem(headlineContent = { Text(row.getString("title")) }, supportingContent = {
+                            Text(date.format(DateTimeFormatter.ofPattern("M월 d일 HH:mm")) + " · " + state)
+                        })
+                    }
                 }
+                Destination.Goals -> Goals(m, values)
+                Destination.Draft -> Draft(m)
+                Destination.Approvals -> Decisions(m)
+                Destination.Chat -> OrbitChat(m)
+                Destination.Graph -> OrbitGraph(m)
+                Destination.Activity -> ActivityCenter(m, values, { page = Destination.Approvals }, { page = Destination.Goals })
+                Destination.Capture -> CapturePanel(m, "memory" in features)
+                Destination.Admin -> AdminPanel(m)
             }
-            "목표" -> Goals(m, values)
-            "초안" -> Draft(m)
-            "승인" -> Decisions(m)
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm=false },title = { Text("이 기기에서 연결을 해제할까요?") },
@@ -144,7 +216,7 @@ class MainActivity : ComponentActivity() {
         dismissButton = { TextButton({ confirm=false }) { Text("취소") } })
 }
 
-@Composable private fun Heading(text: String) = Text(text, Modifier.padding(vertical = 12.dp).semantics { heading() },
+@Composable internal fun Heading(text: String) = Text(text, Modifier.padding(vertical = 12.dp).semantics { heading() },
     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
 @Composable private fun Search(m: OrbitModel) {

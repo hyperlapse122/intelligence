@@ -204,6 +204,7 @@ def _sync(app, team, *, weekly=False):
             if "read" in life_policy.enabled(app.config, name)
         ],
         "features": sorted(enabled),
+        "admin": info["admin"] and team is None,
         "limits": limits.get(app.config),
         "goals": workflows,
         "pending": pending,
@@ -326,6 +327,11 @@ def dispatch(server, authorization, body):
     with life_store.edit(app.config) as state:
         device = _check(state, key, token)
         device["last_seen"] = int(time.time())
+        if action == "fcm":
+            import android_push
+
+            app.require("notify")
+            return android_push.register(device, body["token"])
         if action == "push":
             app.require("notify")
             platform = body["platform"]
@@ -361,7 +367,22 @@ def dispatch(server, authorization, body):
         result = _delta(app, team, body, key, token)
     elif action == "save_draft":
         return _save(app, team, body, key, token)
-    elif action in ("submit", "run", "result", "search", "decide", "cancel", "draft"):
+    elif action in (
+        "chat",
+        "chat_history",
+        "capture",
+        "capture_get",
+        "admin",
+        "activity",
+        "neighborhood",
+        "submit",
+        "run",
+        "result",
+        "search",
+        "decide",
+        "cancel",
+        "draft",
+    ):
         if action == "submit" and "request_id" not in body:
             raise ValueError("Stable request ID required")
         try:

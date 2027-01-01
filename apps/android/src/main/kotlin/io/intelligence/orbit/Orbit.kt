@@ -41,7 +41,10 @@ internal class Orbit(
             val work = PeriodicWorkRequestBuilder<Refresh>(30, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
             manager.enqueueUniquePeriodicWork("orbit", ExistingPeriodicWorkPolicy.UPDATE, work)
-        } else manager.cancelUniqueWork("orbit")
+        } else {
+            manager.cancelUniqueWork("orbit")
+            PushSync.scheduleRegistration(context, replace = true)
+        }
     })
 
     companion object { private val lock = Mutex() }
@@ -154,6 +157,11 @@ internal class Orbit(
         if (rejected != null) throw rejected
     }
 
+    fun refreshPairedScopes(root: Obj) {
+        sync(root, "")
+        root.list("teams").strings().filter { root.child("scopes").has(it) }.forEach { sync(root, it) }
+    }
+
     private fun refreshCorpus(root: Obj, team: String, scope: Obj) {
         if (scope.lease() == 0L || !scope.list("features").strings().containsAll(corpusFeatures)) return
         val cursor = scope.optJSONObject("corpus")?.getString("cursor").orEmpty()
@@ -174,9 +182,9 @@ internal class Orbit(
 class Refresh(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
         Orbit(applicationContext).transaction { root ->
-            sync(root, "")
-            root.list("teams").strings().filter { root.child("scopes").has(it) }.forEach { sync(root, it) }
+            refreshPairedScopes(root)
         }
+        PushSync.scheduleRegistration(applicationContext)
         Result.success()
     } catch (_: java.io.IOException) { Result.retry() }
       catch (_: Rejected) { Result.success() }

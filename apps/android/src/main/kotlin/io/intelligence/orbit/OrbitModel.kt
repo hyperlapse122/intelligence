@@ -3,6 +3,7 @@ package io.intelligence.orbit
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,12 +22,33 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     var output by mutableStateOf("")
     var ready by mutableStateOf(false)
     var hits by mutableStateOf(emptyList<Obj>())
+    var captureFile by mutableStateOf<CaptureFile?>(null)
+        private set
+    var captureLoading by mutableStateOf(false)
+        private set
+    var captureMessage by mutableStateOf("")
+        private set
+    var captureRoute by mutableIntStateOf(0)
+        private set
+    var pendingShare by mutableStateOf(false)
+        private set
+    val hasCapture: Boolean get() = captureLoading || captureFile != null || captureMessage.isNotEmpty()
+    var pushOptIn by mutableStateOf(false)
+        private set
+    var connected by mutableStateOf(false)
+        private set
+    private var captureRead: Job? = null
+    private var captureRequest = requestID()
     private var expiry: Job? = null
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            viewModelScope.launch { connected = true }
+        }
         override fun onLost(network: Network) {
             viewModelScope.launch {
-                if (scope.lease() == 0L && connectivity.activeNetwork == null) {
+                connected = connectivity.activeNetwork != null
+                if (scope.lease() == 0L && !connected) {
                     scope = Obj()
                     output = ""
                 }
@@ -42,7 +64,11 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
 
     private fun show(state: Obj, live: Obj? = null) {
         val liveTeam = team
+        val previousPerson = person
         person = state.optString("person")
+        if (previousPerson.isNotEmpty() && previousPerson != person) clearCapture()
+        pushOptIn = state.optBoolean("fcm_enabled")
+        connected = connectivity.activeNetwork != null
         teams = state.list("teams").strings()
         if (team !in teams) team = ""
         val cached = state.child("scopes").child(team)
@@ -74,6 +100,8 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         refresh: Boolean = true,
         onlineAccess: Boolean = refresh,
         onSynced: () -> Unit = {},
+        onComplete: () -> Unit = {},
+        onRejected: (Int) -> Unit = {},
         action: Orbit.(Obj, Obj) -> Unit = { _, _ -> },
     ) {
         if (busy) return
@@ -104,7 +132,9 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
                     onSynced()
                     message = "동기화를 마쳤습니다."
                 }
+                onComplete()
             } catch (e: Rejected) {
+                onRejected(e.status)
                 message = when (e.status) {
                     403 -> "연결 코드 또는 접근 권한을 확인해 주세요."
                     409 -> "다른 기기에서 변경했습니다. 새 내용을 확인해 주세요."
@@ -130,11 +160,11 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         if (busy) return
         viewModelScope.launch {
             try { show(orbit.transaction { it }) } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
-            if (person.isNotEmpty()) perform()
+            if (person.isNotEmpty()) perform(onSynced = { PushSync.scheduleRegistration(getApplication()) })
         }
     }
     fun connect(address: String, code: String) = perform { root, _ -> pair(root, address, code) }
-    fun disconnect() = perform(false) { _, _ -> erase() }
+    fun disconnect() = perform(false, onComplete = { clearCapture() }) { _, _ -> erase() }
     fun select(name: String) {
         if (busy) return
         team = name
@@ -194,6 +224,101 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { output = answer }
         }
     }
+    fun <T> online(
+        action: String,
+        args: Obj = Obj(),
+        decode: (Obj) -> T,
+        onConflict: () -> Unit = {},
+        receive: (T) -> Unit,
+    ) = onlineRequest(action, { args }, decode, onConflict, receive)
+
+    private fun <T> onlineRequest(
+        action: String,
+        args: () -> Obj,
+        decode: (Obj) -> T,
+        onConflict: () -> Unit = {},
+        receive: (T) -> Unit,
+    ) {
+        var reply: (() -> Unit)? = null
+        val activeTeam = team
+        perform(refresh = false, onlineAccess = true, onComplete = { reply?.invoke() },
+            onRejected = { if (it == 409) onConflict() }) { root, state ->
+            val result = try {
+                call(root, activeTeam, action, args())
+            } catch (error: Rejected) {
+                if (error.status == 403) delta(root, activeTeam, state)
+                throw error
+            }
+            val value = decode(result)
+            reply = { receive(value) }
+        }
+    }
+
+    fun selectCapture(uri: Uri, fromShare: Boolean = false) = loadCapture(fromShare) {
+        CaptureFile.open(getApplication<Application>().contentResolver, uri)
+    }
+
+    fun shareText(text: String) = loadCapture(fromShare = true) { CaptureFile.sharedText(text) }
+
+    private fun loadCapture(fromShare: Boolean, read: () -> CaptureFile) {
+        if (fromShare) {
+            pendingShare = true
+            captureRoute++
+        }
+        captureRead?.cancel()
+        captureFile = null
+        captureRequest = requestID()
+        captureMessage = ""
+        captureLoading = true
+        captureRead = viewModelScope.launch {
+            try {
+                captureFile = withContext(Dispatchers.IO) { read() }
+            } catch (error: InvalidCapture) {
+                captureMessage = if (error.tooLarge) "640 KiB 이하인 파일을 선택하세요."
+                    else "내용이 있는 파일을 선택하세요."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                captureMessage = "파일을 열 수 없습니다. 파일을 다시 선택하세요."
+            }
+            captureLoading = false
+        }
+    }
+
+    fun routeShare() { pendingShare = false }
+
+    fun clearCapture() {
+        pendingShare = false
+        captureRead?.cancel()
+        captureFile = null
+        captureLoading = false
+        captureMessage = ""
+        captureRequest = requestID()
+    }
+
+    fun changedCapture() { captureRequest = requestID() }
+
+    fun submitCapture(description: String, saved: () -> Unit) {
+        val file = captureFile ?: return
+        if (team.isNotEmpty()) return
+        val request = captureRequest
+        onlineRequest("capture", { file.arguments(request, description) }, { it.getString("id") }) {
+            if (captureRequest == request) {
+                clearCapture()
+                captureMessage = "${file.name} 파일을 개인 자료에 저장했습니다."
+                saved()
+            }
+        }
+    }
+
+    fun updatePushPreference(enabled: Boolean) {
+        if (team.isNotEmpty()) return
+        perform(false, onComplete = { PushSync.scheduleRegistration(getApplication(), replace = true) }) { root, _ ->
+            root.put("fcm_enabled", enabled)
+            save(root)
+        }
+    }
+
     fun search(query: String) = perform(false) { _, state ->
         val found = state.search(query, System.currentTimeMillis())
         viewModelScope.launch {

@@ -15,3 +15,15 @@ WorkManager requests a refresh every 30 minutes with network access. Android con
 See [offline protocol](../../docs/orbit-architecture.md#offline-sync-and-continuity) for recovery and retention rules.
 
 Use **서버에서 질문하기** for an online answer. A failed queue item remains visible while later valid submissions can proceed. The app removes a queued item only on a matching receipt or explicit local removal. After a draft conflict, verify the displayed server text before replacing it.
+
+## Live workspace tools
+
+Use **대화** to ask about workspace material, read sources, and revisit prior answers. Use **관계** to filter names and follow a node’s connected items. **활동** shows goal progress and, in the personal workspace, pending approvals. Personal administrators can add or remove team members under **관리**.
+
+With personal memory access, **자료 추가** imports files, photos, and audio. The Android share sheet can also open a file or shared text here for review. Files must be at most 640 KiB. Non-text files need a search description. Uploads require a connection.
+
+## Optional Firebase refresh
+
+To build with Firebase Cloud Messaging, register the Android package `io.intelligence.orbit` in your Firebase project. Set `ORBIT_FIREBASE_APP_ID`, `ORBIT_FIREBASE_PROJECT_ID`, and `ORBIT_FIREBASE_API_KEY` to that app’s public client configuration before running Gradle. The standard build works with these values unset. Keep service credentials on the [Orbit server](../orbit/android_push.md).
+
+After pairing, enable the personal workspace’s notification permission and opt in under **활동**. Firebase sends a data-only refresh signal. WorkManager fetches changes with the paired credential when Android runs the work. Refresh by opening the app or tapping **동기화**.

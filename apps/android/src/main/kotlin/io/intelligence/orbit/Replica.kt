@@ -39,6 +39,7 @@ internal fun Obj.applyDelta(data: Obj, now: Long) {
     for (field in listOf("features", "cursor", "pending", "targets", "revision", "draft")) {
         put(field, data.get(field))
     }
+    put("admin", data.optBoolean("admin"))
     data.optJSONObject("limits")?.let { put("limits", it) }
     val features = list("features").strings()
     if (lease() == 0L || !features.containsAll(corpusFeatures)) clearIndex()

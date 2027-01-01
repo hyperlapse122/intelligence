@@ -37,8 +37,19 @@ struct PairView: View {
 
 enum Page: String, CaseIterable {
     case agenda = "일정", goals = "목표", pending = "승인 요청", draft = "공유 초안", search = "검색"
+    case chat = "대화", graph = "관계 탐색", activity = "활동", admin = "조직 관리", capture = "자료 가져오기"
+    var live: Bool { [.chat,.graph,.activity,.admin,.capture].contains(self) }
+    @MainActor func allowed(_ store: Store) -> Bool {
+        if self == .admin { return store.team == nil && store.online && store.snapshot?["admin"] as? Bool == true }
+        return store.team == nil || ![.agenda,.pending,.capture].contains(self)
+    }
     var symbol: String {
         switch self {
+        case .chat: "bubble.left.and.bubble.right"
+        case .graph: "point.3.connected.trianglepath.dotted"
+        case .activity: "waveform.path.ecg"
+        case .admin: "person.badge.key"
+        case .capture: "square.and.arrow.down"
         case .agenda: "calendar"
         case .goals: "scope"
         case .pending: "checkmark.seal"
@@ -69,7 +80,7 @@ struct Workspace: View {
                     } label: { Label(store.team ?? "개인",systemImage:store.team == nil ? "person" : "person.2") }
                     .disabled(store.busy)
                 } header: { Text(store.account?.person ?? "") }
-                ForEach(Page.allCases.filter { store.team == nil || ![.agenda,.pending].contains($0) },id: \.self) { p in
+                ForEach(Page.allCases.filter { $0.allowed(store) },id: \.self) { p in
                     NavigationLink(value:p) { Label(p.rawValue,systemImage:p.symbol) }
                 }
                 Section {
@@ -107,7 +118,15 @@ struct Workspace: View {
     }
 
     @ViewBuilder var content: some View {
-        if page == .draft && store.authorized && store.local != nil {
+        if let page, page.live {
+            if !store.online {
+                ContentUnavailableView("온라인에서 사용할 수 있습니다",systemImage:"wifi.slash")
+            } else if !page.allowed(store) {
+                ContentUnavailableView("접근 권한이 없습니다",systemImage:"lock")
+            } else {
+                LivePage(store:store,page:page).id(page)
+            }
+        } else if page == .draft && store.authorized && store.local != nil {
             DraftView(store:store)
         } else if let data = store.snapshot {
             Group {
