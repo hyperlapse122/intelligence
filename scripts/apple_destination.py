@@ -1,0 +1,77 @@
+"""Select a simulator eligible for the package scheme on a hosted macOS runner."""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def simulator(output):
+    available = False
+    candidates = []
+    for line in output.splitlines():
+        if "Available destinations for" in line:
+            available = True
+        elif "Ineligible destinations for" in line:
+            break
+        elif available:
+            fields = dict(re.findall(r"(\w+)\s*:\s*([^,}]+)", line))
+            device = fields.get("id", "").strip()
+            if (
+                fields.get("platform", "").strip() == "iOS Simulator"
+                and "error" not in fields
+                and re.fullmatch(
+                    r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", device
+                )
+            ):
+                candidates.append((fields.get("name", "").startswith("iPhone"), device))
+    return max(candidates)[1] if candidates else None
+
+
+def developer_dirs():
+    yield Path(
+        subprocess.check_output(["xcode-select", "-p"], text=True).strip()
+    ).resolve()
+    for app in sorted(Path("/Applications").glob("Xcode*.app"), reverse=True):
+        if "beta" not in app.name.lower():
+            yield (app / "Contents/Developer").resolve()
+
+
+def main():
+    for developer in dict.fromkeys(developer_dirs()):
+        print(f"Checking {developer}", flush=True)
+        env = dict(os.environ, DEVELOPER_DIR=str(developer))
+        subprocess.run(["xcodebuild", "-version"], check=False, env=env)
+        # CoreSimulator may still be registering runtimes on the first query.
+        for _ in range(2):
+            result = subprocess.run(
+                [
+                    "xcodebuild",
+                    "-scheme",
+                    "IntelligenceApple",
+                    "-sdk",
+                    "iphonesimulator",
+                    "-showdestinations",
+                ],
+                check=False,
+                env=env,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            device = simulator(result.stdout)
+            if result.returncode == 0 and device:
+                print(f"Using iOS Simulator {device}")
+                with open(os.environ["GITHUB_ENV"], "a") as output:
+                    print(f"DEVELOPER_DIR={developer}", file=output)
+                    print(f"APPLE_SIMULATOR={device}", file=output)
+                return
+            print(result.stdout, file=sys.stderr)
+        subprocess.run(
+            ["xcrun", "simctl", "list", "devices", "available"], check=False, env=env
+        )
+    raise SystemExit("No eligible iOS simulator found for IntelligenceApple")
+
+
+if __name__ == "__main__":
+    main()
