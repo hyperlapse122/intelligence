@@ -293,7 +293,7 @@ private enum class Destination(val label: String) {
     val conflict = s.conflict()
     Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Heading("공유 초안")
-        OutlinedTextField(text, { if (it.length <= 4096) text = it }, Modifier.fillMaxWidth(),
+        OutlinedTextField(text, { if (it.fitsDraft()) text = it }, Modifier.fillMaxWidth(),
             enabled = !m.busy, minLines = 5, label = { Text("이 기기의 초안") })
         if (conflict) {
             Text("다른 기기가 저장한 초안",fontWeight = FontWeight.Bold)

@@ -114,8 +114,13 @@ internal fun Obj.stage(title: String, query: String, writes: JSONArray = JSONArr
     put("outbox", queue.put(body))
 }
 
+// Apple and the server count Unicode scalars, not UTF-16 code units.
+internal fun String.fitsDraft(): Boolean =
+    length <= 8192 && codePointCount(0, length) <= 4096 &&
+        codePoints().noneMatch { it in 0xD800..0xDFFF }
+
 internal fun Obj.editDraft(text: String, revision: String, base: String? = null) {
-    require(text.length <= 4096)
+    require(text.fitsDraft())
     val previous = optJSONObject("edit")
     if (previous?.optString("revision") == revision && previous.optString("draft") == text &&
         previous.optString("base_draft", "") == base.orEmpty()) return
