@@ -46,8 +46,13 @@ def _relationships(doc):
 
 
 def _rows(doc, members):
-    def row(kind, title, text):
-        return {"kind": kind, "title": title, "text": text, "citation": doc["citation"]}
+    def row(kind, title, text, target=None):
+        return {
+            "kind": kind,
+            "title": title,
+            "text": text,
+            "citation": doc["citation"],
+        }, target
 
     title = doc["title"]
     yield row("source", title, doc["text"][:300])
@@ -56,7 +61,7 @@ def _rows(doc, members):
         if len(parts) == 2 and parts[1].strip():
             kind = KINDS.get(parts[0].strip().casefold())
             if kind:
-                yield row(kind, title, line.strip())
+                yield row(kind, title, line.strip(), parts[1].strip())
 
     for edge in _relationships(doc):
         subject, relation, obj = edge["subject"], edge["predicate"], edge["object"]
@@ -66,7 +71,7 @@ def _rows(doc, members):
         elif relation in {"owns", "leads", "manages", "expert_in"}:
             person, topic = subject, obj
         else:
-            yield row(kind, subject, edge["quote"].strip())
+            yield row(kind, subject, edge["quote"].strip(), obj)
             continue
         if person.casefold() in members:
             yield row("expertise", topic, edge["quote"].strip())
@@ -77,21 +82,24 @@ def _view(docs, op, query, members):
     owners = set()
     for doc in docs:
         matches = query in (doc["title"] + "\n" + doc["text"]).casefold()
-        for item in _rows(doc, members):
+        for item, target in _rows(doc, members):
             kind = item["kind"]
             if kind == "expertise":
                 owners.add(item["title"].casefold())
             if op == "map" and kind == "dependency":
                 item["kind"] = kind = "relationship"
             if matches and kind in groups:
-                groups[kind].append(item)
-    if "dependency" in groups:
-        for item in groups.pop("dependency"):
-            target = re.split(r"[|:：]", item["text"])[-1].strip().casefold()
-            if target not in owners:
-                item["kind"] = "risk"
-                item["title"] += " · No contact found for this dependency"
-            groups.setdefault(item["kind"], []).append(item)
+                if kind == "dependency":
+                    groups[kind].append((item, target))
+                else:
+                    groups[kind].append(item)
+    # Resolve against all visible owners, including those outside the query.
+    # The cited text can contain punctuation inside the target name.
+    for item, target in groups.pop("dependency", []):
+        if target.casefold() not in owners:
+            item["kind"] = "risk"
+            item["title"] += " · No contact found for this dependency"
+        groups.setdefault(item["kind"], []).append(item)
     items = [item for group in groups.values() for item in group]
     if op == "onboarding":
         for number, item in enumerate(items, 1):
