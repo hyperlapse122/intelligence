@@ -59,7 +59,8 @@ private fun SourceButton(m: OrbitModel, citation: Obj) {
 internal fun ResearchPanel(m: OrbitModel) {
     var goals by remember { mutableStateOf<List<Obj>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    var budget by rememberSaveable { mutableStateOf("16") }
+    val ceiling = minOf(100, m.scope.optJSONObject("limits")?.optInt("budget", 24) ?: 24)
+    var budget by rememberSaveable(ceiling) { mutableStateOf(minOf(16, ceiling).toString()) }
     var days by rememberSaveable { mutableStateOf("30") }
     val creationKey = rememberSaveable(query, budget, days) { requestID() }
     val load = {
@@ -78,12 +79,12 @@ internal fun ResearchPanel(m: OrbitModel) {
             Heading("새 조사")
             Text("설정에 따라 조사 주제와 의견을 AI 모델에 보냅니다.")
             Field("조사 주제", query, !m.busy, 1024) { query = it }
-            Field("예산 (1~100단위)", budget, !m.busy, 3) { budget = it }
+            Field("예산 (1~${ceiling}단위)", budget, !m.busy, 3) { budget = it }
             Field("기간 (1~365일)", days, !m.busy, 3) { days = it }
             Button({
                 submit(obj("op" to "create", "request_id" to creationKey, "query" to query.trim(), "budget" to budget.toInt(),
                     "horizon_days" to days.toInt())) { query = "" }
-            }, enabled = !m.busy && query.isNotBlank() && budget.toIntOrNull() in 1..100 &&
+            }, enabled = !m.busy && query.isNotBlank() && budget.toIntOrNull() in 1..ceiling &&
                 days.toIntOrNull() in 1..365) { Text("조사 추가") }
             TextButton(load, enabled = !m.busy) { Text("조사 목록 새로고침") }
             if (goals?.isEmpty() == true) Text("등록한 조사가 없습니다.")

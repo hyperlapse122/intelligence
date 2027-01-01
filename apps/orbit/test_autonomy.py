@@ -269,3 +269,37 @@ class AutonomyTests(unittest.TestCase):
         self.app.tick()
         self.assertEqual(goals.status(self.app, "manual")["spent"], 0)
         self.assertEqual(goals.run(self.app, "manual")["spent"], 1)
+
+    def test_stale_evidence_does_not_consume_last_unit(self):
+        self.app.knowledge(
+            {
+                "action": "remember",
+                "key": "alice",
+                "value": "Alice leads Atlas",
+                "expected": 0,
+            }
+        )
+        key = self.call("create", query="Alice", budget=3)["id"]
+        for _ in range(2):
+            self.call("run", id=key)
+        self.app.knowledge(
+            {
+                "action": "remember",
+                "key": "alice",
+                "value": "Alice leads Beta",
+                "expected": 1,
+            }
+        )
+        self.assertEqual(autonomy.tick(self.app), [])
+        goal = self.call("get", id=key, expected=[1, 0, "ready"])
+        self.assertTrue(goal["stale"])
+        self.assertEqual((goal["status"], goal["spent"]), ("paused", 2))
+        self.assertEqual(self.call("replan", id=key)["status"], "ready")
+
+    def test_account_budget_applies_to_new_research(self):
+        self.app.config["limits"] = {"budget": 1}
+        with self.assertRaises(ValueError):
+            self.call("create", query="Atlas", budget=2)
+        goal = self.call("create", query="Atlas")
+        self.assertEqual(goal["budget"], 1)
+        self.assertEqual(self.call("run", id=goal["id"])["status"], "exhausted")

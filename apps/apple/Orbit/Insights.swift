@@ -135,10 +135,12 @@ struct InsightPanel: View {
     }
 
     @ViewBuilder private var research: some View {
+        let ceiling = min(100, (store.snapshot?["limits"] as? Object)?["budget"] as? Int ?? 24)
         Section("새 조사") {
             TextField("조사할 질문",text:$query,axis:.vertical).lineLimit(2...6)
                 .onChange(of: query) { creationKey = UUID().uuidString }
-            Stepper("예산 \(budget)단위",value:$budget,in:1...100)
+            Stepper("예산 \(budget)단위",value:$budget,in:1...ceiling)
+                .onChange(of: ceiling, initial: true) { budget = min(budget, ceiling) }
             Stepper("기간 \(days)일",value:$days,in:1...365)
                 .onChange(of: days) { creationKey = UUID().uuidString }
                 .onChange(of: budget) { creationKey = UUID().uuidString }
@@ -152,9 +154,9 @@ struct InsightPanel: View {
                 LabeledContent("사용량",value:"\(selected["spent"] as? Int ?? 0) / \(selected["budget"] as? Int ?? 0)")
                 if let end = selected["deadline"] as? Double { LabeledContent("마감",value:Date(timeIntervalSince1970:end).formatted()) }
                 if selected["stale"] as? Bool == true { Text("근거가 변경됐습니다. 계획을 다시 세워 주세요.") }
-                if status == "ready" { Button("한 단계 실행") { goal("run",["id":id]) } }
+                if status == "ready", selected["stale"] as? Bool != true { Button("한 단계 실행") { goal("run",["id":id]) } }
                 if ["ready","running"].contains(status) { Button("일시 정지") { goal("pause",["id":id]) } }
-                if status == "paused" { Button("계속하기") { goal("resume",["id":id]) } }
+                if status == "paused", selected["stale"] as? Bool != true { Button("계속하기") { goal("resume",["id":id]) } }
                 if status != "cancelled" {
                     Button("계획 다시 세우기") { goal("replan",["id":id]) }
                     TextField("계획에 반영할 의견",text:$feedback,axis:.vertical)
