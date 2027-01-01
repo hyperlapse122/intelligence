@@ -124,7 +124,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
                         if (refresh) sync(root, activeTeam, loadDelta = !preflight)
                         live = current
                     } catch (e: Rejected) {
-                        if (e.status == 409) live = current
+                        if (e.retainLiveScope) live = current
                         throw e
                     }
                 }
@@ -181,7 +181,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { saved() }
         }
     }
-    fun discard(id: String) = perform(false) { root, state ->
+    fun discard(id: String) = perform(false, onlineAccess = true) { root, state ->
         state.put("outbox", JSONArray(state.list("outbox").objects().filterNot { it.getString("request_id") == id }))
         save(root)
     }

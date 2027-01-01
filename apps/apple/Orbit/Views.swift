@@ -288,7 +288,9 @@ struct Goals: View {
                             let state = row["state"] as? String ?? ""
                             Text(["queued":"대기 중","running":"실행 중","completed":"완료","done":"완료","failed":"실패","pending":"승인 대기 중"][state] ?? state).foregroundStyle(.secondary)
                             HStack {
-                                Button("실행") { Task { await store.execute("run",["id":id]) } }
+                                if state == "pending" {
+                                    Button("실행") { Task { await store.execute("run",["id":id]) } }
+                                }
                                 if row["has_result"] as? Bool == true {
                                     Button("결과 보기") { Task { await store.execute("result",["id":id]) } }
                                 }

@@ -262,9 +262,11 @@ import Network
             let result = try await call(action,args)
             switch action {
             case "search": output = result["text"] as? String ?? ""
-            case "result":
-                let results = result["results"] as? Object
-                output = (results?["reason"] as? Object)?["answer"] as? String ?? "아직 결과가 없습니다."
+            case "run", "result":
+                let answer = goalAnswer(result)
+                if action == "run" { try await sync() }
+                if let answer, authorized { output = answer }
+                else if action == "result" { output = "아직 결과가 없습니다." }
             default:
                 done?()
                 try await sync()
