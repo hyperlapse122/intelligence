@@ -11,9 +11,13 @@ def simulator(output):
     available = False
     candidates = []
     for line in output.splitlines():
-        if "Available destinations for" in line:
+        if line.strip().startswith(
+            ("Available destinations for ", "Destinations compatible with ")
+        ):
             available = True
-        elif "Ineligible destinations for" in line:
+        elif line.strip().startswith(
+            ("Ineligible destinations for ", "Destinations incompatible with ")
+        ):
             break
         elif available:
             fields = dict(re.findall(r"(\w+)\s*:\s*([^,}]+)", line))
