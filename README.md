@@ -13,6 +13,7 @@ See the [operator guide](docs/runs.md), [Cloudflare configuration](deploy/cloud/
 and [native service](deploy/native/README.md). The [feature matrix](docs/parity.md)
 tracks the remaining gaps against the two reference implementations. This is
 an integration build. It has no messaging channels or production deployment.
+See [embedded harness scenarios and evidence](docs/harness/README.md).
 
 ## Check a change
 

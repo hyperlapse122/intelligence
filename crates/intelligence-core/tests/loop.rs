@@ -281,3 +281,78 @@ fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     run.apply(model(json!({"content":"reviewed"}))).unwrap();
     assert_eq!(run.target().unwrap().model, "main");
 }
+
+#[test]
+fn restored_external_receipt_keeps_structured_confirmation() {
+    let mut run = Run::new("Prepare a report".into()).unwrap();
+    let args = json!({"server":"desk","tool":"reserve","input":"{}"});
+    run.apply(model(json!({"tool_calls":[call("a","mcp_call",args)]})))
+        .unwrap();
+    run.apply(Command::Approve).unwrap();
+    let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
+    let receipt = json!({"details":"x".repeat(9000),"reservation_id":"confirmed-42"}).to_string();
+    restored
+        .apply(Command::Receipt {
+            output: receipt.clone(),
+        })
+        .unwrap();
+    let Some(Effect::Model { body }) = restored.effect() else {
+        panic!()
+    };
+    let output = body["messages"][3]["content"].as_str().unwrap();
+    assert_eq!(output.len(), receipt.len());
+    assert_eq!(output, receipt);
+    assert_eq!(
+        serde_json::from_str::<Value>(output).unwrap()["reservation_id"],
+        "confirmed-42"
+    );
+}
+
+#[test]
+fn pending_action_tracks_only_the_blocked_front_call() {
+    let mut run = Run::new("save and reserve".into()).unwrap();
+    let memo = json!({"key":"memo","value":"hello"});
+    let booking = json!({"server":"desk","tool":"reserve","input":"{}"});
+    run.apply(model(json!({"tool_calls":[
+        call("first","memory_put",memo.clone()),
+        call("second","mcp_call",booking.clone())
+    ]})))
+    .unwrap();
+    let action = run.pending_action().unwrap();
+    assert_eq!(
+        (action.id, action.name, action.arguments),
+        ("first", "memory_put", &memo)
+    );
+    assert!(run.effect().is_none());
+    run.apply(Command::Approve).unwrap();
+    assert!(run.pending_action().is_none());
+    run.apply(Command::Tool {
+        output: "x".repeat(9000),
+    })
+    .unwrap();
+    for status in [Status::Approval, Status::External] {
+        if matches!(status, Status::External) {
+            run.apply(Command::Approve).unwrap();
+        }
+        run = serde_json::from_value(json!(run)).unwrap();
+        let action = run.pending_action().unwrap();
+        assert_eq!(
+            (action.id, action.name, action.arguments),
+            ("second", "mcp_call", &booking)
+        );
+        assert!(run.effect().is_none());
+    }
+    let receipt = format!("{}confirmed #42", "x".repeat(16384 - "confirmed #42".len()));
+    run.apply(Command::Receipt {
+        output: receipt.clone(),
+    })
+    .unwrap();
+    assert!(run.pending_action().is_none());
+    let Some(Effect::Model { body }) = run.effect() else {
+        panic!()
+    };
+    assert_eq!(body["messages"][3]["content"], "x".repeat(8192));
+    assert_eq!(body["messages"][4]["content"], receipt);
+    run.apply(model(json!({"content":"done"}))).unwrap();
+    assert!(run.pending_action().is_none());
+}

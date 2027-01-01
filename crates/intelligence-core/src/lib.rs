@@ -45,6 +45,14 @@ pub enum Status {
     Completed(String),
 }
 
+/// Borrowed details for review or reconciliation, without dispatch authority.
+#[derive(Clone, Copy, Debug)]
+pub struct PendingAction<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub arguments: &'a Value,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Call {
     id: String,
@@ -146,7 +154,9 @@ fn schema((name, fields): (&str, &[&str])) -> Value {
         }
         "device_action" => "Request an operator-defined action on an already paired device.",
         "delegate" => "Ask a separate model for analysis. Supply the complete task.",
-        "memory_search" => "Search the tenant's stored memory by similarity.",
+        "memory_search" => {
+            "Search stored memory. Embedded search matches literal, case-sensitive text in keys and values."
+        }
         "browse" => "Read a page on an approved HTTPS origin.",
         _ => name,
     };
@@ -252,6 +262,23 @@ impl Run {
                 .as_ref()
                 .and_then(|r| r.tools.as_ref())
                 .is_some_and(|tools| tools.is_empty())
+    }
+
+    /// Inspect the front call while awaiting approval or an external receipt.
+    pub fn pending_action(&self) -> Option<PendingAction<'_>> {
+        if !matches!(self.status, Status::Approval | Status::External) {
+            return None;
+        }
+        self.pending_calls().next()
+    }
+
+    /// Inspect validated parent calls in execution order. Only the front call can be reviewed.
+    pub fn pending_calls(&self) -> impl ExactSizeIterator<Item = PendingAction<'_>> {
+        self.pending.iter().map(|call| PendingAction {
+            id: &call.id,
+            name: &call.name,
+            arguments: &call.args,
+        })
     }
 
     pub fn effect(&self) -> Option<Effect> {
@@ -457,7 +484,13 @@ impl Run {
 
     fn finish_tool(&mut self, output: String) -> Result<(), String> {
         let call = self.pending.pop_front().ok_or("no pending tool")?;
-        self.messages.push(json!({"role":"tool","tool_call_id":call.id,"content":output.chars().take(8192).collect::<String>()}));
+        let content = if matches!(self.status, Status::External) {
+            output
+        } else {
+            output.chars().take(8192).collect()
+        };
+        self.messages
+            .push(json!({"role":"tool","tool_call_id":call.id,"content":content}));
         self.next();
         Ok(())
     }

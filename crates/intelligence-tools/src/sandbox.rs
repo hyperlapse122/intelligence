@@ -415,7 +415,12 @@ mod tests {
             deadline: Instant::now() + Duration::from_secs(2),
         };
         assert_eq!(
-            cli.run(&["cat; printf err >&2"], "input", 8).unwrap(),
+            cli.run(
+                &[r#"IFS= read -r line && printf '%s' "$line" && printf err >&2"#],
+                "input\n",
+                8
+            )
+            .unwrap(),
             "inputerr"
         );
         assert!(

@@ -62,3 +62,74 @@ Separate [operator crates](../../docs/runs.md) handle distributed work, budgets,
 The host supplies inference and scheduling. The existing platform adapters
 retain their own persistence and execution loops. No new public HTTP route
 is required for the client.
+
+## Resume a private workspace
+
+After authentication, iterate over `session.pending()`. Each item identifies
+the session, operation, UTC due time, version and optional status. Items follow
+submission order. An absent status means the input has yet to start. Use
+`next(session_id, now)` to select the next turn within that session.
+
+1. Resume active work first. Dispatch Ready effects under the current policy.
+   Handle Failed explicitly. An approval or receipt wait blocks later turns in
+   that session.
+2. Arm the host timer for `next_wake()`. It excludes blocked sessions.
+   Recompute after every transition, including cancellation. A time in the past
+   means work is due. None means no unblocked timer, even if work is active.
+3. Give each event or recurring occurrence a stable operation ID. Retry the
+   same input and due time under that ID. Give a changed occurrence a new ID
+   after withdrawing the old one. The host owns recurrence and delivery.
+
+## Review an action
+
+Read `work.run.pending_action()` for the exact call ID, name and arguments.
+Inspect the status before acting. Approval waits for a decision. External
+means a previous approval has claimed the action. Use its details for lookup.
+A model can reuse a call ID. Bind the decision to the authenticated space,
+session, operation, version, arguments and resolved destination. Keep credentials
+out of the review payload.
+
+Recheck grants before approval and immediately before dispatch. Serialize
+that check with revocation in the host. Reject or cancel undispatched work
+if the grant changed. Apply Approve once with the reviewed version. Persist
+the External checkpoint before making the call. On restart reconcile with
+the provider. Supply a nonempty Receipt of at most 16,384 bytes after
+confirmation. Keep unresolved claims pending. Cancelling a run cannot undo
+a remote effect. Keep a separate service ledger for reconciliation and refunds.
+
+## Control conversation history
+
+Call `reset_context(session_id)` before starting a new topic in the same
+session. Finish or cancel active work first. A conflict leaves history intact.
+The next prompt omits previous completed pairs. Queued inputs, operation
+IDs, original turn records, artifacts and saved memories remain. Apply
+retention rules separately to the underlying store and backups.
+
+See the [public consumer tests](tests/services.rs) and the
+[design and evidence](../../docs/harness/README.md).
+
+## Edit saved memory
+
+Use `remember(key, value)` for an intentional unconditional user write.
+Use `inspect(key)` to read a value with its source and revision. Pass that
+revision to `correct(key, revision, value)` or `forget(key, revision)`.
+On Conflict, fetch the current entry and request a fresh decision. Deletion
+removes the live value and retains the key and revision to reject stale edits.
+
+`search(query, limit)` returns up to 64 literal, case-sensitive matches on
+keys or values in key order. An empty query lists the first entries.
+The memory_search tool uses the same scan. Its JSON array fits in 8,192 bytes.
+An oversized first result contains a prefix and `truncated: true`. Use inspect for the whole value.
+Search covers the authenticated space across sessions. Give different users
+different credentials. Delegate reads remain restricted by the core catalog.
+
+The host pins the first revision of each key that a turn reads through storage_step or proposes to write. Search pins the returned keys.
+Approval and storage_step both check them. If a conflict appears after
+approval, cancel the turn and issue a fresh request. A second write to the same key requires a fresh turn after the first changes its revision. A memory copied into application input or a transcript has no automatic revision guard.
+Use reject while waiting for approval.
+
+Old string memories load as revision zero with unknown provenance.
+Unversioned pending memory writes fail closed. Cancel and resubmit them.
+Back up the original snapshot before upgrading. To roll back, restore that
+backup offline and reconcile later changes. An old writer drops metadata and
+context exclusions. Never alternate writers on one snapshot.
