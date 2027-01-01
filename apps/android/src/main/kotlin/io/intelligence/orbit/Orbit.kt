@@ -164,7 +164,9 @@ internal class Orbit(
             try {
                 sync(root, team)
             } catch (e: Rejected) {
-                if (e.status != 400 && e.status != 409) throw e
+                // A denied personal delta erases the account. A denied write
+                // or team delta leaves other authorized scopes usable.
+                if (!root.has("token") || e.status !in setOf(400, 403, 409)) throw e
             }
         }
         refresh("")

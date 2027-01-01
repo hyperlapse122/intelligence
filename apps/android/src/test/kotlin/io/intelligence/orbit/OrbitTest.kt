@@ -169,13 +169,14 @@ class OrbitTest {
         scopes.child("").stage("Personal", "Question")
         scopes.child("ops").stage("Team", "Question")
         scopes.child("eng")
+        var personalStatus = 400
         val client = Orbit(vault, { url, body, token ->
             val team = body.optString("team", "")
             when (body.getString("action")) {
                 "delta" -> server(url, Obj(body.toString()).put("team", Obj.NULL), token)
                     .put("teams", JSONArray(listOf("ops", "eng")))
                     .put("features", JSONArray(listOf("goals")))
-                "submit" -> throw Rejected(if (team.isEmpty()) 400 else 409)
+                "submit" -> throw Rejected(if (team.isEmpty()) personalStatus else 409)
                 else -> error("unexpected request")
             }
         }) {}
@@ -187,6 +188,11 @@ class OrbitTest {
             assertTrue(stored.getJSONObject(team).has("validated"))
             assertEquals(1, stored.getJSONObject(team).list("outbox").length())
         }
+        personalStatus = 403
+        draft = "after denial"
+        client.refreshPairedScopes(vault.load())
+        assertEquals("after denial", vault.load().child("scopes").child("eng").getString("draft"))
+        assertEquals(1, current().list("outbox").length())
         accountDenied = true
         assertEquals(403, assertThrows(Rejected::class.java) { client.refreshPairedScopes(vault.load()) }.status)
         assertEquals("{}", vault.json)
