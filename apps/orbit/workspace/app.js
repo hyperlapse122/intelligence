@@ -696,15 +696,28 @@ async function goals() {
       .map((g) => {
         async function run() {
           const r = await api("run", { id: g.id });
+          if (r.results) {
+            // Manual runs may never return this answer again.
+            display(r);
+            try {
+              await goals();
+            } catch (error) {
+              if (error.name === "AbortError") throw error;
+              if (["forbidden", "unauthorized"].includes(error.message)) {
+                closeDialog();
+                throw error;
+              }
+              announce("목표 목록을 새로고침하지 못했습니다. 연결을 확인하세요.");
+            }
+            return;
+          }
           await goals();
-          if (r.results) display(r);
-          else
-            announce(
-              statusNames[r.state] +
-                (r.error
-                  ? " · 실행에 실패했습니다. 권한과 연결을 확인하세요."
-                  : ""),
-            );
+          announce(
+            statusNames[r.state] +
+              (r.error
+                ? " · 실행에 실패했습니다. 권한과 연결을 확인하세요."
+                : ""),
+          );
         }
         function display(r) {
           const reason = r.results.reason;

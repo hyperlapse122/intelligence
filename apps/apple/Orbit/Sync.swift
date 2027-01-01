@@ -122,7 +122,7 @@ extension Store {
             try await call("submit",item)
         }
         if try !s.queuedGoals(team).isEmpty {
-            output = ""
+            // An unrelated queued submission cannot invalidate a manual answer.
             message = "전송을 확인하지 못한 목표가 있습니다. 목표에서 재전송을 중단할 수 있습니다."
         }
         return changed
