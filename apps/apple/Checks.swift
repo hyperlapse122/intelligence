@@ -112,6 +112,15 @@ import CryptoKit
         precondition(items?.first?["request_id"] as? String == id && (items?.first?["writes"] as? [Object])?.count == 1)
         let blocked = try await s.deliverGoals(nil,eventLimit:0) { _ in fatalError("event cap ignored") }
         precondition(!blocked)
+        do {
+            _ = try await s.deliverGoals(nil,eventLimit:2) { item in
+                precondition(item["request_id"] as? String == id)
+                throw URLError(.networkConnectionLost)
+            }
+            fatalError("Missing delivery error")
+        } catch let error as URLError where error.code == .networkConnectionLost {}
+        let retryQueue = try s.queuedGoals(nil)
+        precondition(retryQueue.count == 1 && retryQueue.first?["request_id"] as? String == id)
         let second = requestID()
         let third = requestID()
         let pending: [Object] = [proposal,["team":NSNull(),"request_id":second],

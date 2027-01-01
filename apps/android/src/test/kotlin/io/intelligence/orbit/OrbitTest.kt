@@ -107,6 +107,29 @@ class OrbitTest {
         assertEquals(3, current().eventLimit())
     }
 
+    @Test fun onlineOnlyRetryReusesReceiptAfterLostResponse() {
+        offlineSeconds = 0
+        val requests = mutableListOf<String>()
+        val client = Orbit(vault, { url, body, token ->
+            if (body.getString("action") == "submit") {
+                val id = body.getString("request_id")
+                requests.add(id)
+                if (requests.size == 1) throw IOException()
+                obj("id" to id)
+            } else server(url, body, token)
+        }) {}
+        val root = initial()
+        client.sync(root, "")
+        root.child("scopes").child("").stage("Atlas", "Question")
+        client.save(root)
+        assertThrows(IOException::class.java) { client.sync(vault.load(), "") }
+        assertEquals(1, current().list("outbox").length())
+        client.sync(vault.load(), "")
+        assertEquals(2, requests.size)
+        assertEquals(requests.first(), requests.last())
+        assertFalse(current().has("outbox"))
+    }
+
     @Test fun zeroLeaseRetainsPendingWritesAcrossDisconnectUntilAcknowledgedOrRevoked() {
         var goals = true
         val client = Orbit(vault, { url, body, token ->

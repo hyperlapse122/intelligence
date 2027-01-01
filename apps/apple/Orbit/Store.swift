@@ -240,17 +240,7 @@ import Network
             await perform {
                 guard authorized, (args["writes"] as? [Object] ?? []).count <= eventLimit,
                       args["writes"] == nil || team == nil else { throw Problem.invalid }
-                if lifetime == 0 {
-                    guard online else { throw Problem.offline }
-                    var payload = args
-                    let id = requestID()
-                    payload["request_id"] = id
-                    let receipt = try await call("submit",payload)
-                    guard receipt["id"] as? String == id else { throw Problem.invalid }
-                    done?()
-                    try await sync()
-                    return
-                }
+                if lifetime == 0 && !online { throw Problem.offline }
                 try enqueue(args)
                 done?()
                 if online { try await sync() }
