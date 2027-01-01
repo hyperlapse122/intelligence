@@ -239,11 +239,15 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         val activeTeam = team
         perform(refresh = false, onlineAccess = true, onComplete = { reply?.invoke() },
             onRejected = { if (it == 409) onConflict() }) { root, state ->
+            val payload = args()
             val result = try {
-                call(root, activeTeam, action, args())
+                call(root, activeTeam, action, payload)
             } catch (error: Rejected) {
                 if (error.status == 403) delta(root, activeTeam, state)
                 throw error
+            }
+            if (action == "personal_insights" && payload.optString("op") == "plan") {
+                delta(root, activeTeam, state)
             }
             val value = decode(result)
             reply = { receive(value) }

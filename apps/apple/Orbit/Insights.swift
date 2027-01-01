@@ -68,6 +68,10 @@ struct InsightPanel: View {
                     args["op"] = op
                     let value = try await store.call(op == "resolve" ? "resolve" : action, op == "resolve" ? fields : args)
                     guard store.online, store.generation == generation, page.allowed(store) else { return }
+                    if action == "personal_insights", op == "plan", let account = store.account {
+                        store.snapshot = try await store.delta(account)
+                        guard store.online, store.generation == generation, page.allowed(store) else { return }
+                    }
                     apply(value)
                 } catch {
                     if case Problem.restricted = error { rows = []; selected = [:]; summary = [:] }
