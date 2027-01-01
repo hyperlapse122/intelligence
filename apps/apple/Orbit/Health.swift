@@ -55,7 +55,11 @@ struct HealthPreview: View {
                 preview = samples.compactMap { sample -> Object? in
                     let day = insightDate(sample.startDate)
                     if let value = sample as? HKQuantitySample {
-                        return HealthRecords.weight(value.uuid,day:day,kilograms:value.quantity.doubleValue(for:.gramUnit(with:.kilo)))
+                        guard var row = HealthRecords.weight(value.uuid,day:day,kilograms:value.quantity.doubleValue(for:.gramUnit(with:.kilo))) else { return nil }
+                        let formatter = ISO8601DateFormatter()
+                        formatter.timeZone = .current
+                        row["measured_at"] = formatter.string(from: sample.startDate)
+                        return row
                     }
                     if let value = sample as? HKWorkout {
                         return HealthRecords.workout(value.uuid,day:day,duration:value.duration)

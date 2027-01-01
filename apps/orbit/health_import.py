@@ -29,6 +29,18 @@ def _csv_records(text):
         yield record
 
 
+def measurement_time(when):
+    if not isinstance(when, str) or (
+        not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))",
+            when,
+        )
+        or datetime.fromisoformat(when).tzinfo is None
+    ):
+        raise ValueError("Include a time zone with the observation time")
+    return when
+
+
 def _observation(resource):
     if not isinstance(resource, dict) or resource.get("resourceType") != "Observation":
         raise ValueError("Expected a FHIR Observation")
@@ -53,14 +65,8 @@ def _observation(resource):
         ):
             raise ValueError("Expected a measurement code")
         metric = coding[0].get("display") or coding[0].get("code")
-    if len(when) > 10 and (
-        not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))",
-            when,
-        )
-        or datetime.fromisoformat(when).tzinfo is None
-    ):
-        raise ValueError("Include a time zone with the observation time")
+    if len(when) > 10:
+        measurement_time(when)
     record = {
         "kind": "health",
         "date": when[:10],
@@ -74,6 +80,8 @@ def _observation(resource):
     if key is not None and (not isinstance(key, str) or not key.strip()):
         raise ValueError("Invalid observation ID")
     record["id"] = digest(["fhir", key or [when, record]])
+    if len(when) > 10:
+        record["measured_at"] = when
     return record
 
 
