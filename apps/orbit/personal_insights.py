@@ -411,8 +411,11 @@ def dispatch(app, team, body):
                     for _, item in sorted(records[name].items())
                 ]
             }
+        deleted = state.get("deleted_personal_ids", {})
         if op == "save":
             current = records.get(item["kind"], {}).get(item["id"])
+            if current is None and digest([item["kind"], item["id"]]) in deleted:
+                raise FileExistsError("Record deleted. Choose a new ID")
             if "expected" in body and current != body["expected"] and current != item:
                 raise FileExistsError("Record changed")
             return _save(records, item)
@@ -423,18 +426,23 @@ def dispatch(app, team, body):
             ):
                 raise FileExistsError("Record changed")
             result = _delete(records, plans, kind, key)
-            if result["deleted"] and kind in {"health", "exercise"}:
-                state["health_deletions"] = state.get("health_deletions", 0) + 1
+            if result["deleted"]:
+                marker = digest([kind, key])
+                state.setdefault("deleted_personal_ids", {})[marker] = (
+                    deleted.get(marker, 0) + 1
+                )
             return result
         if op in ("preview_health", "import_health"):
             prior = [records.get(row["kind"], {}).get(row["id"]) for row in items]
             version = digest(
                 [
-                    state.get("health_deletions", 0),
                     [
-                        [row["kind"], row["id"], old]
-                        for row, old in zip(items, prior, strict=True)
-                    ],
+                        row["kind"],
+                        row["id"],
+                        old,
+                        deleted.get(digest([row["kind"], row["id"]]), 0),
+                    ]
+                    for row, old in zip(items, prior, strict=True)
                 ]
             )
             if op == "preview_health":
@@ -447,6 +455,10 @@ def dispatch(app, team, body):
                 raise FileExistsError("Preview outdated")
             if "version" not in body:
                 for old, new in zip(prior, items, strict=True):
+                    if old is None and digest([new["kind"], new["id"]]) in deleted:
+                        raise FileExistsError(
+                            "Preview required to restore a measurement"
+                        )
                     if old and old != new:
                         raise FileExistsError(
                             "Preview required before replacing a measurement"

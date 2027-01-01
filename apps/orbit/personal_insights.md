@@ -106,4 +106,8 @@ the confirmation. A conflicting change returns HTTP 409 and requires
 a fresh preview. Retrying an already applied batch succeeds. Direct
 imports without a version can insert or repeat identical measurements.
 Changes require confirmation. Deleting any health or exercise record
-invalidates outstanding previews so a delayed retry cannot restore a deletion.
+invalidates previews containing it so a delayed retry cannot restore a deletion.
+
+A deletion retains a digest of the record kind and ID in encrypted personal
+state. A delayed manual creation cannot reuse that ID. Use a new ID for a new
+record, or confirm a fresh import preview to restore a stable device sample.
