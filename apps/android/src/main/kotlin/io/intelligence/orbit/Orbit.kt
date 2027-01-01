@@ -77,7 +77,14 @@ internal class Orbit(
         val stored = Obj(root.toString())
         val storedScopes = stored.child("scopes")
         for (team in online) {
-            storedScopes.put(team, obj("limits" to scopes.getJSONObject(team).getJSONObject("limits")))
+            val scope = scopes.getJSONObject(team)
+            val pending = obj("limits" to scope.getJSONObject("limits"))
+            scope.optJSONObject("edit")?.let {
+                pending.put("edit", it)
+                pending.put("conflict_revision", scope.opt("conflict_revision"))
+            }
+            scope.optJSONArray("outbox")?.takeIf { it.length() > 0 }?.let { pending.put("outbox", it) }
+            storedScopes.put(team, pending)
         }
         vault.save(stored)
     }
@@ -112,12 +119,7 @@ internal class Orbit(
             save(root)
             throw Rejected(403)
         }
-        val offline = scope.lease() > 0L
         scope.applyDelta(reply, System.currentTimeMillis())
-        if (offline && scope.lease() == 0L) {
-            scope.remove("edit")
-            scope.remove("outbox")
-        }
         save(root)
     }
 
@@ -158,8 +160,17 @@ internal class Orbit(
     }
 
     fun refreshPairedScopes(root: Obj) {
-        sync(root, "")
-        root.list("teams").strings().filter { root.child("scopes").has(it) }.forEach { sync(root, it) }
+        fun refresh(team: String) {
+            try {
+                sync(root, team)
+            } catch (e: Rejected) {
+                if (e.status != 400 && e.status != 409) throw e
+            }
+        }
+        refresh("")
+        for (team in root.list("teams").strings()) {
+            if (root.child("scopes").has(team)) refresh(team)
+        }
     }
 
     private fun refreshCorpus(root: Obj, team: String, scope: Obj) {
