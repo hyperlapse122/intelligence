@@ -39,6 +39,10 @@ internal object PushSync {
     }
 }
 
+internal fun handleRefresh(data: Map<String, String>, schedule: () -> Unit) {
+    if (data["refresh"] == "1") schedule()
+}
+
 class OrbitMessagingService : FirebaseMessagingService() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
@@ -46,7 +50,7 @@ class OrbitMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        if (message.data["refresh"] == "1") PushSync.scheduleInvalidation(applicationContext)
+        handleRefresh(message.data) { PushSync.scheduleInvalidation(applicationContext) }
     }
 }
 

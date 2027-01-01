@@ -32,11 +32,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: io.intelligence.orbit
             CFBundleURLSchemes: [intelligence-orbit]
+        NSHealthShareUsageDescription: 최근 7일의 체중과 운동 기록을 미리 보여 드립니다. 선택해 보낸 기록만 개인 공간에 저장됩니다.
         UIBackgroundModes: [fetch, remote-notification]
         BGTaskSchedulerPermittedIdentifiers: [io.intelligence.orbit.refresh]
     entitlements:
       path: iOS.entitlements
       properties:
+        com.apple.developer.healthkit: true
         aps-environment: development
   OrbitMac:
     dependencies:

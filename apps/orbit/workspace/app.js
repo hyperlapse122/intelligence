@@ -1165,7 +1165,11 @@ async function watch(rev) {
     if (previous && JSON.stringify(previous) !== JSON.stringify(now)) {
       const changed =
         JSON.stringify(previous.goals) !== JSON.stringify(now.goals);
-      if (now.notify)
+      const researchChanged = JSON.stringify(previous.research) !== JSON.stringify(now.research);
+      if (now.notify && researchChanged)
+        $("#live").innerHTML = "자율 연구 상태가 변경되었습니다." +
+          button("연구 보기", () => go("autonomy"));
+      else if (now.notify)
         $("#live").innerHTML =
           (changed
             ? "워크플로 상태가 변경되었습니다."

@@ -16,6 +16,7 @@ struct LivePage: View {
     var body: some View {
         Group {
             switch page {
+            case .research, .personal, .teamReport: InsightPanel(store:store,page:page)
             case .chat: chat
             case .graph: graph
             case .activity: activity
@@ -31,7 +32,7 @@ struct LivePage: View {
             refresh()
         }
         .toolbar {
-            if page != .capture {
+            if ![.capture,.research,.personal,.teamReport].contains(page) {
                 Button { refresh() } label: { Label("내용 다시 불러오기",systemImage:"arrow.triangle.2.circlepath") }
                     .disabled(store.busy)
             }

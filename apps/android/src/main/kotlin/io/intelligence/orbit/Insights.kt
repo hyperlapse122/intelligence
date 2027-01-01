@@ -1,0 +1,376 @@
+package io.intelligence.orbit
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+
+@Composable
+private fun Field(label: String, value: String, enabled: Boolean, limit: Int = 256, edit: (String) -> Unit) {
+    OutlinedTextField(value, { edit(it.take(limit)) }, Modifier.fillMaxWidth(), enabled = enabled,
+        label = { Text(label) }, maxLines = 4)
+}
+
+@Composable
+private fun Choice(label: String, options: Map<String, String>, selected: String, enabled: Boolean, select: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton({ open = true }, enabled = enabled) { Text("$label · ${options[selected] ?: "선택"} ▾") }
+        DropdownMenu(open, { open = false }) {
+            options.forEach { (id, name) ->
+                DropdownMenuItem({ Text(name) }, { open = false; select(id) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmRemoval(label: String, detail: String, enabled: Boolean, accept: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    TextButton({ confirming = true }, enabled = enabled) { Text(label) }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text(label) },
+        text = { Text(detail) },
+        confirmButton = {
+            TextButton({ confirming = false; accept() }, enabled = enabled) { Text(label) }
+        },
+        dismissButton = { TextButton({ confirming = false }) { Text("돌아가기") } },
+    )
+}
+
+@Composable
+internal fun ResearchPanel(m: OrbitModel) {
+    var goals by remember { mutableStateOf<List<Obj>?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var budget by rememberSaveable { mutableStateOf("16") }
+    var days by rememberSaveable { mutableStateOf("30") }
+    val load = {
+        goals = null
+        m.online("autonomy", obj("op" to "list"), { it.list("goals").objects() }) { goals = it }
+    }
+    LoadOnline(m, load)
+    fun submit(args: Obj, success: () -> Unit = {}) {
+        m.online("autonomy", args, { it }) { next ->
+            goals = listOf(next) + goals.orEmpty().filterNot { it.getString("id") == next.getString("id") }
+            success()
+        }
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Heading("새 조사")
+            Text("설정에 따라 조사 주제와 의견을 AI 모델에 보냅니다.")
+            Field("조사 주제", query, !m.busy, 1024) { query = it }
+            Field("예산 (1~100단위)", budget, !m.busy, 3) { budget = it }
+            Field("기간 (1~365일)", days, !m.busy, 3) { days = it }
+            Button({
+                submit(obj("op" to "create", "query" to query.trim(), "budget" to budget.toInt(),
+                    "horizon_days" to days.toInt())) { query = "" }
+            }, enabled = !m.busy && query.isNotBlank() && budget.toIntOrNull() in 1..100 &&
+                days.toIntOrNull() in 1..365) { Text("조사 추가") }
+            TextButton(load, enabled = !m.busy) { Text("조사 목록 새로고침") }
+            if (goals?.isEmpty() == true) Text("등록한 조사가 없습니다.")
+        }
+        items(goals.orEmpty(), key = { it.getString("id") }) { goal ->
+            val id = goal.getString("id")
+            val state = goal.getString("status")
+            var note by rememberSaveable { mutableStateOf("") }
+            fun change(op: String) = submit(obj("op" to op, "id" to id))
+            Heading(goal.getString("query"))
+            Text("${goalState(state)} · 예산 ${goal.getInt("spent")}/${goal.getInt("budget")}단위 사용")
+            if (goal.optBoolean("stale")) Text("근거 자료가 바뀌었습니다. 계획을 다시 세워 주세요.")
+            goal.list("steps").objects().forEach {
+                val stage = when (it.getString("agent")) {
+                    "planner" -> "계획"
+                    "researcher" -> "자료 조사"
+                    "reviewer" -> "검토"
+                    else -> "추천"
+                }
+                Text("$stage · ${goalState(it.getString("status"))} · ${it.getString("query")}")
+            }
+            goal.list("recommendations").strings().forEach { Text("추천 · $it") }
+            if (state == "ready" && !goal.optBoolean("stale")) {
+                Button({ change("run") }, enabled = !m.busy) { Text("한 단계 실행") }
+            }
+            if (state == "ready" || state == "running") {
+                TextButton({ change("pause") }, enabled = !m.busy) { Text("일시 중지") }
+            }
+            if (state != "cancelled" && state != "expired") {
+                ConfirmRemoval("조사 취소", "조사 단계, 결과, 의견을 삭제합니다.", !m.busy) { change("cancel") }
+            }
+            if (state == "paused") TextButton({ change("resume") }, enabled = !m.busy) { Text("재개") }
+            if (state !in setOf("expired", "cancelled") && goal.getInt("spent") < goal.getInt("budget")) {
+                Text("계획을 다시 세우면 기존 단계를 교체하고 남은 예산과 기한을 유지합니다.")
+                TextButton({ change("replan") }, enabled = !m.busy) { Text("계획 다시 세우기") }
+                if ("feedback" in m.scope.list("features").strings()) {
+                    Field("계획에 반영할 의견", note, !m.busy, 512) { note = it }
+                    TextButton({
+                        submit(obj("op" to "feedback", "id" to id, "text" to note.trim())) { note = "" }
+                    }, enabled = !m.busy && note.isNotBlank()) { Text("의견 반영해 다시 세우기") }
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+private val reports = mapOf("pre" to "회의 준비", "post" to "회의 결과", "map" to "팀 관계",
+    "decisions" to "결정 사항", "risks" to "위험과 의존 관계", "onboarding" to "신규 구성원 안내")
+private val permissions = mapOf("read" to "읽기", "ai" to "AI", "analyze" to "분석", "ask" to "질문",
+    "index" to "색인", "graph" to "관계", "resolve" to "출처 확인", "reason" to "추론",
+    "external" to "외부 전송", "audit" to "감사")
+
+@Composable
+internal fun TeamPanel(m: OrbitModel) {
+    val features = m.scope.list("features").strings()
+    val options = buildMap {
+        if (features.containsAll(corpusFeatures + setOf("ai", "analyze", "reason"))) putAll(reports)
+        put("policy", "내 권한")
+        if ("audit" in features) put("audit", "내 감사 기록 (관리자)")
+    }
+    var op by remember { mutableStateOf(options.keys.first()) }
+    var query by remember { mutableStateOf("") }
+    var synthesize by remember { mutableStateOf(false) }
+    var rows by remember { mutableStateOf<List<Obj>?>(null) }
+    val content = op in reports
+    fun load(after: Long = 0) {
+        val args = obj("op" to op)
+        if (content) args.put("query", query.trim()).put("synthesize", synthesize)
+        if (after > 0) args.put("after", after)
+        rows = null
+        m.online("team_insights", args, { it.list("items").objects() }) { rows = it }
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Choice("보고서", options, op, !m.busy) { op = it; rows = null; synthesize = false }
+            if (content) {
+                Field("문서 제목 또는 내용 (선택)", query, !m.busy, 512) { query = it; rows = null }
+                if ("ai" in features) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(synthesize, { synthesize = it; rows = null },
+                            Modifier.semantics { contentDescription = "AI 요약 요청" }, enabled = !m.busy)
+                        Text("AI 요약 요청 (설정된 모델에 발췌문 전송)")
+                    }
+                }
+            }
+            Button({ load() }, enabled = !m.busy) { Text("${options[op]} 보기") }
+            if (rows?.isEmpty() == true) Text("표시할 항목이 없습니다.")
+        }
+        items(rows.orEmpty()) { row ->
+            val title = row.getString("title")
+            val body = row.getString("text")
+            val policy = op == "policy"
+            Heading(if (policy) permissions[title] ?: title else title)
+            Text(if (policy) if (body == "Allowed") "허용" else "차단" else body)
+            if (row.optString("kind") == "synthesis") Text("AI 요약")
+            row.optJSONObject("citation")?.let { citation ->
+                var source by remember(row) { mutableStateOf<String?>(null) }
+                TextButton({
+                    if (source != null) source = null
+                    else m.online("resolve", obj("citation" to citation), { it.getString("text") }) { source = it }
+                }, enabled = !m.busy) { Text(if (source == null) "출처 보기" else "출처 접기") }
+                source?.let { SelectionContainer { Text(it) } }
+            }
+            HorizontalDivider()
+        }
+        if (op == "audit" && rows?.size == 100) item {
+            TextButton({ load(rows!!.last().getLong("sequence")) }, enabled = !m.busy) { Text("다음 기록 보기") }
+        }
+    }
+}
+
+private val kinds = mapOf("goal" to "생활 목표", "habit" to "습관", "habit_log" to "습관 실천",
+    "health" to "건강 측정", "exercise" to "운동", "expense" to "지출", "subscription" to "구독",
+    "trip" to "여행", "contact" to "연락처")
+private val fields = mapOf(
+    "goal" to listOf("name", "action"),
+    "habit" to listOf("name"),
+    "habit_log" to listOf("habit_id", "date"),
+    "health" to listOf("date", "metric", "value", "unit"),
+    "exercise" to listOf("date", "activity", "minutes"),
+    "expense" to listOf("date", "name", "amount", "currency"),
+    "subscription" to listOf("name", "amount", "currency", "cadence", "next_date"),
+    "trip" to listOf("location", "zone", "start_date", "end_date"),
+    "contact" to listOf("name", "relationship"),
+    "plan" to listOf("goal_id", "date", "time", "minutes"),
+)
+private val labels = mapOf("name" to "이름", "action" to "일정 제목", "date" to "날짜",
+    "metric" to "측정 항목", "value" to "측정값", "unit" to "단위", "activity" to "운동 종류",
+    "minutes" to "소요 시간 (1~1440분)", "amount" to "금액", "currency" to "통화 코드 (예시 KRW)",
+    "cadence" to "결제 주기", "next_date" to "다음 결제일", "location" to "여행지",
+    "zone" to "시간대 (예시 Asia/Seoul)", "start_date" to "시작일", "end_date" to "종료일",
+    "relationship" to "관계", "time" to "시작 시간 (HH:MM)", "goal_id" to "생활 목표", "habit_id" to "습관")
+private val cadences = mapOf("weekly" to "매주", "monthly" to "매월", "yearly" to "매년")
+
+internal fun personalRequest(kind: String, id: String, values: Map<String, String>): Obj? {
+    val data = Obj()
+    for (key in fields.getValue(kind)) {
+        val raw = values[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        when (key) {
+            "minutes" -> data.put(key, raw.toIntOrNull()?.takeIf { it in 1..1440 } ?: return null)
+            "value" -> data.put(key, raw.toDoubleOrNull()?.takeIf { it in -1e15..1e15 } ?: return null)
+            "currency" -> data.put(key, raw.uppercase())
+            else -> data.put(key, raw)
+        }
+    }
+    return if (kind == "plan") data.put("op", "plan")
+        else obj("op" to "save", "record" to data.put("kind", kind).put("id", id))
+}
+
+private fun describe(row: Obj): String {
+    val kind = row.getString("kind")
+    return fields.getValue(kind).joinToString(" · ") {
+        val value = row.get(it).toString()
+        if (it == "cadence") cadences[value] ?: value else value
+    }
+}
+
+private fun summaryLines(summary: Obj) = buildList {
+    add("${summary.getString("date")} · ${summary.getString("zone")}")
+    summary.list("habits").objects().forEach {
+        val today = if (it.getBoolean("completed_today")) "실천 완료" else "미완료"
+        add("${it.getString("name")} · $today · ${it.getInt("streak")}일 연속 · 최근 7일 중 ${it.getInt("completed_last_7_days")}일")
+    }
+    add("최근 7일 운동 ${summary.getJSONObject("exercise").getInt("minutes")}분")
+    val spending = summary.getJSONObject("spending")
+    spending.keys().forEach { add("이번 달 지출 ${spending.getString(it)} $it") }
+    summary.optJSONObject("travel")?.let { add("여행 · ${describe(it)}") }
+    for (key in listOf("health", "subscriptions", "contacts", "goals")) {
+        summary.list(key).objects().forEach {
+            val prefix = if (key == "subscriptions") "${it.getString("renewal_date")} 결제 예정"
+                else kinds[it.getString("kind")]
+            add("$prefix · ${describe(it)}")
+        }
+    }
+    summary.list("plans").objects().forEach {
+        add("${it.getString("time")} · ${it.getJSONObject("change").getJSONObject("Create").getString("title")} · ${it.getInt("minutes")}분 · ${it.getString("zone")}")
+    }
+}
+
+@Composable
+internal fun PersonalPanel(m: OrbitModel) {
+    val modes = buildMap {
+        if ("analyze" in m.scope.list("features").strings()) put("summary", "오늘 요약")
+        put("records", "기록 목록")
+        putAll(kinds)
+        put("plan", "일정 제안")
+        put("import_health", "건강·운동 기록 가져오기")
+    }
+    var selected by rememberSaveable { mutableStateOf(modes.keys.first()) }
+    PersonalForm(m, modes, selected.takeIf { it in modes } ?: modes.keys.first()) { selected = it }
+}
+
+@Composable
+private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String, select: (String) -> Unit) {
+    key(mode) {
+        var message by remember { mutableStateOf("") }
+        var id by remember { mutableStateOf(requestID()) }
+        val values = remember { mutableStateMapOf<String, String>() }
+        var options by remember { mutableStateOf<Map<String, String>?>(null) }
+        var lines by remember { mutableStateOf<List<String>?>(null) }
+        var saved by remember { mutableStateOf<List<Obj>?>(null) }
+        var raw by remember { mutableStateOf("") }
+        var preview by remember { mutableStateOf<Obj?>(null) }
+        val relation = when (mode) { "habit_log" -> "habit"; "plan" -> "goal"; else -> null }
+        val load = {
+            if (mode == "records") {
+                saved = null
+                m.online("personal_insights", obj("op" to "list"), { it.list("items").objects() }) { saved = it }
+            } else if (relation != null) {
+                m.online("personal_insights", obj("op" to "list", "kind" to relation), {
+                    it.list("items").objects().associate { row -> row.getString("id") to row.getString("name") }
+                }) { options = it }
+            } else if (mode == "summary") {
+                lines = null
+                m.online("personal_insights", obj("op" to "summary"), ::summaryLines) { lines = it }
+            }
+            Unit
+        }
+        if (relation != null || mode == "summary" || mode == "records") LoadOnline(m, load)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Choice("개인 기록", modes, mode, !m.busy, select)
+                if (message.isNotBlank()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (mode == "summary") TextButton(load, enabled = !m.busy) { Text("오늘 요약 새로고침") }
+            }
+            if (mode == "records") {
+                item {
+                    TextButton(load, enabled = !m.busy) { Text("기록 새로고침") }
+                    if (saved?.isEmpty() == true) Text("저장한 기록이 없습니다.")
+                }
+                items(saved.orEmpty(), key = { it.getString("kind") + ":" + it.getString("id") }) { row ->
+                    val kind = row.getString("kind")
+                    val detail = if (kind in fields) describe(row) else kind
+                    Text(kinds[kind] ?: kind)
+                    Text(detail)
+                    ConfirmRemoval("기록 삭제", detail, !m.busy) {
+                        m.online("personal_insights", obj("op" to "delete", "kind" to kind,
+                            "id" to row.getString("id"), "expected" to row), { it.getBoolean("deleted") }) {
+                            saved = saved?.filterNot { current -> current === row }
+                            message = if (it) "기록을 삭제했습니다." else "이미 삭제된 기록입니다."
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            items(lines.orEmpty()) { Text(it) }
+            if (mode == "import_health") {
+                item {
+                    Text("CSV, JSON 배열 또는 FHIR 기록을 붙여 넣으세요. 개인 서버에서 최대 500건을 확인합니다.")
+                    Field("건강·운동 기록", raw, !m.busy, Int.MAX_VALUE) { raw = it; preview = null; message = "" }
+                    Button({
+                        m.online("personal_insights", obj("op" to "preview_health", "text" to raw),
+                            { it }) { preview = it }
+                    }, enabled = !m.busy && raw.isNotBlank()) { Text("미리 보기") }
+                }
+                preview?.let { snapshot ->
+                    val batch = snapshot.getJSONArray("items")
+                    item { Text("같은 종류와 ID의 기존 기록을 덮어씁니다.") }
+                    items(batch.objects()) { Text(describe(it)) }
+                    item {
+                        Button({
+                            m.online("personal_insights", obj("op" to "import_health", "records" to batch, "version" to snapshot.getString("version")),
+                                { it.getJSONArray("items").length() }) {
+                                raw = ""; preview = null; message = "개인 기록 ${it}건을 저장했습니다."
+                            }
+                        }, enabled = !m.busy) { Text("${batch.length()}건 저장") }
+                    }
+                }
+            }
+            if (mode in fields) item {
+                if (mode == "plan") Text("여행 중에는 여행지 시간을 사용합니다. 승인하면 일정에 추가됩니다.")
+                fields.getValue(mode).forEach { field ->
+                    val label = labels.getValue(field)
+                    val edit = { value: String -> values[field] = value; message = "" }
+                    when (field) {
+                        "habit_id", "goal_id" -> {
+                            if (options.isNullOrEmpty()) {
+                                if (options == null) TextButton(load, enabled = !m.busy) { Text("$label 불러오기") }
+                                else Text("먼저 개인 기록에서 '$label' 항목을 추가하세요.")
+                            } else Choice(label, options!!, values[field].orEmpty(), !m.busy, edit)
+                        }
+                        "cadence" -> Choice(label, cadences, values[field].orEmpty(), !m.busy, edit)
+                        else -> Field(if (field.endsWith("date")) "$label (YYYY-MM-DD)" else label,
+                            values[field].orEmpty(), !m.busy, 512, edit)
+                    }
+                }
+                val request = personalRequest(mode, id, values)
+                Button({
+                    m.online("personal_insights", requireNotNull(request), { it }) { reply ->
+                        message = if (mode == "plan")
+                            "${reply.getString("date")} ${reply.getString("time")} (${reply.getString("zone")}) 일정을 제안했습니다. 승인 탭에서 확인하세요."
+                            else "개인 기록을 저장했습니다."
+                        values.clear()
+                        id = requestID()
+                    }
+                }, enabled = !m.busy && request != null) { Text(if (mode == "plan") "일정 제안" else "개인 기록 저장") }
+            }
+        }
+    }
+}

@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
 private enum class Destination(val label: String) {
     Agenda("일정"), Search("검색"), Goals("목표"), Draft("초안"), Approvals("승인"),
     Chat("대화"), Graph("관계"), Activity("활동"), Capture("자료 추가"), Admin("관리"),
+    Research("조사"), Personal("개인 기록"), Reports("팀 보고서"),
 }
 
 @Composable private fun Workspace(m: OrbitModel, route: Int?, routed: () -> Unit) {
@@ -139,6 +140,9 @@ private enum class Destination(val label: String) {
         if (features.containsAll(corpusFeatures)) add(Destination.Chat)
         if (features.containsAll(setOf("graph", "index", "resolve"))) add(Destination.Graph)
         add(Destination.Activity)
+        if ("goals" in features) add(Destination.Research)
+        if (personal && "local" in features) add(Destination.Personal)
+        if (!personal) add(Destination.Reports)
         if (personal && ("memory" in features || m.hasCapture)) add(Destination.Capture)
         if (personal && m.scope.optBoolean("admin")) add(Destination.Admin)
     }
@@ -212,6 +216,16 @@ private enum class Destination(val label: String) {
                 Destination.Activity -> ActivityCenter(m, values, { page = Destination.Approvals }, { page = Destination.Goals })
                 Destination.Capture -> CapturePanel(m, "memory" in features)
                 Destination.Admin -> AdminPanel(m)
+                Destination.Research, Destination.Personal, Destination.Reports -> {
+                    if (!m.connected) Text("서버에 연결한 뒤 다시 시도해 주세요.")
+                    else key(features) {
+                        when (selected) {
+                            Destination.Research -> ResearchPanel(m)
+                            Destination.Personal -> PersonalPanel(m)
+                            else -> TeamPanel(m)
+                        }
+                    }
+                }
             }
         }
     }
