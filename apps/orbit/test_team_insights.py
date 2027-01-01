@@ -156,3 +156,50 @@ class TeamInsightsTests(unittest.TestCase):
                     ],
                     [],
                 )
+
+    def test_model_report_has_scoped_evidence_and_fallback(self):
+        from unittest.mock import patch
+
+        app = self.app_for_team()
+        app.config["ai"] = {"team_reports": True}
+        body = {"op": "decisions", "query": "meeting"}
+
+        def answer(cfg, prompt, data):
+            if not cfg:
+                return None
+            self.assertEqual(data["excerpts"], ["Decision: Ship Friday"])
+            return json.dumps(
+                [{"index": 0, "quote": "Ship Friday", "summary": "Release on Friday."}]
+            )
+
+        with patch("life_ai._completion", side_effect=answer) as model:
+            plain = team_insights.dispatch(app, "eng", body)["items"]
+            self.assertFalse(any(c.args[0] for c in model.call_args_list))
+            body["synthesize"] = True
+            items = team_insights.dispatch(app, "eng", body)["items"]
+            self.assertEqual(items[0]["kind"], "synthesis")
+            self.assertEqual(items[0]["citation"], plain[0]["citation"])
+            self.assertEqual(items[1:], plain)
+            for invalid in (
+                "bad",
+                json.dumps(
+                    [{"index": 0, "quote": "Ship Friday", "summary": chr(0xD800)}]
+                ),
+                '[{"index":1,"quote":"Ship Friday","summary":"invented"}]',
+                '[{"index":0,"quote":"not present","summary":"invented"}]',
+            ):
+                model.side_effect = lambda cfg, *args, invalid=invalid: (
+                    invalid if cfg else None
+                )
+                self.assertEqual(
+                    team_insights.dispatch(app, "eng", body)["items"], plain
+                )
+
+            def revoke(cfg, *args):
+                if cfg:
+                    self.roster["teams"]["eng"]["members"].remove("ada")
+                    self.directory.write_text(json.dumps(self.roster))
+
+            model.side_effect = revoke
+            with self.assertRaises(PermissionError):
+                team_insights.dispatch(app, "eng", body)

@@ -40,3 +40,15 @@ The extractor uses local rules. It matches contacts to active member IDs without
 The six content views require read, AI, analysis, ask, index, graph, resolve and reason permissions. Central, team and personal restrictions all apply. The host checks feed readers and directory exclusions. The service verifies the corpus stamp and permissions again before returning content. It sends no data to model providers.
 
 The encrypted audit log records the operation, time and outcome for the caller and team. It omits queries and excerpts. Administrators with audit permission can inspect their own team insight events. The service never combines logs across people.
+
+## Optional model report
+
+Enable `ai.team_reports` on the account and select AI summary when
+requesting a content report (`synthesize: true`). Both choices are
+required. Orbit sends at most 24 excerpts of 800 characters to the
+configured model. Personal records, policy reports and audit events
+are excluded. The server verifies the index and exact quotation and
+attaches the original citation itself. Read the source before relying
+on a summary. A valid quote cannot establish every claim in a summary.
+Invalid model output leaves the local report intact. A change in access
+or evidence while the model runs blocks delivery of the report.
