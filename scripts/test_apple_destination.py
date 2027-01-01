@@ -33,3 +33,13 @@ class DestinationTests(unittest.TestCase):
         """
         )
         self.assertIsNone(simulator(output))
+
+    def test_xcode_27_compatible_destinations(self):
+        output = f"""
+        Destinations compatible with the "IntelligenceApple" scheme:
+            {{ platform:macOS, arch:arm64, id:other, name:My Mac }}
+            {{ platform:iOS Simulator, arch:arm64, id:{PHONE}, OS:27.2, name:iPhone Duo }}
+        Destinations incompatible with the "IntelligenceApple" scheme:
+            {{ platform:iOS Simulator, id:{PAD}, name:iPhone 17 }}
+        """
+        self.assertEqual(simulator(output), PHONE)
