@@ -62,7 +62,7 @@ async function autonomy() {
     else goals[index] = g;
     list();
     const change = async (op, fields = {}) => {
-      const next = await api("autonomy", { op, id: g.id, ...fields });
+      const next = await api("autonomy", { op, id: g.id, expected: [g.revision, g.spent, g.status], ...fields });
       display(next);
       announce("현재 상태 · " + names[next.status]);
     };
@@ -100,13 +100,17 @@ async function autonomy() {
     if ($("#revise")) form("#revise", (v) => change("feedback", v));
     $("#researchDetail h2").focus();
   }
+  let requestId;
+  $("#research").oninput = () => { requestId = undefined; };
   form("#research", async (v) => {
     const g = await api("autonomy", {
       op: "create",
+      request_id: requestId ??= crypto.randomUUID(),
       query: v.query,
       budget: Number(v.budget),
       horizon_days: Number(v.horizon_days),
     });
+    requestId = undefined;
     $("#research").reset();
     $("#newGoal").open = false;
     display(g);

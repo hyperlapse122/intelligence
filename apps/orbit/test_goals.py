@@ -22,7 +22,7 @@ class App:
         self.turn = 0
 
     def guard(self, feature, team):
-        if feature != "goals" or team in self.denied:
+        if feature not in {"goals", "schedule"} or team in self.denied:
             raise PermissionError("Disabled")
 
     def validate_goal(self, team, results):

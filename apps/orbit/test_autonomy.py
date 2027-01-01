@@ -242,3 +242,30 @@ class AutonomyTests(unittest.TestCase):
             reports = autonomy.tick(self.app)
         self.assertEqual([report["id"] for report in reports], keys[1:])
         self.assertTrue(all(report["spent"] == 1 for report in reports))
+
+    def test_retry_and_stale_step_across_devices(self):
+        body = {"op": "create", "request_id": "phone", "query": "Atlas"}
+        first = autonomy.dispatch(self.app, None, body)
+        second = autonomy.dispatch(self.app, None, body)
+        self.assertEqual(first, second)
+        with self.assertRaises(FileExistsError):
+            autonomy.dispatch(self.app, None, {**body, "budget": 9})
+        run = {
+            "op": "run",
+            "id": first["id"],
+            "expected": [first["revision"], 0, "ready"],
+        }
+        autonomy.dispatch(self.app, None, run)
+        with self.assertRaises(FileExistsError):
+            autonomy.dispatch(self.app, None, run)
+        plans = autonomy.dispatch(self.app, None, {"op": "list"})["goals"]
+        self.assertEqual([g["spent"] for g in plans], [1])
+
+    def test_team_schedule_denial_preserves_manual_work(self):
+        import goals
+
+        self.app.config["teams"]["red"]["permissions"] = {"schedule": False}
+        goals.submit(self.app, "manual", "Atlas", team="red")
+        self.app.tick()
+        self.assertEqual(goals.status(self.app, "manual")["spent"], 0)
+        self.assertEqual(goals.run(self.app, "manual")["spent"], 1)
