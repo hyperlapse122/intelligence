@@ -10,13 +10,14 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import goals
-import native_push
 import psycopg
-import workspace
-import workspace_api
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+
+import goals
+import native_push
+import workspace
+import workspace_api
 from life import Personal
 
 
@@ -423,3 +424,15 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(reply, self.post(b, "save_draft", **body))
         save(a, reply["revision"], base, reply["draft"])
         self.post(b, "save_draft", status=409, **body)
+
+    def test_scheduled_research_from_phone(self):
+        phone = self.enroll("phone")
+        plan = self.post(phone, "autonomy", op="create", query="Atlas")
+        self.assertEqual(plan["spent"], 0)
+        self.app.tick()
+        saved = self.local("autonomy", op="get", id=plan["id"])
+        self.assertEqual(saved["spent"], 1)
+        self.assertEqual(
+            self.post(phone, "autonomy", team="lab", op="list")["goals"], []
+        )
+        self.post(phone, "autonomy", op="cancel", id=plan["id"])

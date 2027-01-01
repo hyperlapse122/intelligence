@@ -91,6 +91,10 @@ def dispatch(app, body):
         import dialogue
 
         return dialogue.dispatch(app, team, body)
+    if action == "autonomy":
+        import autonomy
+
+        return autonomy.dispatch(app, team, body)
     if action == "hybrid":
         return continuity.search(app, team, body["query"])
     if action == "search":
