@@ -18,7 +18,7 @@ import goals
 import native_push
 import workspace
 import workspace_api
-from life import Personal
+from life import Personal, digest
 
 
 @unittest.skipUnless(
@@ -214,6 +214,36 @@ class DeviceTests(unittest.TestCase):
         )
         call(phone, "delete", status=409, **deletion)
         self.assertEqual(call(phone, "list")["items"], [])
+
+    def test_pre_merge_draft_receipt_replays_only_original_submission(self):
+        phone = self.enroll("Phone")
+        other = self.enroll("Tablet")
+        key = phone.split(".")[1]
+        request = dict(revision="0", draft="Before upgrade", request_id=uuid4().hex)
+        revision = uuid4().hex
+        with self.app.edit("handoff", None) as state:
+            state["handoff"] = {
+                self.app.scope(None): {
+                    **request,
+                    "revision": revision,
+                    "intent": digest(
+                        [key, request["request_id"], "0", request["draft"]]
+                    ),
+                }
+            }
+        for _ in range(2):
+            self.assertEqual(
+                self.post(phone, "save_draft", **request),
+                {"revision": revision, "draft": request["draft"]},
+            )
+        self.post(other, "save_draft", status=409, **request)
+        for change in (
+            {"draft": "changed"},
+            {"base_draft": ""},
+            {"revision": revision},
+        ):
+            self.post(phone, "save_draft", status=409, **(request | change))
+        self.assertEqual(self.post(other, "sync")["revision"], revision)
 
     def test_simultaneous_drafts_and_stale_replay(self):
         mac, phone = self.enroll("Mac"), self.enroll("Phone")
