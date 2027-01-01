@@ -1,19 +1,29 @@
 # Intelligence
 
 Intelligence is a Rust workspace for a federated knowledge system, personal
-workflows and an agent harness. The first library, `intelligence-core`, is
-reserved for code shared across platforms. It has no runtime dependencies.
+workflows and an agent harness. The portable Rust core runs on native servers and Cloudflare Workers.
+It serializes conversation and tool state with Serde.
+
+## Agent harness
+
+See [worker handoff](docs/migration-review.md) and [SeaORM migrations](crates/intelligence-database/README.md).
+Start with [the Rust crate and private user spaces](crates/intelligence/README.md).
+
+See the [operator guide](docs/runs.md), [Cloudflare configuration](deploy/cloud/README.md)
+and [native service](deploy/native/README.md). The [feature matrix](docs/parity.md)
+tracks the remaining gaps against the two reference implementations. This is
+an integration build. It has no messaging channels or production deployment.
 
 ## Check a change
 
-Install rustup and Python 3.11 or later. Run these commands at the repository
+Install rustup, Node.js 26 and Docker. Run these commands at the repository
 root. Rustup reads the pinned toolchain and components from
 `rust-toolchain.toml` on the first Cargo invocation.
 
 ```sh
 cargo fmt --all -- --check
-python3 scripts/check-workspace.py
-python3 scripts/test-workspace.py
+cargo run --locked -p workspace-check
+cargo test --locked -p workspace-check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
@@ -69,3 +79,15 @@ Allowed types are `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
 or parentheses. The title check fails on invalid pull requests. For issues,
 the workflow adds a fallback `chore: ` prefix to an invalid title. Edit the
 title to use a more specific type when appropriate.
+
+The [verification record](docs/verification.md) distinguishes local testing,
+simulated provider responses, packaging checks and remaining release gaps.
+
+See the [operator guide](docs/runs.md) for persistent conversation queues,
+[approval policy](docs/policy.md) for principal grants, [extensions](docs/extensions.md)
+for MCP OAuth, and [tracing](docs/tracing.md) for runtime diagnostics.
+The [한국AI통신 bridge](docs/voice.md) supports ElevenLabs announcements and live OpenAI Realtime dialogue through the BYOK gateway.
+
+The operator supports [verified goals](docs/runs.md#verified-goals),
+[budgeted skill review](docs/learning.md#budgeted-review-after-completion)
+and [booking evidence](docs/voice.md#booking-evidence).

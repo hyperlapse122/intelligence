@@ -1,0 +1,24 @@
+[package]
+name = "intelligence-tools"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+intelligence-database = { path = "../intelligence-database", features = ["sqlite"] }
+anyhow = "1"
+jiff = "0.2"
+libc = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+axum = "0.8"
+
+[lints]
+workspace = true

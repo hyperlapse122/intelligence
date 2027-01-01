@@ -1,0 +1,15 @@
+[package]
+name = "intelligence-transport"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+intelligence-core.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde_json.workspace = true
+
+
+[lints]
+workspace = true

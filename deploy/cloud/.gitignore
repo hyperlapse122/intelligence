@@ -1,0 +1,6 @@
+/build/
+/node_modules/
+/.cloudflare/
+.env*
+.dev.vars*
+/migrations/

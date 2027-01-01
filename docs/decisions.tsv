@@ -1,0 +1,31 @@
+ts	phase	decision	why	evidence	result
+2027-01-01T06:58:28Z	scope	Compare pinned source snapshots	Track channel-independent behavior	docs/parity.md	43 behavior rows
+2027-01-01T06:58:28Z	state	Persist a Run with its pending calls	Resume approval without reconstructing model output	crates/intelligence-core/tests/loop.rs	test passed
+2027-01-01T06:58:28Z	recovery	Use message position and call ID for tool identity	Retry changes attempt count	crates/intelligence-core/tests/loop.rs	failed before fix, passed after
+2027-01-01T07:06:50Z	native	Keep row locks across each effect	Serialize one run without blocking other tenants	clients/test_runner.py	restart and stale approvals passed
+2027-01-01T07:06:50Z	cloud	Use D1 leases and a SQLite-backed Agent	Bound each wake to one effect	deploy/cloud/entry.js	local D1 and R2 wake passed
+2027-01-01T07:06:50Z	cloud	Transform worker-build source imports	Vite otherwise tried to load a missing WASM asset	deploy/cloud/vite.config.ts	release package dry run passed
+2027-01-01T07:06:50Z	approval	Park approved external actions until receipt	Prevent automatic redial or duplicate submissions	crates/intelligence-core/tests/loop.rs	claim and receipt tested
+2027-01-01T07:14:42Z	telephony	Default to 한국AI통신 with explicit Telnyx selection	Cross-carrier retry could dial twice	clients/test_integrations.py	local carrier contract tests passed
+2027-01-01T07:14:42Z	limits	Reserve spend before a model step	Concurrent children share a daily limit	clients/test_workspace.py	serialized budget reservations
+2027-01-01T07:15:26Z	verification	Verify model and storage together	Separate fixture evidence from real model behavior	docs/verification.md	local Ollama returned persisted artifact
+2027-01-01T07:25:06Z	voice	Reserve before dialing and recover signed callbacks	Avoid duplicate calls after an ambiguous response	clients/test_integrations.py	loopback only
+2027-01-01T07:25:06Z	storage	Verify temporary storage independently	No application deployment	docs/verification.md	D1, R2 and Vectorize checks passed and resources removed
+2027-01-01T07:33:01Z	scheduling	Pin reviewed terms and recheck before each step	Revocation stops future steps	clients/test_authority.py	owner, expiry and revocation passed
+2027-01-01T07:33:01Z	sandbox	Run continuations without adapter credentials	Review final tool arguments outside the guest	clients/test_programs.py	local Docker and strict Job schema passed
+2027-01-01T07:44:52Z	byok	Keep intelligence in authenticated BYOK-only mode	Use registered provider credentials for inference	docs/verification.md	OpenAI, Anthropic and ElevenLabs verified
+2027-01-01T07:44:52Z	voice	Bind callback URLs to the individual outbound request	Preserve inbound routing and disable recording	docs/voice.md	One completed call and final playback mark, temporary endpoint removed
+2027-01-01T07:51:30Z	voice	Use BYOK Realtime PCMU with interruption handling	Avoid saving caller audio or transcripts	clients/test_dialogue.py	Live KAT call completed with six detected turns
+2027-01-01T07:57:48Z	models	Pin approved targets per run	Stop changed routes before dispatch	clients/test_runner.py	Native and local Worker checks passed
+2027-01-01T07:57:48Z	recovery	Deliver journaled output without invoking adapters	Preserve the checked version and reviewer	clients/test_policy.py	Replay and independent review passed
+2027-01-01T08:03:25Z	goals	Check answers and file revisions independently	A completed model response alone cannot prove file changes	clients/test_goals.py	Restart and cumulative limits verified
+2027-01-01T08:03:25Z	learning	Keep review reservations separate	Bound opt-in review without activating drafts	clients/test_goals.py	Interrupted review retains charge
+2027-01-01T08:03:25Z	booking	Require independent signed confirmation	Distinguish offers from confirmed reservations	clients/test_bookings.py	Synthetic events only
+2027-01-01T08:07:47Z	jobs	Persist operator groups and unacknowledged results	Recover after disconnect and stop stale workers	clients/test_jobs.py	Local and native checks passed
+2027-01-01T08:07:47Z	learning	Merge independent line edits into a draft	Preserve source review and rollback	clients/test_learning.py	Local checks passed
+2027-01-01T08:10:23Z	worker	Persist retry times by job generation	Recover polling without delaying cancellation	clients/test_jobs.py	Local and native checks passed
+2027-01-01T08:14:20Z	distributed	Use PostgreSQL session locks and claim generations	Allow failover across replicas while retaining shared budgets	scripts/test-distributed.sh	Local crash takeover passed
+2027-01-01T08:30:32Z	recovery	Pin claim generation and persist one-shot conversation timers	Reject superseded workers and recover overdue turns	clients/test_workspace.py and clients/test_runner.py	Local and container checks passed
+2027-01-01T08:38:47Z	timers	Use Agent schedules and PostgreSQL session locks	Keep ordered conversation history across wakeups	clients/test_cloud_timers.py and clients/test_runner.py	Local runtime checks passed
+2027-01-01T08:46:24Z	recovery	Verify stored schedule IDs and publish through the owning PostgreSQL connection	Recover missing alarms and prevent disconnected writers	scripts/test-distributed.sh and docs/verification.md	Local restart and injected alarm loss passed
+2027-01-01T08:59:16Z	spaces	Bind credentials to stable user namespaces in Rust	Keep storage ownership outside user input	deploy/cloud/test-spaces.mjs and examples/rust-consumer	Local isolation and replay passed

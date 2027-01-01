@@ -1,0 +1,352 @@
+use intelligence_core::space::valid_id;
+use intelligence_core::{
+    Command, Effect,
+    trace::{HEADER, TraceId, TraceResult},
+};
+
+use super::trace;
+use serde::Serialize;
+use serde_json::{Value, json};
+use worker::d1::serde_wasm_bindgen;
+use worker::js_sys::{Float32Array, Function, Promise, Reflect};
+use worker::wasm_bindgen::{JsCast, JsValue};
+use worker::wasm_bindgen_futures::JsFuture;
+use worker::{
+    Env, Error, Fetch, Headers, Method, Request, RequestInit, RequestRedirect, Result, Url,
+};
+
+const MAX_TOOL_TEXT: usize = 16 * 1024;
+const MAX_INDEX_TEXT: usize = 2 * 1024;
+
+pub async fn execute(
+    env: &Env,
+    db: &intelligence_database::d1::Store,
+    effect: Effect,
+    trace: &TraceId,
+    target: &intelligence_core::routing::Target,
+) -> Result<Command> {
+    match effect {
+        Effect::Model { mut body } => {
+            target.prepare(&mut body).map_err(Error::from)?;
+            let sink = Reflect::get(env, &JsValue::from_str("RUN_STREAM"))?;
+            if !sink.is_undefined() {
+                body["stream"] = json!(true);
+            }
+            let endpoint = |body: &Value| {
+                gateway(
+                    env,
+                    if intelligence_core::routing::compatible(body) {
+                        "compat/chat/completions"
+                    } else {
+                        "openai/chat/completions"
+                    },
+                )
+            };
+            let (url, headers) = endpoint(&body)?;
+            let mut response = post_json(trace, "model.primary", &url, headers, &body).await?;
+            if let Some(fallback) = target.fallback_for(response.status_code()) {
+                body["model"] = json!(fallback);
+                let (url, headers) = endpoint(&body)?;
+                response = post_json(trace, "model.fallback", &url, headers, &body).await?;
+            }
+            if !(200..300).contains(&response.status_code()) {
+                return Err(Error::from("Gateway request failed"));
+            }
+            if !sink.is_undefined() {
+                use futures_util::StreamExt;
+                let mut chunks = response.stream()?;
+                let mut decoder = intelligence_core::stream::Completion::default();
+                while let Some(chunk) = chunks.next().await {
+                    let delta = decoder.push(&chunk?).map_err(Error::from)?;
+                    if !delta.is_empty() {
+                        call(&sink, "emit", &[JsValue::from_str(&delta)]).await?;
+                    }
+                }
+                return Ok(Command::Model {
+                    response: decoder.finish().map_err(Error::from)?,
+                });
+            }
+            let response = response.json().await?;
+            Ok(Command::Model { response })
+        }
+        Effect::Tool {
+            name, arguments, ..
+        } => {
+            let output = tool(env, db, &name, &arguments, trace).await?;
+            Ok(Command::Tool { output })
+        }
+    }
+}
+
+async fn tool(
+    env: &Env,
+    db: &intelligence_database::d1::Store,
+    name: &str,
+    input: &Value,
+    trace: &TraceId,
+) -> Result<String> {
+    let tenant = db.tenant();
+    match name {
+        "memory_put" => {
+            let key = key(input)?;
+            let value = text(input, "value")?;
+            let vector = embed(env, value, trace).await?;
+            let index = binding(env, "SEARCH")?;
+            db.remember_indexed(key,value,async |vector_id| {
+                let vectors=json!([{"id":format!("memory-{vector_id}"),"namespace":tenant,"values":vector}]);
+                let unavailable=|_:Error|intelligence_database::orm::DbErr::Custom("Index unavailable".into());
+                let payload=serialize(&vectors).map_err(unavailable)?;
+                call(&index,"upsert",&[payload]).await.map_err(unavailable)?;
+                Ok(())
+            }).await.map_err(super::storage_error)?;
+            Ok("Saved memory".into())
+        }
+        "memory_get" => {
+            let value = db.recall(key(input)?).await.map_err(super::storage_error)?;
+            Ok(value.unwrap_or_else(|| "Memory not found".into()))
+        }
+        "artifact_put" => {
+            let path = format!("{tenant}/{}", key(input)?);
+            let value = text(input, "value")?;
+            env.bucket("ARTIFACTS")?
+                .put(path, value.as_bytes().to_vec())
+                .execute()
+                .await?;
+            Ok("Saved artifact".into())
+        }
+        "artifact_get" => {
+            let path = format!("{tenant}/{}", key(input)?);
+            let Some(object) = env.bucket("ARTIFACTS")?.get(path).execute().await? else {
+                return Ok("Artifact not found".into());
+            };
+            if object.size() > MAX_TOOL_TEXT as u64 {
+                return Err(Error::from("Artifact is too large"));
+            }
+            let body = object
+                .body()
+                .ok_or_else(|| Error::from("Artifact body is missing"))?;
+            body.text().await
+        }
+        "search" | "memory_search" => search(env, db, text(input, "query")?, trace).await,
+        "browse" => browse(env, text(input, "url")?).await,
+        _ => Err(Error::from("Unknown run tool")),
+    }
+}
+
+fn gateway(env: &Env, route: &str) -> Result<(String, Headers)> {
+    let account = account(env)?;
+    let gateway = env.var("AI_GATEWAY_ID")?.to_string();
+    if account.len() != 32
+        || !account.bytes().all(|b| b.is_ascii_hexdigit())
+        || gateway != "intelligence"
+    {
+        return Err(Error::from("Invalid gateway configuration"));
+    }
+    let headers = Headers::new();
+    headers.set(
+        "cf-aig-authorization",
+        &format!("Bearer {}", env.secret("AI_GATEWAY_TOKEN")?),
+    )?;
+    headers.set("cf-aig-byok-alias", "default")?;
+    headers.set("cf-aig-skip-cache", "true")?;
+    headers.set("cf-aig-collect-log", "false")?;
+    Ok((
+        format!("https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/{route}"),
+        headers,
+    ))
+}
+
+async fn embed(env: &Env, input: &str, trace: &TraceId) -> Result<Vec<f32>> {
+    let (url, headers) = gateway(env, "openai/embeddings")?;
+    let request = json!({"model":"text-embedding-3-small","dimensions":768,
+                         "input":input,"encoding_format":"float"});
+    let mut response = post_json(trace, "embedding", &url, headers, &request).await?;
+    if !(200..300).contains(&response.status_code()) {
+        return Err(Error::from("Gateway embedding failed"));
+    }
+    let data: Value = response.json().await?;
+    let vector: Vec<f32> = serde_json::from_value(data["data"][0]["embedding"].clone())?;
+    if vector.len() != 768
+        || !vector.iter().all(|v| v.is_finite())
+        || vector.iter().all(|v| *v == 0.)
+    {
+        return Err(Error::from("Invalid embedding"));
+    }
+    Ok(vector)
+}
+
+pub(super) async fn repair(
+    env: &Env,
+    db: &intelligence_database::d1::Store,
+    trace: &TraceId,
+) -> Result<()> {
+    // Repair at most one interrupted write per search, even after an isolate restart.
+    if let Some((key, value, id)) = db.pending_index().await.map_err(super::storage_error)? {
+        let vector = embed(env, &value, trace).await?;
+        let index = binding(env, "SEARCH")?;
+        db.index(&key,&value,&id,async |vector_id| {
+            let vectors=json!([{"id":format!("memory-{vector_id}"),"namespace":db.tenant(),"values":vector}]);
+            let unavailable=|_:Error|intelligence_database::orm::DbErr::Custom("Index unavailable".into());
+            let payload=serialize(&vectors).map_err(unavailable)?;
+            call(&index,"upsert",&[payload]).await.map_err(unavailable)?;
+            Ok(())
+        }).await.map_err(super::storage_error)?;
+    }
+    Ok(())
+}
+
+async fn search(
+    env: &Env,
+    db: &intelligence_database::d1::Store,
+    query: &str,
+    trace: &TraceId,
+) -> Result<String> {
+    repair(env, db, trace).await?;
+    let embedding = embed(env, query, trace).await?;
+    let index = binding(env, "SEARCH")?;
+    let options = json!({ "namespace": db.tenant(), "topK": 5, "returnMetadata": "none" });
+    let matches = call(
+        &index,
+        "query",
+        &[
+            Float32Array::from(embedding.as_slice()).into(),
+            serialize(&options)?,
+        ],
+    )
+    .await?;
+    let matches: Value = serde_wasm_bindgen::from_value(matches)?;
+    let hits = matches["matches"]
+        .as_array()
+        .ok_or("Missing vector matches")?
+        .iter()
+        .take(5)
+        .filter_map(|hit| Some((hit["id"].as_str()?.to_owned(), hit["score"].as_f64()?)))
+        .collect::<Vec<_>>();
+    let mut results = Vec::new();
+    for (id, score, key, value) in db
+        .ranked_memory(&hits)
+        .await
+        .map_err(super::storage_error)?
+    {
+        let text = &value[..value.floor_char_boundary(MAX_INDEX_TEXT)];
+        results.push(json!({"id":id,"score":score,"metadata":{"key":key,"text":text}}));
+        if serde_json::to_vec(&results)?.len() > MAX_TOOL_TEXT - 64 {
+            results.pop();
+            break;
+        }
+    }
+    Ok(json!({"count":results.len(),"matches":results}).to_string())
+}
+
+fn binding(env: &Env, name: &str) -> Result<JsValue> {
+    let binding = Reflect::get(env, &JsValue::from_str(name))?;
+    if binding.is_undefined() {
+        return Err(Error::from(format!("Missing binding {name}")));
+    }
+    Ok(binding)
+}
+
+fn serialize(value: &Value) -> Result<JsValue> {
+    Ok(value.serialize(&serde_wasm_bindgen::Serializer::json_compatible())?)
+}
+
+async fn call(receiver: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue> {
+    let function = Reflect::get(receiver, &JsValue::from_str(method))?.dyn_into::<Function>()?;
+    let args = args.iter().collect::<worker::js_sys::Array>();
+    let promise = function.apply(receiver, &args)?.dyn_into::<Promise>()?;
+    Ok(JsFuture::from(promise).await?)
+}
+
+async fn browse(env: &Env, input: &str) -> Result<String> {
+    let url = Url::parse(input)?;
+    let origin = url.origin().ascii_serialization();
+    let allowed = env.var("BROWSER_ORIGINS")?.to_string();
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !allowed.split(',').any(|value| value.trim() == origin)
+    {
+        return Ok("Browser URL is outside the configured HTTPS origins".into());
+    }
+
+    let origin_pattern = origin
+        .replace('.', "\\.")
+        .replace('[', "\\[")
+        .replace(']', "\\]");
+    let options = json!({
+        "url": url.as_str(),
+        "allowRequestPattern": [format!("^{origin_pattern}/")],
+        "gotoOptions": { "timeout": 30000 }
+    });
+    let browser = binding(env, "BROWSER")?;
+    let result = call(
+        &browser,
+        "quickAction",
+        &[JsValue::from_str("markdown"), serialize(&options)?],
+    )
+    .await?;
+    let response: worker::web_sys::Response = result.dyn_into()?;
+    let mut response = worker::Response::from(response);
+    if !(200..300).contains(&response.status_code()) {
+        return Err(Error::from(
+            "Browser Run did not return a successful response",
+        ));
+    }
+    let result: Value = response.json().await?;
+    let mut output = result["result"]
+        .as_str()
+        .ok_or_else(|| Error::from("Browser Run did not return markdown"))?
+        .to_owned();
+    limit_text(&mut output);
+    Ok(output)
+}
+
+fn account(env: &Env) -> Result<String> {
+    Ok(env.var("CLOUDFLARE_ACCOUNT_ID")?.to_string())
+}
+
+async fn post_json(
+    id: &TraceId,
+    operation: &'static str,
+    url: &str,
+    headers: Headers,
+    body: &Value,
+) -> Result<worker::Response> {
+    headers.set("Content-Type", "application/json")?;
+    headers.set(HEADER, id.as_str())?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_headers(headers)
+        .with_body(Some(serde_json::to_string(body)?.into()))
+        .with_redirect(RequestRedirect::Manual);
+    let start = trace::now();
+    let response = Fetch::Request(Request::new_with_init(url, &init)?)
+        .send()
+        .await;
+    let result = response.as_ref().map_or(TraceResult::Failure, |response| {
+        TraceResult::Http(response.status_code())
+    });
+    trace::event(id, "http.upstream", operation, result, start);
+    response
+}
+
+fn text<'a>(input: &'a Value, field: &str) -> Result<&'a str> {
+    input[field]
+        .as_str()
+        .filter(|value| value.len() <= MAX_TOOL_TEXT)
+        .ok_or_else(|| Error::from(format!("Expected bounded string field {field}")))
+}
+
+fn key(input: &Value) -> Result<&str> {
+    let key = text(input, "key")?;
+    if valid_id(key) {
+        return Ok(key);
+    }
+    Err(Error::from("Invalid storage key"))
+}
+
+fn limit_text(text: &mut String) {
+    if text.len() > MAX_TOOL_TEXT {
+        text.truncate(text.floor_char_boundary(MAX_TOOL_TEXT));
+    }
+}

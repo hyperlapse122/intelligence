@@ -1,0 +1,167 @@
+# Run an agent
+
+For a new Rust host start with the [embedded client](../crates/intelligence/README.md)
+and the [consumer example](../examples/rust-consumer/src/main.rs). A trusted
+Worker can use the private [service binding](../deploy/cloud/space-client.ts).
+Resolve the authenticated user to a space on the server. Never let a message
+choose its own credentials, database, file root, budget or principal.
+
+## Operator
+
+Use the [native service](../deploy/native/README.md) or [Worker](../deploy/cloud/README.md)
+with one trusted operator context per person. Keep SQLite files on private,
+encrypted storage. They contain prompts, results and approval records.
+Use the workspace crates as path dependencies. The native operator owns local
+I/O and credentials. Only the Worker and its portable dependencies target WASM.
+
+```rust
+use intelligence_operator::Runner;
+
+async fn start(endpoint: &str, token: &str, space: &str) -> anyhow::Result<serde_json::Value> {
+    let runner = Runner::new(endpoint, token, space, "default")?;
+    runner.create_or_resume("report_42", "Review the monthly totals").await
+}
+```
+
+Keep the same run ID and goal on retry. Read the current version before any
+transition. Stop on a conflict and re-read before asking for a new decision.
+For metered work use the local job or conversation worker. Calling
+`Runner::step` directly leaves budget enforcement to the host.
+
+## Review a proposal
+
+Inspect the first pending call and its arguments. For external actions use
+[Policy and Journal](policy.md). Issue an approval bound to the reviewed
+version and principal. Pass it to `Journal::execute`. The operator claims
+the action, checks authority again and records the result before delivery.
+Use `Journal::recover` after a lost response. Never retry an uncertain side
+effect automatically. For a question use `Runner::answer`. Other explicit
+controls include reject, cancel, retry and compact.
+
+## Detached groups
+
+For SQLite use `intelligence_local::Jobs` with a per-space workspace and
+budget. Use `Jobs::run` for one metered run and `Workspace::history` for the transcript. Submit a stable key, goals, summary objective and time limits.
+Use inspect, advance and control to manage the job. The local worker uses
+a cancellation token for shutdown. For PostgreSQL use
+[the distributed worker](../deploy/native/README.md) and keep the same
+tenant, endpoint, principal and routing configuration across replicas.
+Stop old workers before the [handoff](migration-review.md). Pending jobs can stay in the same database when both workers use the current baseline.
+
+## Conversation turns
+
+Use the local Conversations store to submit or schedule a stable operation
+under a session. Wake due turns, advance ready sessions, withdraw pending
+turns and export history before resetting context. The PostgreSQL worker
+uses its own session ownership and database clock. Cloudflare uses
+Durable Object alarms backed by D1. Never share a local operator store
+between different people.
+
+## Scheduled report approval
+
+Use `intelligence_operator::schedules::Schedule` for proposals, review,
+decisions and due work. Keep schedule approval separate from authorization
+of individual tool calls. Use `intelligence_storage::goals` for persistent
+goal checks and `intelligence_tools::monitor` for [reminders](monitor.md).
+
+## Checks
+
+Run `cargo test --workspace --locked --all-features`. For the container
+fixtures run `cargo build --locked -p intelligence-native`, then
+`bash scripts/test-native.sh` and `bash scripts/test-distributed.sh`.
+The [Cloudflare guide](../deploy/cloud/README.md) covers local RPC tests.
+
+## Model selection and checkpoint compatibility
+
+Both hosts read `MODEL_ROUTES` as a JSON array. The trusted host chooses the
+tenant from its credential directory. The optional space header only checks
+that identity. An alias grants access to its listed tenants and pins both
+model configurations and the permitted tools in the run.
+
+```json
+[{
+  "alias": "review",
+  "tenants": ["alice"],
+  "tools": ["memory_get", "delegate"],
+  "primary": {"model": "configured-primary", "max_tokens": 1024, "reasoning_effort": "medium"},
+  "delegate": {"model": "configured-helper", "max_tokens": 256, "reasoning_effort": "low"}
+}]
+```
+
+Replace the example names with models supported by your BYOK connection.
+Set `reasoning_effort` to `low`, `medium` or `high` only when both the model
+and its optional fallback support that setting and `max_completion_tokens`.
+Omitting effort keeps the original `max_tokens` parameter. Only HTTP 429
+and 503 trigger a configured fallback. Delegates have no tools by default.
+
+Omitting `tools` keeps the original tool catalog. Set `tools` to an empty array
+for a text-only route. Unknown and duplicate names invalidate the catalog.
+A single forbidden tool rejects the entire batch before it enters the queue.
+The route check runs again before a step or approval. Changed grants, models,
+limits or effort can block a saved run with HTTP 403. Review the original
+configuration before restoring access. A route grant does not replace the
+operator's separate approval, provider permissions or receipt checks.
+
+Rust callers constructing route literals can set `Route.tools`, `Route.delegate_tools` and
+`Target.reasoning_effort` to `None` to keep the original defaults.
+
+## Live responses and revised instructions
+
+Use `spaceClient(...).steer(id, version, instruction)` or POST UTF-8 text to
+the native run's `/steer` action with the current quoted If-Match version.
+The new instruction replaces the user goal in the next model request. Prior
+tool results remain in context. Only a Ready run without pending tools can
+change its goal. Reload after a lease conflict or version mismatch. This
+operation cannot interrupt a provider call already in flight.
+
+For a route with `"tools":[]`, call `await client.stream(id, version)` on a
+Worker Service Binding or request `application/x-ndjson` with Accept on the
+native step action. Decode the byte stream as UTF-8 across chunk boundaries.
+Each line contains a provisional `delta` string or a final numeric `status`
+for the step. Always read the saved run to determine whether it completed.
+A successfully persisted Failed state can also return 200. Do not publish
+partial text as a completed answer. A stream requires a stop event and the
+provider's DONE marker. It cannot switch models after emitting text.
+
+On the intelligence AI Gateway, use `openai/<model>` or `anthropic/<model>`
+to select the compatibility endpoint. Both primary and fallback use the
+same authenticated BYOK gateway. Unprefixed models keep the OpenAI endpoint.
+The native local provider receives model names unchanged.
+
+To grant a delegate one read per delegation, set `"delegate_tools":["memory_get"]`
+alongside `"tools":["delegate","memory_get"]`. The only other supported read
+is `artifact_get`. Every child grant must also be available to the parent.
+The delegate receives the task and the single read result. The next delegate
+request has no tools. Both requests use the delegate model and count toward
+the parent's budget. Changing either grant blocks checkpoint resumption.
+
+## Queue a follow-up during inference
+
+Use a stable message ID scoped to the authenticated space and run. The Worker
+client returns a zero-based position. An identical retry returns the same
+position. Changing the content under an existing ID returns a conflict.
+
+```ts
+const position = await client.enqueue(runId, "follow_01", "Include the tax breakdown.");
+await client.drive(runId);
+```
+
+On the native host, POST JSON to the run's `/enqueue` action with
+`{"message_id":"follow_01","content":"Include the tax breakdown."}`.
+Enqueue does not require If-Match or modify the run version. The caller
+continues the normal versioned step loop. When the stored inbox_cursor
+exceeds the accepted position, that message has entered the conversation.
+Check the run status separately for completion or retry.
+
+The append log accepts 64 IDs per run and 16 KiB of UTF-8 per message.
+Use letters, digits, underscores or hyphens for IDs of 1 to 64 characters.
+Start another run when that lifetime limit or the model budget is reached.
+A model call already in progress keeps its original input. One message
+enters the next eligible primary model step, after pending tools and reviews.
+A completed answer remains in history when a follow-up reopens the run.
+Failed runs require retry. Cancellation and exhaustion stop delivery.
+
+The log lives in the fresh D1 and PostgreSQL schemas. Its position advances
+in the same checkpoint as the run state. This protects against duplicate
+conversation entries after restart. A crash before checkpointing can still
+repeat an upstream model call.

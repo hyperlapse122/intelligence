@@ -1,0 +1,45 @@
+[package]
+name = "intelligence-database"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+d1 = ["dep:intelligence-core", "sea-orm/proxy", "dep:worker", "dep:wasm-bindgen-futures", "dep:async-trait"]
+postgres = [
+    "dep:intelligence-core",
+    "sea-orm-migration/sqlx-postgres",
+    "sea-orm/sqlx-postgres",
+    "sea-orm/postgres-vector",
+    "sea-orm/with-json",
+    "sea-orm/runtime-tokio-rustls",
+    "sqlx/postgres",
+]
+sqlite = [
+    "sea-orm-migration/sqlx-sqlite",
+    "sea-orm/sqlx-sqlite",
+    "sea-orm/runtime-tokio-rustls",
+    "sqlx/sqlite",
+]
+
+[dependencies]
+intelligence-core = { workspace = true, optional = true }
+sea-orm = { version = "1.1", default-features = false, features = ["macros"] }
+sea-orm-migration = { version = "1.1", optional = true, default-features = false }
+sqlx = { version = "0.8", optional = true, default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { version = "0.10", features = ["d1"], optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+async-trait = { version = "0.1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tempfile = "3"
+
+[[example]]
+name = "d1-migration"
+required-features = ["d1", "sqlite"]
