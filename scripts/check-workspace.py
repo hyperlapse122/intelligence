@@ -14,6 +14,21 @@ if not members:
     sys.exit("Expected at least one workspace member")
 
 errors = []
+for name in ("config", "config.toml"):
+    config = Path(metadata["workspace_root"]) / ".cargo" / name
+    if not config.is_file():
+        continue
+    with config.open("rb") as file:
+        settings = tomllib.load(file)
+    sections = [settings.get("build", {}), *settings.get("target", {}).values()]
+    for section in sections:
+        flags = section.get("rustflags", [])
+        if isinstance(flags, str):
+            flags = flags.split()
+        if any(flag.split("=", 1)[0] == "--cap-lints" for flag in flags):
+            errors.append(f"{config}: remove --cap-lints to preserve workspace lints")
+            break
+
 for package in metadata["packages"]:
     if package["id"] not in members:
         continue

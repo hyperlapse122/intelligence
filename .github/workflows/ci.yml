@@ -23,4 +23,6 @@ jobs:
       - run: python3 scripts/check-workspace.py
       - run: python3 scripts/test-workspace.py
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo test --workspace --all-features --locked
