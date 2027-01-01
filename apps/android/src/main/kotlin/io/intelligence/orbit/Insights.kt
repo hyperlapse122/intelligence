@@ -97,7 +97,11 @@ internal fun ResearchPanel(m: OrbitModel) {
             fun change(op: String) = submit(obj("op" to op, "id" to id, "expected" to expected))
             Heading(goal.getString("query"))
             Text("${goalState(state)} · 예산 ${goal.getInt("spent")}/${goal.getInt("budget")}단위 사용")
-            if (goal.optBoolean("stale")) Text("근거 자료가 바뀌었습니다. 계획을 다시 세워 주세요.")
+            val revise = goal.optBoolean("can_revise",
+                state !in setOf("expired", "cancelled", "exhausted") &&
+                    goal.getInt("spent") < goal.getInt("budget") &&
+                    System.currentTimeMillis() / 1000 < goal.optLong("deadline"))
+            if (goal.optBoolean("stale")) Text(if (revise) "근거 자료가 바뀌었습니다. 계획을 다시 세워 주세요." else "근거 자료가 바뀌어 이전 결과를 숨겼습니다.")
             goal.list("steps").objects().forEach {
                 val stage = when (it.getString("agent")) {
                     "planner" -> "계획"
@@ -132,8 +136,8 @@ internal fun ResearchPanel(m: OrbitModel) {
             if (state != "cancelled" && state != "expired") {
                 ConfirmRemoval("조사 취소", "조사 단계, 결과, 의견을 삭제합니다.", !m.busy) { change("cancel") }
             }
-            if (state == "paused") TextButton({ change("resume") }, enabled = !m.busy) { Text("재개") }
-            if (state !in setOf("expired", "cancelled") && goal.getInt("spent") < goal.getInt("budget")) {
+            if (state == "paused" && !goal.optBoolean("stale")) TextButton({ change("resume") }, enabled = !m.busy) { Text("재개") }
+            if (revise) {
                 Text("계획을 다시 세우면 기존 단계를 교체하고 남은 예산과 기한을 유지합니다.")
                 TextButton({ change("replan") }, enabled = !m.busy) { Text("계획 다시 세우기") }
                 if ("feedback" in m.scope.list("features").strings()) {

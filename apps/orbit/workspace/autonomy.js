@@ -70,9 +70,10 @@ async function autonomy() {
       announce("현재 상태 · " + names[next.status]);
     };
     const control = (op, label) => button(label, () => change(op));
-    const revise =
+    const revise = g.can_revise ?? (
       !["expired", "cancelled", "exhausted"].includes(g.status) &&
-      g.spent < g.budget;
+      g.spent < g.budget && Date.now() < g.deadline * 1000
+    );
     const staleNotice = revise
       ? "출처가 변경되어 이전 결과를 숨겼습니다. 계획을 다시 세워 새 결과를 확인하세요."
       : "출처가 변경되어 이전 결과를 숨겼습니다.";
