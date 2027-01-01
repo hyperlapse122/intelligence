@@ -181,12 +181,19 @@ class DeviceTests(unittest.TestCase):
         deletion = {"kind": "health", "id": "mass", "expected": item}
         self.assertTrue(call(phone, "delete", **deletion)["deleted"])
         restore = call(tablet, "preview_health", records=[item])
-        call(tablet, "import_health", records=[item], version=restore["version"])
+        imported = call(
+            tablet, "import_health", records=[item], version=restore["version"]
+        )
+        generation = imported["generations"]["health:mass"]
+        self.assertEqual(
+            call(tablet, "import_health", records=[item], version=restore["version"]),
+            imported,
+        )
         self.assertTrue(call(phone, "delete", **deletion)["restored"])
         call(phone, "delete", kind="health", id="mass", status=409)
         listing = call(tablet, "list")
         self.assertEqual(listing["items"], [item])
-        generation = listing["generations"]["health:mass"]
+        self.assertEqual(listing, imported)
         self.assertEqual(generation, 1)
         changed = item | {"value": 65}
         call(phone, "save", record=changed, expected=item, status=409)
