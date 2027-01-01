@@ -283,12 +283,14 @@ def dispatch(app, team, body):
                     status="cancelled", recommendations=[], steps=[], feedback=[]
                 )
                 goal.pop("lease", None)
-            elif op == "pause" and status in ACTIVE:
+            elif op == "pause" and status in {"ready", "running"}:
+                goal["revision"] += 1
                 if status == "running":
                     _next(goal)["status"] = "pending"
                     goal.pop("lease")
                 goal["status"] = "paused"
             elif op == "resume" and status == "paused":
+                goal["revision"] += 1
                 goal["status"] = (
                     "ready" if goal["spent"] < goal["budget"] else "exhausted"
                 )
@@ -322,14 +324,11 @@ def dispatch(app, team, body):
                 token = uuid4().hex
                 goal.update(
                     status="running",
-                    spent=goal["spent"] + cost,
                     lease={"token": token, "until": now + LEASE},
                 )
                 step.update(
                     status="running",
                     model=config.get("ai", {}).get("model", "local"),
-                    cost=step["cost"] + cost,
-                    attempts=step["attempts"] + 1,
                 )
             elif op not in ("get", "run", "cancel", "pause", "resume"):
                 raise ValueError("Unknown operation")
@@ -350,7 +349,22 @@ def dispatch(app, team, body):
     started = False
     try:
         _validate(app, team, goal)
-        started = True
+        # Validation runs without the state lock. Reclaim the same lease
+        # before committing any spend or invoking an external planner.
+        with app.edit("goals", team) as state:
+            current = state["autonomy"][scope].get(key)
+            if current is None:
+                raise GoalMissing("Unknown goal")
+            _recover(current, time.time())
+            started = current.get("lease", {}).get("token") == token
+            if started:
+                goal = current
+                step = _next(goal)
+                goal["spent"] += cost
+                step["cost"] += cost
+                step["attempts"] += 1
+        if not started:
+            return _view(app, team, current)
         result = _execute(app, team, goal, step, config, followups)
         if config:
             app.guard("ai", team)
@@ -367,13 +381,7 @@ def dispatch(app, team, body):
         _recover(current, time.time())
         if current.get("lease", {}).get("token") == token:
             if not started:
-                # Only the worker that still holds the lease can release the
-                # reservation. No model call or retrieval has started.
-                pending = _next(current)
-                pending["cost"] -= cost
-                pending["attempts"] -= 1
-                pending["status"] = "pending"
-                current["spent"] -= cost
+                _next(current)["status"] = "pending"
                 current["revision"] += 1
                 current.pop("lease")
                 current["status"] = "paused"
