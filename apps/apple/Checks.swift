@@ -3,6 +3,9 @@ import CryptoKit
 
 @main struct Checks {
     @MainActor static func main() async throws {
+        let manual: Object = ["has_result":false,"results":["reason":["answer":"Atlas [0]"]]]
+        precondition(goalAnswer(manual) == "Atlas [0]")
+        precondition(goalAnswer(["state":"pending"]) == nil)
         let uuid = UUID(uuidString:"12345678-1234-4321-ABCD-1234567890AB")!
         let day = "2027-01-02"
         let weight = HealthRecords.weight(uuid,day:day,kilograms:65.5)!

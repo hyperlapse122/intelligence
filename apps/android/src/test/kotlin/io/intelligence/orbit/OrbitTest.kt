@@ -155,7 +155,13 @@ class OrbitTest {
         assertEquals(scope.getJSONObject("edit").toString(), current().getJSONObject("edit").toString())
         assertEquals(scope.list("outbox").toString(), current().list("outbox").toString())
         interrupt = false
-        assertEquals(400, assertThrows(Rejected::class.java) { client.sync(vault.load(), "") }.status)
+        val live = vault.load()
+        val rejection = assertThrows(Rejected::class.java) { client.sync(live, "") }
+        assertEquals(400, rejection.status)
+        assertTrue(rejection.retainLiveScope)
+        assertTrue(live.child("scopes").child("").has("validated"))
+        assertFalse(current().has("validated"))
+        assertFalse(Rejected(403).retainLiveScope)
         assertFalse(current().has("edit"))
         assertEquals(scope.list("outbox").toString(), current().list("outbox").toString())
         goals = false

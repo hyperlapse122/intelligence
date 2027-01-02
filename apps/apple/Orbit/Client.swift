@@ -128,3 +128,9 @@ final class Transport: NSObject, URLSessionTaskDelegate {
         }
     }
 }
+
+func goalAnswer(_ response: Object) -> String? {
+    guard let results = response["results"] as? Object,
+          let reason = results["reason"] as? Object else { return nil }
+    return reason["answer"] as? String
+}

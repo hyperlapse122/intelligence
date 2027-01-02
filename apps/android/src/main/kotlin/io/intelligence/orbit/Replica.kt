@@ -132,7 +132,9 @@ internal fun Obj.conflict(): Boolean {
         (!edit.has("base_draft") || optString("conflict_revision") == revision)
 }
 
-internal class Rejected(val status: Int) : Exception()
+internal class Rejected(val status: Int, val queued: Boolean = false) : Exception() {
+    val retainLiveScope get() = queued || status == 409
+}
 
 // A rejection belongs to one request. Transport failure interrupts the flush
 // so the identical request can be retried after a lost acknowledgement.
@@ -147,7 +149,7 @@ internal fun Obj.flushGoals(submit: (Obj) -> Obj, checkpoint: () -> Unit): Rejec
             check(receipt.getString("id") == item.getString("request_id"))
         } catch (e: Rejected) {
             if (e.status !in listOf(400, 403, 409)) throw e
-            if (firstFailure == null) firstFailure = e
+            if (firstFailure == null) firstFailure = Rejected(e.status, queued = true)
             index++
             continue
         }
