@@ -7,6 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import icloud
+import sealed
+import sync
 import upload
 
 
@@ -61,6 +63,17 @@ class UploadTests(unittest.TestCase):
         for headers in [{}, {"Authorization": "Bearer " + os.environ["EVENT"]}]:
             self.assertFalse(upload.receive(self.config, headers, body))
         self.assertFalse(self.path.exists())
+
+    def test_feed_expiry_and_events_share_one_upload_revision(self):
+        self.assertTrue(self.send())
+        config = self.config | {"interval": 900}
+        feed = self.path.with_name("feed")
+        with patch.object(icloud, "read_snapshot", wraps=icloud.read_snapshot) as read:
+            sync.publish(config, feed, icloud, None)
+            read.assert_called_once_with(config)
+        saved = sealed.read_feed(config, feed)
+        self.assertEqual(saved["items"]["event"]["title"], "Launch")
+        self.assertEqual(saved["expires"], int(self.created) + 900)
 
     def test_rejected_upload_cannot_replace_complete_file(self):
         self.assertTrue(self.send())

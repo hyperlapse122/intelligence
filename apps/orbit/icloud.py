@@ -198,14 +198,19 @@ def _snapshot(config):
             or not 0 <= time.time() - created <= 900
         ):
             raise ValueError("stale or misbound EventKit snapshot")
-    return data["items"]
+    return data["items"], None if config["kind"] == "notes" else int(created) + 900
 
 
 def fetch(config, get):
+    return fetch_with_expiry(config)[0]
+
+
+def fetch_with_expiry(config):
+    """Bind EventKit rows and their deadline to one encrypted file revision."""
     identity(config)
     kind = config["kind"]
     try:
-        rows = _mail(config) if kind == "mail" else _snapshot(config)
+        rows, expires = (_mail(config), None) if kind == "mail" else _snapshot(config)
     except (imaplib.IMAP4.error, OSError, EOFError, LookupError, UnicodeError) as error:
         raise ValueError("iCloud read failed") from error
     seen = set()
@@ -231,7 +236,7 @@ def fetch(config, get):
             event_window = icloud(row["text"])
             if event_window is not None:
                 row["window"] = event_window
-    return rows
+    return rows, expires
 
 
 def watch_mail(config, wake):

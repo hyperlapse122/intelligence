@@ -28,8 +28,16 @@ class ClaimTests(unittest.TestCase):
         (row,) = claims.extract({}, [{"text": text, "citation": {}}])
         self.assertEqual((row["subject"], row["object"]), ("민수", "Vega"))
 
-    def test_model_and_local_pipe_lead_agree(self):
-        text = "Billing | lead | Ada"
+    def test_model_and_local_lead_labels_agree(self):
+        for text in (
+            "Billing | lead | Ada",
+            "Billing: lead: Ada",
+            "Billing – Lead：Ada",
+        ):
+            with self.subTest(text=text):
+                self.assert_lead_label(text)
+
+    def assert_lead_label(self, text):
         proposal = {
             "document": 0,
             "field": "text",

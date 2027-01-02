@@ -1,6 +1,7 @@
 import os
 import tracemalloc
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import graph_store
@@ -58,7 +59,8 @@ class GraphStoreTests(unittest.TestCase):
         )
 
         def broken():
-            yield edges, False
+            # Fail after crossing a pipeline sync boundary.
+            yield edges * 50, False
             raise RuntimeError("broken")
 
         with self.assertRaises(RuntimeError):
@@ -67,6 +69,32 @@ class GraphStoreTests(unittest.TestCase):
         self.assertIsNone(graph_store.page(self.config, self.scope, "v2", {}))
         graph_store.discard(self.config, self.scope, "v2")
         self.assertIsNotNone(graph_store.page(self.config, self.scope, "v1", {}))
+
+    def test_encrypted_summary_reuse_and_replacement(self):
+        edge = {
+            "subject": "Alpha",
+            "object": "Beta",
+            "predicate": "links",
+            "quote": "x" * 70000,
+        }
+        args = self.config, self.scope, "v1"
+        graph_store.replace(*args, [([edge], False)])
+        self.assertEqual(graph_store.edge_page(*args)["edges"], [edge])
+        self.assertEqual(graph_store.group_page(*args, "facts")["edges"], [edge])
+        with patch("graph_store.unseal", wraps=graph_store.unseal) as decode:
+            first = graph_store.page(*args, {})
+            self.assertEqual(first["names"], ["Alpha", "Beta"])
+            decode.reset_mock()
+            second = graph_store.page(*args, {"node": "Beta"})
+            self.assertEqual(second["names"], first["names"])
+            self.assertFalse(
+                any(b'"name"' in call.args[2] for call in decode.call_args_list)
+            )
+            self.assertEqual(
+                graph_store.page(*args, {"filter": "bet"})["names"], ["Beta"]
+            )
+            graph_store.replace(*args, [([], False)])
+            self.assertEqual(graph_store.page(*args, {})["names"], [])
 
     def test_large_page_peak_memory(self):
         edges = [

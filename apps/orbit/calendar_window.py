@@ -8,6 +8,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 def timestamp(value, zone=None):
     if not isinstance(value, str):
         return None
+    # fromisoformat truncates Graph's seventh fractional digit. Check
+    # the original seconds and offset before parsing loses that precision.
+    if re.search(r"[.,]0*[1-9]", value):
+        return None
     try:
         parsed = datetime.fromisoformat(value)
         if parsed.tzinfo is None:
