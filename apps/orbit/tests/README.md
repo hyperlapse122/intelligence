@@ -45,6 +45,9 @@ skipped or failed in any of the reports. A report without a passed test is an er
   `<test binary>::<test path>`, for example `orbit_rules::merge::tests::same_line_asks`. Cargo does not print the package, so the file name of an
   integration test that a row names must be unique in the repository. Run ignored tests with `--include-ignored`.
 
+The storage contract has its own runner. The `platform` job turns its lines into JUnit XML with the name
+`platform-contract::<postgres or d1>::<case>`. A row names the case once for each database.
+
 The `ledger` job of CI downloads the reports of the other jobs and runs this check. A job of an `app.toml` writes its
 reports into `$RUNNER_TEMP/reports`, and CI uploads that folder for every app. A job without a report there leaves its
 rows unproven, so the check fails. The Apple job writes none yet.
