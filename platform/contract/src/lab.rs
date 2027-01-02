@@ -17,7 +17,6 @@ pub struct Lab<'a> {
     pub issuer: MockIssuer,
     pub identity: Identity,
     pub meeting: Meeting<'a>,
-    addresses: AtomicUsize,
 }
 /// A browser after a sign-in.
 #[derive(Clone)]
@@ -78,7 +77,6 @@ impl<'a> Lab<'a> {
             issuer: MockIssuer::new(deployment),
             identity: Identity::start(w.store, w.entropy, keyring, settings).await?,
             meeting: Meeting::new(w),
-            addresses: AtomicUsize::new(0),
         })
     }
     pub fn host(&self) -> Host<'_> {
@@ -96,9 +94,10 @@ impl<'a> Lab<'a> {
     pub fn subject(&self, name: &str) -> String {
         format!("{name}-{}", self.w.run)
     }
-    /// A network address that nobody used before.
+    /// A network address that nobody used before, also in another lab of the same run.
     pub fn address(&self) -> String {
-        let n = self.addresses.fetch_add(1, Ordering::Relaxed);
+        static USED: AtomicUsize = AtomicUsize::new(0);
+        let n = USED.fetch_add(1, Ordering::Relaxed);
         format!("address-{n}-{}", self.w.run)
     }
 
