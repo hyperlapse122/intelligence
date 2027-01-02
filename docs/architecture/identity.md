@@ -52,6 +52,8 @@ one new device or one new web session, within 15 minutes. Every later one also n
 this off from a trusted session. The rule does not depend on the provider. The person should still end the session at the
 provider, and the app links to the page for that.
 
+- A report of a loss and the code of an administrator also end every registration that was not used yet, because the finder
+  could have prepared one.
 - The recovery code opens one web session and ends all others. That session approves the devices. A device cannot use the
   code, because a device approves nothing and the person would stay locked out.
 - A code that is given is always checked, also when no loss was reported. A right one is used up with the same effect, and

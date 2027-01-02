@@ -17,6 +17,7 @@ pub fn cases() -> Vec<Case> {
         case!(a_lost_reply_uses_up_no_code),
         case!(a_code_counts_without_a_reported_loss),
         case!(refused_tries_leave_the_person_their_way_back),
+        case!(a_lock_by_an_administrator_ends_unused_registrations),
     ]
 }
 const LOCKED: Error = Error::Forbidden("approval");
@@ -468,4 +469,25 @@ async fn refused_tries_leave_the_person_their_way_back(w: &World<'_>) -> Check {
         }
     }
     Ok("12 refused sessions and devices, 10 accepted codes".into())
+}
+
+async fn a_lock_by_an_administrator_ends_unused_registrations(w: &World<'_>) -> Check {
+    for deployment in Deployment::BOTH {
+        let lab = Lab::new(w, deployment).await?;
+        let (host, root) = (lab.host(), lab.root().await?);
+        lab.person(&root, "ann").await?;
+        let (used, unused) = (
+            lab.register("ann", None).await?,
+            lab.register("ann", None).await?,
+        );
+        let ann = lab.call(&used).await?;
+        lab.identity.approve_for(&host, &root, ann.id()).await?;
+        refused(
+            "a first use after the lock",
+            lab.call(&unused).await.map(drop),
+            &Error::Forbidden("device"),
+        )?;
+        lab.call(&used).await?;
+    }
+    Ok(String::new())
 }

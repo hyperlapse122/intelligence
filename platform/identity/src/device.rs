@@ -51,12 +51,16 @@ fn devices(person: &Id) -> Key {
 const PAGE: u32 = platform_store::limits::PAGE;
 /// Devices that exist, and expired registrations.
 fn split(all: &[Row], unconfirmed: &[Row]) -> (Vec<Row>, Vec<Row>) {
-    all.iter().cloned().partition(|row| {
-        row.int("confirm_by").is_err() || unconfirmed.iter().any(|u| u.get("id") == row.get("id"))
-    })
+    all.iter()
+        .cloned()
+        .partition(|row| !unused(row) || unconfirmed.iter().any(|u| u.get("id") == row.get("id")))
 }
 fn id_of(row: &Row) -> Result<Id, Error> {
     Id::parse(row.text("id")?)
+}
+/// A registration that was never used. The finder of a lost phone could have prepared it.
+fn unused(row: &Row) -> bool {
+    row.int("confirm_by").is_ok()
 }
 
 impl Identity {
@@ -167,7 +171,7 @@ impl Identity {
             }
             let active = active(&person, &rows[0])?;
             let version = row.version()?;
-            if row.int("confirm_by").is_ok() {
+            if unused(row) {
                 if rows[2].is_empty() {
                     return Err(no());
                 }
@@ -245,7 +249,7 @@ impl Identity {
                 let this = id_of(row)?;
                 let named = this == *id;
                 found |= named;
-                if named || lost && row.int("confirm_by").is_ok() {
+                if named || lost && unused(row) {
                     plan = plan.delete(device_key(&who.id, &this), row.version()?);
                 }
             }
@@ -274,12 +278,13 @@ impl Identity {
     /// It replaces the code before it.
     pub async fn approve(&self, host: &Host<'_>, who: &Person) -> Result<Secret, Error> {
         who.in_session()?;
-        self.new_approval(host, who, &who.id, Row::new(), false)
+        let now = self.sign_in(host, &who.id).await?;
+        self.new_approval(host, who, &who.id, &now, Plan::new(), Row::new())
             .await
     }
-    /// The same for someone who has no session left. It also ends every session of that person, and
-    /// from now on the issuer alone opens nothing new for them.
-    /// Devices stay until the person removes them.
+    /// The same for someone who has no session left. It also ends every session of that person and
+    /// every registration that was not used yet, and from now on the issuer alone opens nothing new
+    /// for them. Devices in use stay until the person removes them.
     pub async fn approve_for(
         &self,
         host: &Host<'_>,
@@ -290,26 +295,35 @@ impl Identity {
         if *id == by.id {
             return Err(Error::Forbidden("own account"));
         }
-        self.new_approval(host, by, id, Row::new().set("guarded", 1), true)
-            .await
+        let selects = vec![
+            Keyed::one(sign_in_key(id)).into(),
+            Keyed::first(devices(id), PAGE).into(),
+        ];
+        let rows = host.db.read(selects).await?;
+        let now = rows[0].first().ok_or(Error::Forbidden("person"))?;
+        let mut plan = Plan::new();
+        for row in rows[1].iter().filter(|row| unused(row)) {
+            plan = plan.delete(device_key(id, &id_of(row)?), row.version()?);
+        }
+        let change = Row::new()
+            .set("guarded", 1)
+            .set("epoch", now.int("epoch")? + 1);
+        self.new_approval(host, by, id, now, plan, change).await
     }
     async fn new_approval(
         &self,
         host: &Host<'_>,
         by: &Person,
         id: &Id,
+        now: &Row,
+        plan: Plan,
         change: Row,
-        end_sessions: bool,
     ) -> Result<Secret, Error> {
         let code = secret::code(host.entropy)?;
-        let mut change = change
+        let change = change
             .set("approval", code_digest(code.expose()))
             .set("approval_until", Value::InSeconds(APPROVAL));
-        let now = self.sign_in(host, id).await?;
-        if end_sessions {
-            change = change.set("epoch", now.int("epoch")? + 1);
-        }
-        self.change_sign_in(host, by, id, &now, change).await?;
+        self.change_sign_in(host, by, id, now, plan, change).await?;
         Ok(code)
     }
 
@@ -334,7 +348,7 @@ impl Identity {
         }
         let code = secret::code(host.entropy)?;
         let change = Row::new().set("recovery", code_digest(code.expose()));
-        self.change_sign_in(host, who, &who.id, &now, change)
+        self.change_sign_in(host, who, &who.id, &now, Plan::new(), change)
             .await?;
         Ok(code)
     }
@@ -345,7 +359,8 @@ impl Identity {
         who.in_session()?;
         let now = self.sign_in(host, &who.id).await?;
         let change = Row::new().set("guarded", 0).set("approval", None::<String>);
-        self.change_sign_in(host, who, &who.id, &now, change).await
+        self.change_sign_in(host, who, &who.id, &now, Plan::new(), change)
+            .await
     }
 
     async fn sign_in(&self, host: &Host<'_>, id: &Id) -> Result<Row, Error> {
@@ -356,17 +371,19 @@ impl Identity {
         let row = rows.into_iter().flatten().next();
         row.ok_or(Error::Forbidden("person"))
     }
-    /// Fails when the row changed since `now`, so nobody gets a code that is already replaced.
+    /// Commits `change` with `plan`. Fails when the row changed since `now`, so nobody gets a code
+    /// that is already replaced.
     async fn change_sign_in(
         &self,
         host: &Host<'_>,
         by: &Person,
         id: &Id,
         now: &Row,
+        plan: Plan,
         change: Row,
     ) -> Result<(), Error> {
         let key = sign_in_key(id);
-        let plan = Plan::new().update(key.clone(), now.version()?, change.clone());
+        let plan = plan.update(key.clone(), now.version()?, change.clone());
         let mine = |row: &Row| {
             let mut columns = change.columns().iter();
             columns.all(|(name, v)| matches!(v, Value::InSeconds(_)) || row.get(name) == Some(v))
