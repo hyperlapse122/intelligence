@@ -26,6 +26,7 @@ intelligence-life-host = ["intelligence"]
 
 # CI runs each job with bash in a checkout that holds only what this app may use.
 # `rust = true` adds the compiler cache and refuses a lockfile that would change.
+# The platform has its own job in the workflow, so the jobs here leave its crates out.
 # Test reports go to $RUNNER_TEMP/reports, where the ledger job finds them.
 [jobs.rust]
 runs-on = "ubuntu-24.04"
@@ -47,10 +48,10 @@ pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
 trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
 export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
 python3 -B -m unittest discover -s apps/orbit/legacy
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/reports/rust.txt"
-cargo test --workspace --all-features --locked 2>&1 | tee "$RUNNER_TEMP/reports/rust-all-features.txt"
+cargo clippy --workspace --exclude 'platform-*' --all-targets --locked -- -D warnings
+cargo clippy --workspace --exclude 'platform-*' --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --exclude 'platform-*' --locked 2>&1 | tee "$RUNNER_TEMP/reports/rust.txt"
+cargo test --workspace --exclude 'platform-*' --all-features --locked 2>&1 | tee "$RUNNER_TEMP/reports/rust-all-features.txt"
 rustup target add wasm32-unknown-unknown
 cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -- -D warnings
 '''

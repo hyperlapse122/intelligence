@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/commit_plan.rs:5:23
+  |
+5 |     let _ = db.commit(plan).await;
+  |                ------ ^^^^ expected `Sealed`, found `Plan`
+  |                |
+  |                arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/store.rs
+  |
+  | pub trait Store: Send + Sync {
+...
+  |     fn commit(&self, commit: Sealed) -> Io<'_, ()>;
+  |        ^^^^^^

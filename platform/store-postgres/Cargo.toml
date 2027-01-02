@@ -1,0 +1,13 @@
+[package]
+name = "platform-store-postgres"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+platform-identity.workspace = true
+platform-store.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }

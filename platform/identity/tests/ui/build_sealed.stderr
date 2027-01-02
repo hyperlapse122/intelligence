@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/ui/build_sealed.rs:5:31
+  |
+5 |     let _ = db.commit(Sealed::new(Vec::new(), plan)).await;
+  |                               ^^^ private associated function
+  |
+ ::: src/store.rs
+  |
+  |     pub(crate) fn new(access: Vec<Guard>, plan: Plan) -> Self {
+  |     --------------------------------------------------------- private associated function defined here
