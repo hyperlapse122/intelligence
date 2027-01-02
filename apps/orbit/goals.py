@@ -606,7 +606,6 @@ def run(app, goal_id, *, _scheduled=False):
         else:
             app.guard("goals", team)
             try:
-                app.validate_goal(team, results)
                 if _scheduled and policy["result_count"]:
                     result_size = len(_encoded(results))
                     if result_size > policy["result_bytes"]:
@@ -624,6 +623,18 @@ def run(app, goal_id, *, _scheduled=False):
             goal = state["goals"][goal_id]
             now = time.time()
             owns = _owns(goal, token, now)
+            if owns and completed:
+                # Validate the same locked snapshot that receives the result
+                # and any approval. Never hold this lock during model work.
+                try:
+                    app.guard("goals", team)
+                    app.validate_goal(team, results, state=state)
+                except PermissionError:
+                    completed, denied, error = False, True, "permission_denied"
+                except (KeyError, ValueError, TypeError, RuntimeError, OSError):
+                    completed, error = False, "step_failed"
+                now = time.time()
+                owns = _owns(goal, token, now)
             if owns:
                 if completed and job["proposal_id"] is not None:
                     try:
@@ -666,7 +677,7 @@ def run(app, goal_id, *, _scheduled=False):
             if owns and completed:
                 response["results"] = results
     if denied:
-        raise PermissionError("Proposal denied")
+        raise PermissionError("Goal publication denied")
     return response
 
 

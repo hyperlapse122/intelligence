@@ -25,7 +25,7 @@ class App:
         if feature not in {"goals", "schedule"} or team in self.denied:
             raise PermissionError("Disabled")
 
-    def validate_goal(self, team, results):
+    def validate_goal(self, team, results, *, state=None):
         self.guard("goals", team)
 
     def model_config(self, team):
@@ -254,14 +254,14 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(queued["kind"], "review")
         self.assertEqual(queued["approval_type"], "external_write")
         write["action"]["title"] = "changed"
-        self.app.validate_goal = lambda team, results: (_ for _ in ()).throw(
+        self.app.validate_goal = lambda team, results, **kwargs: (_ for _ in ()).throw(
             ValueError("expired evidence")
         )
         failed = goals.run(self.app, "write")
         self.assertEqual(failed["error"], "step_failed")
         self.assertFalse(self.app.proposals)
         self.assertNotIn("expired evidence", repr(failed))
-        self.app.validate_goal = lambda team, results: None
+        self.app.validate_goal = lambda team, results, **kwargs: None
         completed = goals.run(self.app, "write")
         self.assertTrue(completed["proposal_staged"])
         self.assertEqual(
@@ -320,7 +320,7 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(report["results"]["consolidate"]["next_after"], 16)
         self.assertTrue(report["results"]["consolidate"]["truncated"])
 
-    def test_cancellation_during_evidence_check_prevents_staging(self):
+    def test_cancellation_before_publication_prevents_staging(self):
         goals.submit(
             self.app,
             "cancel-check",
@@ -328,10 +328,13 @@ class GoalTests(unittest.TestCase):
             write={"name": "calendar", "action": {}},
         )
 
-        def cancel_during_check(team, results):
+        execute = goals._execute
+
+        def cancel_after_read(*args):
+            execute(*args)
             goals.cancel(self.app, "cancel-check")
 
-        with patch.object(self.app, "validate_goal", side_effect=cancel_during_check):
+        with patch.object(goals, "_execute", side_effect=cancel_after_read):
             result = goals.run(self.app, "cancel-check")
         self.assertEqual(result["state"], "cancelled")
         self.assertFalse(self.app.proposals)
