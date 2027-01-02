@@ -591,25 +591,29 @@ pub mod session {
         Ok(())
     }
 
-    pub async fn claim(conn: &mut PgConnection, key: &str) -> Result<(i64, String), sqlx::Error> {
+    /// The new generation with the state and the saved statuses of the job.
+    pub async fn claim(
+        conn: &mut PgConnection,
+        key: &str,
+    ) -> Result<(i64, String, Option<String>), sqlx::Error> {
         let mut tx = conn.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(84691,1)")
             .execute(&mut *tx)
             .await?;
-        let (generation, state) = sqlx::query_as::<_, (i64, String)>(
-            "UPDATE jobs SET generation=generation+1 WHERE id=$1 RETURNING generation,state",
+        let claimed = sqlx::query_as::<_, (i64, String, Option<String>)>(
+            "UPDATE jobs SET generation=generation+1 WHERE id=$1 RETURNING generation,state,statuses",
         )
         .bind(key)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query("UPDATE job_poll SET generation=$1 WHERE id=$2 AND generation=$3")
-            .bind(generation)
+            .bind(claimed.0)
             .bind(key)
-            .bind(generation - 1)
+            .bind(claimed.0 - 1)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok((generation, state))
+        Ok(claimed)
     }
 
     pub async fn poll(

@@ -71,38 +71,177 @@ fn view(goal: &str, done: bool) -> Value {
     json!({"version":if done{1}else{0},"run":{"messages":[{},{"content":goal}],"status":status,"route":null,"usage":usage,"pending":[]}})
 }
 
+async fn in_schema(url: &str, schema: &'static str) -> (sqlx::PgPool, sqlx::PgPool) {
+    let base = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(url)
+        .await
+        .unwrap();
+    for sql in [
+        format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
+        format!("CREATE SCHEMA {schema}"),
+    ] {
+        sqlx::query(&sql).execute(&base).await.unwrap();
+    }
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .after_connect(move |conn, _| {
+            Box::pin(async move {
+                let sql = format!("SET search_path TO {schema}");
+                sqlx::query(&sql).execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect(url)
+        .await
+        .unwrap();
+    (base, pool)
+}
+
+/// The statuses of runs by the first line of their goal, and the goals of the runs by id. `null`
+/// means that the run has expired.
+#[derive(Clone, Default)]
+struct Remote(Arc<Mutex<[HashMap<String, Value>; 2]>>);
+impl Remote {
+    fn set(&self, goal: &str, status: Value) {
+        self.0.lock().unwrap()[0].insert(goal.into(), status);
+    }
+    fn status(&self, goal: &str) -> Value {
+        self.0.lock().unwrap()[0][goal].clone()
+    }
+    fn answer(&self, goal: &str, missing: StatusCode) -> Result<Json<Value>, StatusCode> {
+        // The summary quotes the answers of its children.
+        match self.0.lock().unwrap()[0].get(goal.split('\n').next().unwrap()) {
+            None => Err(StatusCode::SERVICE_UNAVAILABLE),
+            Some(Value::Null) => Err(missing),
+            Some(status) => {
+                let run = json!({"messages":[{},{"content":goal}],"status":status,"usage":[]});
+                Ok(Json(json!({"version":1,"run":run})))
+            }
+        }
+    }
+    async fn serve(&self) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let create = |Path(id): Path<String>,
+                      State(all): State<Remote>,
+                      Json(body): Json<Value>| async move {
+            all.0.lock().unwrap()[1].insert(id, body["goal"].clone());
+            all.answer(body["goal"].as_str().unwrap(), StatusCode::GONE)
+        };
+        let read = |Path(id): Path<String>, State(all): State<Remote>| async move {
+            let goal = all.0.lock().unwrap()[1].get(&id).cloned();
+            let goal = goal.ok_or(StatusCode::NOT_FOUND)?;
+            all.answer(goal.as_str().unwrap(), StatusCode::NOT_FOUND)
+        };
+        let cancel = |Path(id): Path<String>, State(all): State<Remote>| async move {
+            let goal = all.0.lock().unwrap()[1][&id].clone();
+            let goal = goal.as_str().unwrap();
+            all.set(goal.split('\n').next().unwrap(), json!("Cancelled"));
+            all.answer(goal, StatusCode::NOT_FOUND)
+        };
+        let router = Router::new()
+            .route("/runs/{id}", post(create).get(read))
+            .route("/runs/{id}/cancel", post(cancel))
+            .with_state(self.clone());
+        tokio::spawn(axum::serve(listener, router).into_future());
+        endpoint
+    }
+}
+
+#[tokio::test]
+async fn a_group_outlives_its_finished_runs() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        return;
+    };
+    let (base, pool) = in_schema(&url, "outlive_test").await;
+    let remote = Remote::default();
+    let endpoint = remote.serve().await;
+    let budget = Budget::new(pool.clone(), 1000, 50).unwrap();
+    budget.initialize().await.unwrap();
+    let signer = Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43)).unwrap();
+    let http = harness_client::http().unwrap();
+    let client = Client::new(http, signer, &endpoint, "a", "default").unwrap();
+    let worker = Worker::new(pool.clone(), budget, client);
+    worker.jobs().initialize().await.unwrap();
+    let submit = async |name: &str| {
+        let terms = Terms {
+            owner: vec![
+                Some("test_a".into()),
+                Some(endpoint.clone()),
+                None,
+                Some("default".into()),
+            ],
+            goals: vec![format!("{name} quick"), format!("{name} slow")],
+            objective: format!("{name} summary"),
+            timeout: 604800,
+            idle: 604800,
+        };
+        worker.jobs().submit(name, &terms).await.unwrap();
+    };
+    let state = async |name: &str| {
+        sqlx::query_scalar::<_, String>("SELECT state FROM jobs WHERE id=$1")
+            .bind(name)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let done = json!({"Completed":"answer"});
+
+    // The second run waits for a person, or cannot be reached, for longer than the first one lives.
+    for (name, slow) in [("asked", Some(json!("Approval"))), ("failing", None)] {
+        submit(name).await;
+        let (quick, second) = (format!("{name} quick"), format!("{name} slow"));
+        remote.set(&quick, done.clone());
+        if let Some(status) = slow {
+            remote.set(&second, status);
+        }
+        assert_eq!(worker.tick_job(name).await.is_ok(), name == "asked");
+        remote.set(&quick, Value::Null);
+        remote.set(&second, done.clone());
+        // The summary fails at first, so that both answers must be saved by then.
+        assert!(worker.tick_job(name).await.is_err());
+        remote.set(&second, Value::Null);
+        remote.set(&format!("{name} summary"), done.clone());
+        assert!(worker.tick_job(name).await.unwrap(), "{name}");
+        assert_eq!(state(name).await, "completed");
+    }
+
+    // A run that is gone before its answer was saved ends the job, and the other run with it.
+    submit("lost").await;
+    remote.set("lost quick", json!("Approval"));
+    remote.set("lost slow", json!("Approval"));
+    worker.tick_job("lost").await.unwrap();
+    remote.set("lost quick", Value::Null);
+    worker.tick_job("lost").await.unwrap();
+    assert_eq!(state("lost").await, "failed");
+    worker.acknowledge("lost").await.unwrap();
+    assert_eq!(remote.status("lost slow"), "Cancelled");
+
+    // A cancelled job also stops the summary of runs that are gone.
+    submit("stopped").await;
+    remote.set("stopped quick", done.clone());
+    remote.set("stopped slow", done);
+    remote.set("stopped summary", json!("Approval"));
+    worker.tick_job("stopped").await.unwrap();
+    remote.set("stopped quick", Value::Null);
+    remote.set("stopped slow", Value::Null);
+    worker.jobs().control("stopped", "cancel").await.unwrap();
+    worker.acknowledge("stopped").await.unwrap();
+    assert_eq!(remote.status("stopped summary"), "Cancelled");
+    pool.close().await;
+    sqlx::query("DROP SCHEMA outlive_test CASCADE")
+        .execute(&base)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn grouped_work_survives_worker_replacement() {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         return;
     };
-    let base = PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&url)
-        .await
-        .unwrap();
-    let schema = format!("worker_test_{}", std::process::id());
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
-        .execute(&base)
-        .await
-        .unwrap();
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .after_connect({
-            let schema = schema.clone();
-            move |conn, _| {
-                let schema = schema.clone();
-                Box::pin(async move {
-                    sqlx::query(&format!("SET search_path TO {schema}"))
-                        .execute(conn)
-                        .await?;
-                    Ok(())
-                })
-            }
-        })
-        .connect(&url)
-        .await
-        .unwrap();
+    let (base, pool) = in_schema(&url, "worker_test").await;
     let runs: Runs = Default::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -277,7 +416,7 @@ async fn grouped_work_survives_worker_replacement() {
     assert_eq!(retry, ("HTTPError".into(), 1, true));
     server.abort();
     pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::query("DROP SCHEMA worker_test CASCADE")
         .execute(&base)
         .await
         .unwrap();

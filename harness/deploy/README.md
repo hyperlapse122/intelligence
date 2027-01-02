@@ -7,7 +7,7 @@ the run with one short write before calling a provider or tool and holds no
 database connection during the call. PostgreSQL commits tool writes and the
 run update together. If a process dies during a provider call, the run becomes
 [`Unknown`](../protocol/README.md#lost-model-calls) and only an explicit retry
-repeats the call. Every replica removes expired runs at its start and every five
+repeats the call. Every replica erases expired runs at its start and every five
 minutes.
 
 ## Configuration
@@ -129,7 +129,8 @@ the `agent_jobs` schema on first use. [SeaORM](../crates/intelligence-database/R
 
 Use `intelligence_jobs::jobs::Jobs::submit` with an immutable key and Terms. Configure the same agent_jobs search path and owner tuple as the worker.
 
-Use [the normal controls](../../docs/runs.md#detached-groups) for inspection,
+A job can last longer than the 24 hours of its runs. The [run guide](../../docs/runs.md#detached-groups) says what it
+keeps. Use its controls for inspection,
 approval waits, cancellation and acknowledgement. A PostgreSQL session lock
 protects each group. Losing that session releases ownership once PostgreSQL
 detects the disconnect. The next claimant advances the generation to reject

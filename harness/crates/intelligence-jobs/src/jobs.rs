@@ -16,6 +16,8 @@ use sqlx::{PgPool, Postgres, pool::PoolConnection};
 pub enum Error {
     Database(sqlx::Error),
     Http,
+    /// The run was deleted or expired.
+    Gone,
     Invalid,
     Changed,
     Ownership,
@@ -52,6 +54,8 @@ pub struct Claim {
     pub group: String,
     pub terms: Terms,
     pub state: String,
+    /// What the last checkpoint saved for each run. An answer is final.
+    pub statuses: serde_json::Map<String, Value>,
 }
 
 impl Claim {
@@ -127,13 +131,16 @@ impl Jobs {
         let Some(mut connection) = session::try_lock(&self.pool, Lock::Job, &group).await? else {
             return Ok(None);
         };
-        let (generation, state) = session::claim(&mut connection, key).await?;
+        let (generation, state, statuses) = session::claim(&mut connection, key).await?;
+        let statuses = serde_json::from_str(statuses.as_deref().unwrap_or("{}"))
+            .map_err(|_| Error::Invalid)?;
         Ok(Some(Claim {
             connection,
             generation,
             group,
             terms,
             state,
+            statuses,
         }))
     }
     pub async fn checkpoint(
@@ -184,7 +191,7 @@ impl Jobs {
             let failed = statuses.as_object().is_some_and(|values| {
                 values
                     .values()
-                    .any(|v| v == "Cancelled" || v == "Exhausted")
+                    .any(|v| v == "Cancelled" || v == "Exhausted" || v == "Expired")
             });
             let state = if completed {
                 "completed"

@@ -83,6 +83,11 @@ impl Job {
         }
         Ok(array(parts))
     }
+    /// An answer is final, and its run may be gone by now.
+    fn saved_answer(&self, run: &str) -> Option<&Value> {
+        let status = &self.statuses[run];
+        status.get("Completed").map(|_| status)
+    }
     fn goals(&self) -> Result<&Vec<Value>> {
         self.terms["goals"].as_array().context("Invalid goals")
     }
@@ -259,7 +264,7 @@ impl Jobs {
                 .as_object()
                 .context("Invalid statuses")?
                 .values()
-                .any(|v| v == "Cancelled" || v == "Exhausted")
+                .any(|v| v == "Cancelled" || v == "Exhausted" || v == "Expired")
             {
                 "failed"
             } else {
@@ -330,6 +335,14 @@ impl Jobs {
         }
         Ok(view)
     }
+    /// Drives a run and returns its status. A gone run cannot start again, so its job must end.
+    async fn status(&self, id: &str, goal: &str, g: &Guard<'_>) -> Result<Value> {
+        match self.drive(id, goal, Some(g)).await {
+            Ok(view) => Ok(view["run"]["status"].clone()),
+            Err(error) if intelligence_transport::is_gone(&error) => Ok(json!("Expired")),
+            Err(error) => Err(error),
+        }
+    }
     async fn group(&self, g: &Guard<'_>) -> Result<()> {
         self.checkpoint(g, false, None).await?;
         let job = g.job;
@@ -337,30 +350,42 @@ impl Jobs {
         let children = stream::iter(job.goals()?.iter().enumerate())
             .map(|(i, goal)| async move {
                 let id = format!("{}_{i}", job.group);
-                let view = self
-                    .drive(&id, goal.as_str().context("Invalid goal")?, Some(g))
-                    .await?;
-                Ok::<_, anyhow::Error>((id, view["run"]["status"].clone()))
+                let status = match job.saved_answer(&id) {
+                    Some(status) => Ok(status.clone()),
+                    // The runner refuses an empty goal.
+                    None => self.status(&id, goal.as_str().unwrap_or_default(), g).await,
+                };
+                (id, status)
             })
             .buffered(4)
             .collect::<Vec<_>>()
             .await;
-        let mut statuses = json!({});
+        let mut failure = None;
+        let mut statuses = job.statuses.clone();
         let mut answers = vec![];
-        for child in children {
-            let (id, status) = child?;
-            if let Some(answer) = status.get("Completed") {
-                answers.push(format!("{}: {answer}", quote(&id)))
+        for (id, status) in children {
+            match status {
+                Ok(status) => {
+                    if let Some(answer) = status.get("Completed") {
+                        answers.push(format!("{}: {answer}", quote(&id)))
+                    }
+                    statuses[id] = status;
+                }
+                Err(error) => failure = failure.or(Some(error)),
             }
-            statuses[id] = status;
+        }
+        // Before the summary starts, so that it never outlives the answers that it quotes.
+        if failure.is_none() || statuses != job.statuses {
+            self.checkpoint(g, false, Some(statuses.clone())).await?;
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
         if answers.len() == job.goals()?.len() {
-            statuses[&job.group] = self
-                .drive(&job.group, &job.summary(&answers)?, Some(g))
-                .await?["run"]["status"]
-                .clone();
+            statuses[&job.group] = self.status(&job.group, &job.summary(&answers)?, g).await?;
+            self.checkpoint(g, false, Some(statuses)).await?;
         }
-        self.checkpoint(g, false, Some(statuses)).await
+        Ok(())
     }
     async fn reconcile(&self, job: &Job) -> Result<Value> {
         let mut result = json!({});
@@ -386,6 +411,10 @@ impl Jobs {
                 break;
             };
             let status = async {
+                if let Some(saved) = job.saved_answer(&id) {
+                    answers.push(format!("{}: {}", quote(&id), saved["Completed"]));
+                    return Ok(saved.clone());
+                }
                 let view = self.runner.read(&id).await?;
                 if view["run"]["messages"][1]["content"] != goal {
                     return Ok(json!("unrelated"));
