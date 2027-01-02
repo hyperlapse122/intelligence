@@ -5,7 +5,7 @@ the native runner calls them with the PostgreSQL store, and
 [the contract Worker](../contract-worker/src/lib.rs) calls them inside workerd with the D1 store.
 
 ```sh
-platform/contract/run.sh            # both, about a minute after the first build
+platform/contract/run.sh            # both, about three minutes
 platform/contract/run.sh postgres   # needs docker, and faketime for a wrong host clock
 platform/contract/run.sh d1         # needs worker-build, wasm-bindgen and wrangler
 ```
@@ -30,6 +30,12 @@ that it is told to. What a publisher owes the database after such a failure is i
 `run.sh` starts seven runners and one child next to each other on a PostgreSQL with its default of
 100 connections. Each uses at most 11. The run fails if the server refused a connection, also when
 every case passed. Count again before you add a part.
+
+Sign-in cases start with a [`Lab`](src/lab.rs): one deployment with its mock provider, and the browsers
+and apps of people. The [mock](src/issuer.rs) plays Cloudflare Access and Entra ID inside the process.
+Its private keys in `keys/` are public test data and sign nothing else. `lab.opened(space)` changes rows
+of identity behind its back, to let time pass or to tamper. `lab.meeting.of(n, table)` makes the next
+`n` readers of a table decide on the same state, so a race happens in every run.
 
 Races that need two open PostgreSQL transactions are in [races.rs](src/races.rs). D1 runs batches
 one after another, so they have no D1 version.

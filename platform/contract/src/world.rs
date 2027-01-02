@@ -1,10 +1,10 @@
 use platform_identity::{Error, Io, Rows, Sealed, Store};
-use platform_store::{Select, StoreError};
+use platform_store::{Select, StoreError, Table};
 use platform_vault::{Entropy, VaultError};
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub type Future<'a, T> = Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
@@ -150,6 +150,58 @@ impl Store for Faulty<'_> {
             }
             Err(StoreError::Unknown)
         })
+    }
+}
+
+/// Makes parallel work collide. After [`Meeting::of`] the next readers of a table wait until all of
+/// them have read it, so each decides on the same state.
+pub struct Meeting<'a> {
+    store: &'a dyn Store,
+    pause: &'a (dyn Fn(u32) -> Future<'static, ()> + Send + Sync),
+    table: Mutex<&'static str>,
+    missing: AtomicUsize,
+}
+impl<'a> Meeting<'a> {
+    pub fn new(world: &World<'a>) -> Self {
+        Self {
+            store: world.store,
+            pause: world.pause,
+            table: Mutex::new(""),
+            missing: AtomicUsize::new(0),
+        }
+    }
+    pub fn of(&self, readers: usize, table: &Table) {
+        *self.table.lock().unwrap() = table.name;
+        self.missing.store(readers, Ordering::SeqCst);
+    }
+    fn joins(&self, selects: &[Select]) -> bool {
+        let table = *self.table.lock().unwrap();
+        let meets = |s: &Select| matches!(s, Select::Keyed(k) if k.key.table.name == table);
+        let one_less = |n: usize| n.checked_sub(1);
+        selects.iter().any(meets)
+            && (self.missing)
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, one_less)
+                .is_ok()
+    }
+}
+impl Store for Meeting<'_> {
+    fn read(&self, selects: Vec<Select>) -> Io<'_, Rows> {
+        Box::pin(async move {
+            let read = self.store.read(selects.clone()).await;
+            if self.joins(&selects) {
+                for _ in 0..5_000 {
+                    if self.missing.load(Ordering::SeqCst) == 0 {
+                        return read;
+                    }
+                    (self.pause)(1).await;
+                }
+                return Err(StoreError::Unavailable("a reader did not come".into()));
+            }
+            read
+        })
+    }
+    fn commit(&self, commit: Sealed) -> Io<'_, ()> {
+        self.store.commit(commit)
     }
 }
 
