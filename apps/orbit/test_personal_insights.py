@@ -155,7 +155,11 @@ class PersonalInsightsTests(unittest.TestCase):
         self.assertEqual(self.call("list")["items"], [])
         self.call("import_health", records=rows + measurements)
         observation["valueQuantity"]["value"] = 64
-        self.call("import_health", records=preview(csv) + preview(json.dumps(bundle)))
+        replacement = preview(csv) + preview(json.dumps(bundle))
+        with self.assertRaises(FileExistsError):
+            self.call("import_health", records=replacement)
+        reviewed = self.call("preview_health", records=replacement)
+        self.call("import_health", records=replacement, version=reviewed["version"])
         saved = self.call("list")["items"]
         self.assertEqual(len(saved), 3)
         self.assertIn(dict(measurements[0], value=64), saved)
@@ -353,3 +357,22 @@ class PersonalInsightsTests(unittest.TestCase):
         self.assertEqual(
             self.call("summary", date="2026-01-02")["health"][0]["value"], 18
         )
+
+    def test_healthkit_edit_and_deletion_fence_retries(self):
+        item = {
+            "kind": "health",
+            "id": "hk_1",
+            "date": "2027-01-02",
+            "metric": "weight",
+            "unit": "kg",
+            "value": 65,
+        }
+        batch = self.call("preview_health", records=[item])
+        self.call("import_health", records=[item], version=batch["version"])
+        edited = self.call("save", record={**item, "value": 66}, expected=item)
+        with self.assertRaises(FileExistsError):
+            self.call("import_health", records=[item])
+        self.call("delete", kind="health", id=item["id"], expected=edited)
+        with self.assertRaises(FileExistsError):
+            self.call("import_health", records=[item], version=batch["version"])
+        self.assertEqual(self.call("list")["items"], [])

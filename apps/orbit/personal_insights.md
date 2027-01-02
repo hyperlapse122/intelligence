@@ -17,7 +17,7 @@ names and outcomes.
 | `list` | Optional `kind` | `items` in kind and ID order |
 | `save` | `record` | Saved record. A matching kind and ID replace the full prior record. |
 | `delete` | `kind`, `id` | `deleted` reports whether the record existed. Remove a habit's logs before removing the habit. Orbit retains goals linked to proposals. |
-| `preview_health` | `text` | Validated `items` from a UTF-8 file. No records are saved. |
+| `preview_health` | `text` or `records` | Validated `items` from a UTF-8 file. No records are saved. |
 | `import_health` | `records` | `items` containing the saved records. Submit 1 to 500 distinct health or exercise records in a single batch. Stable IDs let you retry the batch. Invalid records reject the batch. |
 | `summary` | Optional `date` | Personal insights as of the date. The default is today in the account's time zone. |
 | `plan` | `goal_id`, `date`, `time`, optional `minutes` and `operation` | A plan with the operation ID in `id`, the exact Life proposal in `change`, and its `goal_id`, `date`, `time`, `minutes`, `location`, and `zone`. |
@@ -102,5 +102,6 @@ A preview includes a per-row `existing` flag and a `version` of the
 affected records. Return that version with `import_health` to guard
 the confirmation. A conflicting change returns HTTP 409 and requires
 a fresh preview. Retrying an already applied batch succeeds. Direct
-imports without a version can update a value for the same measurement
-but cannot replace a different date, metric, activity or unit.
+imports without a version can insert or repeat identical measurements.
+Changes require confirmation. Deleting any health or exercise record
+invalidates outstanding previews so a delayed retry cannot restore a deletion.
