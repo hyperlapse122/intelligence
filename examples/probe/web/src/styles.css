@@ -1,0 +1,103 @@
+@import '../../../../assets/design-tokens.css';
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-text);
+  font: 400 1rem / 1.65 var(--font-body);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+main {
+  display: grid;
+  gap: var(--space-group);
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: var(--space-group) var(--space-card);
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font: 700 1.5rem / 1.35 var(--font-heading);
+}
+h2 {
+  font: 600 1.125rem / 1.45 var(--font-heading);
+}
+header p,
+.hint {
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+form,
+section {
+  display: grid;
+  gap: var(--space-within);
+  justify-items: start;
+}
+label {
+  font-weight: 600;
+}
+textarea {
+  width: 100%;
+  padding: var(--space-controls);
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius-control);
+  background: var(--color-background);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-controls);
+}
+button {
+  min-height: var(--size-control);
+  padding: var(--space-within) var(--space-card);
+  border: 1px solid var(--color-action);
+  border-radius: var(--radius-control);
+  background: var(--color-action);
+  color: var(--color-on-action);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--color-action-hover);
+  background: var(--color-action-hover);
+}
+button.quiet {
+  border-color: var(--color-control);
+  background: var(--color-background);
+  color: var(--color-action);
+}
+button.quiet:hover {
+  border-color: var(--color-action-hover);
+  color: var(--color-action-hover);
+}
+button:disabled {
+  border-color: var(--color-rule);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--color-action);
+  outline-offset: 2px;
+}
+.problem {
+  color: var(--color-error);
+}
+section p {
+  white-space: pre-wrap;
+}

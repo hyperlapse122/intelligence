@@ -6,6 +6,9 @@ entrypoints = [
   "kotlin/build.gradle.kts",
   "kotlin/gradlew",
   "kotlin/settings.gradle.kts",
+  "web/cloudflare.config.ts",
+  "web/server.mjs",
+  "web/vite.config.ts",
 ]
 
 # The crates of this repository that each crate may use.

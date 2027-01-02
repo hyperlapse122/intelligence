@@ -1,3 +1,6 @@
+/web/.cloudflare/
+/web/.tanstack/
+/web/dist/
 /kotlin/.gradle/
 /kotlin/build/
 /apple/Generated/
