@@ -157,3 +157,33 @@ name = "react-db"
 source = "TanStack/db"
 path = "packages/react-db/skills/react-db"
 ref = "a422810215c72d841ae3bca0eb7d289879597d6a"
+
+[[skills]]
+name = "tanstack-query"
+source = "tanstack-skills/tanstack-skills"
+path = "plugins/tanstack-query/skills/tanstack-query"
+ref = "6f5521ecbdfbfa3d54d335eba6c8b4df0b804c03"
+
+[[skills]]
+name = "tanstack-form"
+source = "tanstack-skills/tanstack-skills"
+path = "plugins/tanstack-form/skills/tanstack-form"
+ref = "6f5521ecbdfbfa3d54d335eba6c8b4df0b804c03"
+
+[[skills]]
+name = "tanstack-virtual"
+source = "tanstack-skills/tanstack-skills"
+path = "plugins/tanstack-virtual/skills/tanstack-virtual"
+ref = "6f5521ecbdfbfa3d54d335eba6c8b4df0b804c03"
+
+[[skills]]
+name = "create-design-md"
+source = "ibelick/skills"
+path = "skills/create-design-md"
+ref = "301548b627b2415413756e85203f1cd1d47b77b4"
+
+[[skills]]
+name = "brand"
+source = "nextlevelbuilder/ui-ux-pro-max-skill"
+path = ".claude/skills/brand"
+ref = "57b7b61865336b1dfa481106d7e42627b6aa4a77"

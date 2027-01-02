@@ -51,10 +51,15 @@ spacing and color, `design-system-patterns` for tokens and themes,
 `accessibility-compliance` for accessible interactions and `improve-animations`
 for motion reviews. Use `mobile-ios-design` and `swiftui-ui-patterns` for
 SwiftUI, and `mobile-android-design` for Jetpack Compose and Material 3.
+Use `create-design-md` to document the existing interface in `DESIGN.md`
+or update it after design changes. Use `brand` for brand voice, visual
+identity, asset guidelines and consistency reviews.
 
 The planned desktop and web clients have guidance for Tauri v2 development,
 IPC, windows and plugin permissions. The React skills cover TanStack Router,
-Query integration with Router, Start, Table v9 state and DB. These entries
+Start, Table v9 state and DB. Use `tanstack-query` for server state and
+caching, `tanstack-form` for validation and field state, and `tanstack-virtual`
+for large lists. Use `router-query` for Query integration with Router. These entries
 install guidance only. They do not add application dependencies.
 
 The `cloudflare/skills` entry uses `name = "*"` to install every skill at
