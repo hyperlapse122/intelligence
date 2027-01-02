@@ -6,14 +6,24 @@ import os
 import re
 import secrets
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
 import continuity
+import directory
+import life_policy
 import life_store
 import limits
 import workspace_api
-from life import Personal, digest, identifier
+from life import (
+    HostRejected,
+    Personal,
+    digest,
+    identifier,
+    native_projection_window,
+    probe_sources,
+)
 
 MAX_DEVICES = 20
 
@@ -29,10 +39,24 @@ def _nonempty(value, limit):
     return value.strip()
 
 
+def _devices(state):
+    # A lost pairing response must not reserve a device slot forever.
+    # Previously enrolled devices have no confirmation deadline.
+    devices = state.setdefault("devices", {})
+    now = time.time()
+    for key, device in list(devices.items()):
+        if "confirm_by" in device and now >= device["confirm_by"]:
+            del devices[key]
+    return devices
+
+
 def manage(app, body):
-    app.require("read")
+    # An active owner must be able to disconnect devices without first
+    # restoring their personal data access. New enrollment still needs read.
+    if "read" not in app.enabled and body["action"] == "pair_code":
+        raise PermissionError("Feature disabled")
     with app.edit("devices") as state:
-        devices = state.setdefault("devices", {})
+        devices = _devices(state)
         if body["action"] == "pair_code":
             code = app.person + "." + secrets.token_urlsafe(18)
             expires = int(time.time()) + 300
@@ -44,7 +68,8 @@ def manage(app, body):
             return {"ok": True}
         return {
             "devices": [
-                {"id": key, "name": device["name"], "last_seen": device["last_seen"]}
+                {"id": key, "name": device["name"], "last_seen": device["last_seen"],
+                 "confirm_by": device.get("confirm_by")}
                 for key, device in devices.items()
             ]
         }
@@ -78,7 +103,7 @@ def _pair(app, code, name):
             or not hmac.compare_digest(challenge["digest"], digest(code))
         ):
             raise PermissionError
-        devices = state.setdefault("devices", {})
+        devices = _devices(state)
         if len(devices) >= MAX_DEVICES:
             raise FileExistsError("Device limit reached")
         key = uuid4().hex
@@ -87,13 +112,14 @@ def _pair(app, code, name):
             "digest": digest(token),
             "name": name,
             "last_seen": int(time.time()),
+            "confirm_by": int(time.time()) + 300,
         }
         state.pop("pairing")
         return {"device": key, "token": token, "person": app.person}
 
 
 def _check(state, key, token):
-    device = state.get("devices", {}).get(key)
+    device = _devices(state).get(key)
     if not device or not hmac.compare_digest(device["digest"], digest(token)):
         raise PermissionError
     return device
@@ -151,15 +177,29 @@ def _save(app, team, body, key, token):
         return {"revision": revision, "draft": draft}
 
 
+def _readable_teams(app):
+    teams = []
+    for name in life_policy.member_teams(app.config):
+        try:
+            if "read" in life_policy.enabled(app.config, name):
+                teams.append(name)
+        except PermissionError:
+            # The directory may have dropped this team since account load.
+            continue
+    return teams
+
+
 def _sync(app, team, *, weekly=False):
-    import life_policy
-    from studio import _targets
+    import team_insights
+    from studio import _targets, target_groups
 
     enabled = life_policy.enabled(app.config, team)
     if "read" not in enabled:
         raise PermissionError
     info = workspace_api.dispatch(app, {"action": "bootstrap", "team": team})
     pending, agenda, workflows = [], [], []
+    proposals = {}
+    incomplete = False
     draft = {"revision": "0", "draft": ""}
     if "goals" in enabled:
         workflows = workspace_api.dispatch(app, {"action": "goals", "team": team})[
@@ -169,19 +209,24 @@ def _sync(app, team, *, weekly=False):
             draft = state.get("handoff", {}).get(app.scope(team), draft)
     if team is None:
         # No summarizer or other network call during background refresh.
-        with app.edit("report") as state:
-            report = app._host(state, "report", weekly=weekly)
-        agenda = [
-            {"title": row["title"], "start": row["start"]} for row in report["agenda"]
-        ]
-        if weekly:
-            if report["truncated"]:
-                raise RuntimeError("Incomplete agenda cannot replace the offline cache")
-            agenda = [
-                {**row, "status": status}
-                for status in ("agenda", "completed", "overdue")
-                for row in report[status]
-            ]
+        with app.read_projection("report", agenda=True) as state:
+            by_origin = {}
+            for report, failure in app.agenda_reports(state, weekly=weekly):
+                incomplete |= bool(failure)
+                if weekly and report["truncated"]:
+                    raise RuntimeError(
+                        "Incomplete agenda cannot replace the offline cache"
+                    )
+                for status in (
+                    ("agenda", "completed", "overdue") if weekly else ("agenda",)
+                ):
+                    for row in report[status]:
+                        by_origin[digest(row["origin"])] = (
+                            {**row, "status": status}
+                            if weekly
+                            else {"title": row["title"], "start": row["start"]}
+                        )
+            agenda = list(by_origin.values())
         proposals = workspace_api.dispatch(app, {"action": "pending", "team": None})
         for kind in ("local", "external", "extracted"):
             if ("extract" if kind == "extracted" else kind) not in enabled:
@@ -202,28 +247,44 @@ def _sync(app, team, *, weekly=False):
                         "expected": expected,
                     }
                 )
+    targets = _targets(app, team)
     return {
         "person": app.person,
-        "teams": [
-            name
-            for name in info["teams"]
-            if "read" in life_policy.enabled(app.config, name)
-        ],
+        "teams": _readable_teams(app),
+        "evidence_revision": info["evidence_revision"],
         "features": sorted(enabled),
         "admin": info["admin"] and team is None,
         "limits": limits.get(app.config),
         "goals": workflows,
         "pending": pending,
+        "pending_incomplete": proposals.get("incomplete", False),
+        **(
+            {"zone": app.zone}
+            if team is None
+            else {"reports": team_insights.available_reports(app, team)}
+        ),
         "agenda": agenda,
-        "targets": _targets(app, team),
+        "agenda_incomplete": incomplete,
+        "targets": targets,
+        "target_groups": target_groups(app, targets),
         "revision": draft["revision"],
         "draft": draft["draft"],
     }
 
 
-def _corpus(app, team, body):
+def _offline_id(item):
+    citation = item["citation"]
+    if citation["source"] is None:
+        return digest(citation)
+    # Feed generations fence pagination and evidence validation. A cache
+    # row changes only when the visible document or its locator changes.
+    return digest([dict(citation, version=None), item["title"], item["text"]])
+
+
+def _corpus(
+    app, team, body, *, projection_feeds=None, probe_timeout=None, snapshot=None
+):
     """Read a policy-filtered page from one immutable corpus generation."""
-    import life_policy
 
     offset, prior = body["offset"], body["stamp"]
     if (
@@ -237,10 +298,16 @@ def _corpus(app, team, body):
     required = {"read", "ask", "graph", "index", "resolve"}
     if not required <= enabled:
         raise PermissionError
-    with app.edit("offline_index", team) as state:
+    with (
+        app.read_projection("offline_index", team)
+        if snapshot is None
+        else nullcontext(dict(snapshot))
+    ) as state:
         response = app._host(
             state,
             "knowledge",
+            projection_feeds=projection_feeds,
+            probe_timeout=probe_timeout,
             team=team,
             denied=sorted(life_policy.KNOWLEDGE - enabled),
             request={
@@ -264,7 +331,7 @@ def _corpus(app, team, body):
         if unchanged
         else [
             {
-                "id": digest(item["citation"]),
+                "id": _offline_id(item),
                 "source": item["citation"]["source"] or "memory",
                 "title": item["title"],
                 "text": item["text"],
@@ -315,7 +382,42 @@ def _delta(app, team, body, key, token):
     }
 
 
+def _personal_reset(app):
+    """Clear a denied personal replica without revoking independent team sessions."""
+    teams = _readable_teams(app)
+    if not teams:
+        raise PermissionError
+    return {
+        "person": app.person,
+        "teams": teams,
+        "features": [],
+        "admin": False,
+        "reset": True,
+        "cursor": "",
+        "upserts": [],
+        "deleted": [],
+        "pending": [],
+        "targets": [],
+        "target_groups": {},
+        "draft": "",
+        "revision": "0",
+        "limits": {**limits.get(app.config), "offline_seconds": 0},
+    }
+
+
 def dispatch(server, authorization, body):
+    if body["action"] in {"delta", "sync", "corpus_delta", "corpus", "result", "team_insights"}:
+        with native_projection_window():
+            return _dispatch(server, authorization, body)
+    return _dispatch(server, authorization, body)
+
+
+def _projection_policy(app, team):
+    revision = directory.read(app.config)[1] if "directory_file" in app.config else None
+    return life_policy.enabled(app.config, team), revision
+
+
+def _dispatch(server, authorization, body, *, retry=True):
     action = body["action"]
     if action == "pair":
         code = _nonempty(body["code"], 128)
@@ -329,17 +431,19 @@ def dispatch(server, authorization, body):
         raise PermissionError
     person, key, _ = token.split(".")
     app = _account(server, identifier(person))
-    app.require("read")
     with life_store.edit(app.config) as state:
         device = _check(state, key, token)
+        if action in {"sync", "delta"}:
+            before = dict(state.get("scope_revisions", {}))
+        device.pop("confirm_by", None)
         device["last_seen"] = int(time.time())
         if action == "fcm":
             import android_push
 
-            app.require("notify")
+            app.require("read", "notify")
             return android_push.register(device, body["token"])
         if action == "push":
-            app.require("notify")
+            app.require("read", "notify")
             platform = body["platform"]
             value = body["token"]
             if (
@@ -356,15 +460,57 @@ def dispatch(server, authorization, body):
             return {"ok": True}
     team = body["team"]
     workspace_api._scope(app, team)
+    if action == "delta" and team is None and "read" not in app.enabled:
+        return _personal_reset(app)
     app.guard("read", team)
+    projection = action in {"sync", "delta", "corpus", "corpus_delta"}
+    if projection:
+        policy = _projection_policy(app, team)
     if action == "sync":
         result = _sync(app, team)
     elif action == "corpus_delta":
-        rows = {doc["id"]: doc for doc in continuity.documents(app, team)}
+        partial = False
+        try:
+            rows = {doc["id"]: doc for doc in continuity.documents(app, team)}
+        except HostRejected:
+            scope = app.config if team is None else app.config["teams"][team]
+            if not scope.get("feeds"):
+                raise
+            # Probe individual sources, then paginate one consistent projection.
+            # All pages still pass through the original permission checks.
+            with app.edit("offline_index", team) as state:
+                snapshot = {"snapshot": state["snapshot"] if team is None else {}}
+
+            def available(name, timeout):
+                try:
+                    _corpus(
+                        app,
+                        team,
+                        {"offset": 0, "stamp": ""},
+                        projection_feeds={name},
+                        probe_timeout=timeout,
+                        snapshot=snapshot,
+                    )
+                    return True
+                except HostRejected:
+                    return False
+
+            healthy = {
+                name for name, ok in probe_sources(scope["feeds"], available) if ok
+            }
+            if len(healthy) == len(scope["feeds"]):
+                raise
+            partial = True
+            rows = {
+                doc["id"]: doc
+                for doc in continuity.documents(app, team, projection_feeds=healthy)
+            }
         with life_store.edit(app.config) as state:
             result = continuity.changes(
                 _check(state, key, token), app.scope(team), body["cursor"], rows
             )
+            if partial:
+                result["partial"] = True
     elif action == "hybrid":
         result = continuity.search(app, team, body["query"])
     elif action == "corpus":
@@ -396,7 +542,8 @@ def dispatch(server, authorization, body):
         if action == "submit" and "request_id" not in body:
             raise ValueError("Stable request ID required")
         try:
-            result = workspace_api.dispatch(app, body)
+            with life_store.request_guard(lambda state: _check(state, key, token)):
+                result = workspace_api.dispatch(app, body)
         except (KeyError, ValueError) as exc:
             if action == "decide" or (action == "submit" and "already" in str(exc)):
                 raise FileExistsError("Stale request") from exc
@@ -407,5 +554,16 @@ def dispatch(server, authorization, body):
         raise ValueError("Unknown device operation")
     with life_store.edit(app.config) as state:
         _check(state, key, token)
+        if action in {"sync", "delta"}:
+            result["device"] = key
+            scope = app.scope(team)
+            if before.get(scope, 0) != state.get("scope_revisions", {}).get(scope, 0):
+                result["evidence_revision"] = ""
     app.guard("read", team)
+    if projection and policy != _projection_policy(app, team):
+        # Rebuild once under the original deadline. A discarded cursor forces
+        # a reset so rows omitted by the new grants disappear on the device.
+        if retry:
+            return _dispatch(server, authorization, body, retry=False)
+        raise FileExistsError("Permissions changed during sync")
     return result
