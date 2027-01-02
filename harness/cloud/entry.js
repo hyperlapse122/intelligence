@@ -9,7 +9,6 @@ import { commandCall } from "./space-client.ts";
 function commandRequest(authorization, {method,path,version,body}) {
   const headers = {Authorization:authorization};
   if (version !== undefined) headers["If-Match"] = '"'+version+'"';
-  if (body !== undefined) headers["Content-Length"] = String(new TextEncoder().encode(body).length);
   return new Request("https://internal"+path,{method,headers,body});
 }
 

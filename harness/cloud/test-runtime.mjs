@@ -14,7 +14,6 @@ export function runtimeTests(host) {
     const headers={Authorization:await authorization(who,{method,path,version,body:payload}),
       "Content-Type":"application/json","X-Trace-Id":"b".repeat(32)};
     if(version!==undefined) headers["If-Match"]='"'+version+'"';
-    if(payload) headers["Content-Length"]=String(Buffer.byteLength(payload));
     const response=await host.send(path,{method,headers,body:payload});
     assert.equal(response.status,status,path);
     if(status===202)assert.equal(response.headers.get("X-Trace-Id"),headers["X-Trace-Id"]);
@@ -108,6 +107,23 @@ export function runtimeTests(host) {
     assert.deepEqual(results.matches[0].metadata,{key:"memo",text:"current"});
   });
 
+  test("index repair needs a registered key of the app, not the key of the writer", async t => {
+    const {public_key}=await host.db.prepare("SELECT public_key FROM app_keys WHERE app='alpha'").first();
+    const register=id=>host.sql(`INSERT INTO app_keys (app, id, public_key) VALUES ('alpha', '${id}', '${public_key}')`);
+    const unregister=()=>host.sql("DELETE FROM app_keys WHERE app='alpha'");
+    t.after(async()=>{await unregister();await register("k1");});
+    const repaired=async()=>{
+      await host.sql("UPDATE memory SET indexed=0 WHERE tenant='alpha_home' AND key='memo'");
+      const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
+      assert.equal(repair.outcome,"ok");
+      return (await host.db.prepare("SELECT indexed FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).indexed;
+    };
+    await unregister();
+    assert.equal(await repaired(),0);
+    await register("k2");
+    assert.equal(await repaired(),1);
+  });
+
   test("conversation timers keep their terms, owner and result", async () => {
     const path="/conversations/session/timers/";
     const put=(id,body,status=200)=>request(path+id,{method:"PUT",body,status});
@@ -116,6 +132,7 @@ export function runtimeTests(host) {
     const row=await put("later",later);
     assert.deepEqual(await put("later",later),row);
     await put("later",{...later,input:"changed"},409);
+    await request(path+"routeless",{method:"PUT",body:later,who:{...host.alpha,routes:[]},status:403});
     const id=runId(["alpha_home","session","first"]);
     const first=await create(id,"first");
     await post("/runs/"+id+"/cancel",undefined,first.version);
@@ -123,6 +140,44 @@ export function runtimeTests(host) {
     assert.equal((await request(path+"later",{method:"DELETE"})).state,"withdrawn");
     await until(path+"first",v=>v.state==="cancelled");
     await request(path+"first",{who:host.beta,status:404});
+  });
+
+  test("a timer path that is not stored is not found", async () => {
+    const body={input:"remind",due:1900000000};
+    for(const path of ["user.name/timers/remind","session/timers/daily.report","session/timers/"+"a".repeat(65),
+      "a".repeat(65)+"/timers/remind","session/timers/remind/","session/timers/remind/more","session/timers/","session/timers"]) {
+      for(const init of [{method:"PUT",body},{method:"GET"},{method:"DELETE"}]) {
+        assert.deepEqual(await request("/conversations/"+path,{...init,status:404}),{error:"Route not found"});
+      }
+    }
+  });
+
+  test("a timer accepts a body without a length", async () => {
+    const path="/conversations/streamed/timers/later";
+    const body=JSON.stringify({input:"later",due:1900000000});
+    const response=await host.send(path,{method:"PUT",body:new Blob([body]).stream(),duplex:"half",
+      headers:{Authorization:await authorization(host.alpha,{method:"PUT",path,body})}});
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).state,"scheduled");
+  });
+
+  test("a timer of a removed key frees its session", async () => {
+    const old=await host.register("leaked");
+    const {secret,publicKey}=await createKey();
+    const next={...old,keyId:"k2",secret};
+    await host.sql(`INSERT INTO app_keys (app, id, public_key) VALUES ('leaked', 'k2', '${publicKey}')`);
+    const timers="/conversations/session/timers/";
+    const due=Math.floor(Date.now()/1000)+5;
+    const run="/runs/"+runId(["leaked_home","session","mine"]);
+    const settled=await request(run,{method:"POST",body:{goal:"mine",route:"default"},who:next,status:201});
+    await request(run+"/cancel",{method:"POST",version:settled.version,who:next});
+    await request(timers+"stolen",{method:"PUT",body:{input:"stolen",due},who:old});
+    await request(timers+"mine",{method:"PUT",body:{input:"mine",due},who:next});
+    await host.sql("DELETE FROM app_keys WHERE app = 'leaked' AND id = 'k1'");
+
+    await until(timers+"mine",view=>view.state==="cancelled",next);
+    assert.equal((await request(timers+"stolen",{who:next})).state,"stopped");
+    assert.equal((await request(timers+"stolen",{method:"DELETE",who:next})).state,"withdrawn");
   });
 
   test("a removed key stops saved work until a new key renews it", async () => {
@@ -151,12 +206,12 @@ export function runtimeTests(host) {
 
     // The driver that started later has a live key and finishes. The earlier one does nothing.
     await until("/runs/alive",view=>view.run.status.Completed==="ok",next);
-    await until(timers+"first",view=>view.state==="active",next);
+    await until(timers+"first",view=>view.state==="stopped",next);
     assert.deepEqual(await request("/runs/driven",{who:next}),driven);
 
     await request("/runs/driven/drive",{...drive,who:next});
     await until("/runs/driven",view=>view.run.status.Completed==="ok",next);
-    assert.equal((await request(timers+"first",{who:next})).state,"active");
+    assert.equal((await request(timers+"first",{who:next})).state,"stopped");
     await request(timers+"first",{...turn,who:next});
     await until(timers+"first",view=>view.state==="cancelled",next);
   });

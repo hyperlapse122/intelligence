@@ -1,6 +1,7 @@
 mod effects;
 mod trace;
 
+use futures_util::TryStreamExt;
 use harness_protocol::{Call, CreateRun, MAX_BODY_BYTES, SPACE_HEADER, valid_id};
 use intelligence_core::{
     Command, Effect, Run,
@@ -81,6 +82,11 @@ async fn route(mut request: Request, env: &Env, trace: &TraceId) -> Result<Respo
     };
     let action = segments.next();
     if (kind, action) == ("conversations", Some("timers")) {
+        // `entry.js` stores these paths only. Without this check the others would look saved.
+        let operation = segments.next().unwrap_or_default();
+        if !valid_id(id) || !valid_id(operation) || segments.next().is_some() {
+            return error_response(404, "Route not found");
+        }
         // The wakeups of a timer start runs on the default route.
         if request.method() == Method::Put && catalog(env)?.select(caller, None).is_none() {
             return error_response(403, "Model route denied");
@@ -257,23 +263,20 @@ async fn admit(
         .await
 }
 
-/// The whole body, because the token covers it. Its size is checked before it is read.
+/// The whole body, because the token covers it. Stops reading at the limit.
 async fn read_body(
     request: &mut Request,
 ) -> Result<std::result::Result<Vec<u8>, (u16, &'static str)>> {
     if request.inner().body().is_none() {
         return Ok(Ok(Vec::new()));
     }
-    let length = request.headers().get("Content-Length")?;
-    let Some(length) = length.and_then(|length| length.parse::<usize>().ok()) else {
-        return Ok(Err((411, "Content-Length is required")));
-    };
-    if length > MAX_BODY_BYTES {
-        return Ok(Err((413, "Request is too large")));
-    }
-    let body = request.bytes().await?;
-    if body.len() > MAX_BODY_BYTES {
-        return Ok(Err((413, "Request is too large")));
+    let mut stream = request.stream()?;
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.try_next().await? {
+        if body.len() + chunk.len() > MAX_BODY_BYTES {
+            return Ok(Err((413, "Request is too large")));
+        }
+        body.extend(chunk);
     }
     Ok(Ok(body))
 }

@@ -31,11 +31,12 @@ Both hosts read the registry on every request, so each change works at once.
 1. Insert the new public key under a new id. Both keys work now.
 2. Switch the app server and the job workers to the new secret and key id.
 3. On the Worker, repeat the drive request of unfinished runs and the PUT of waiting timers. Saved work belongs to the
-   key that started it, and this renews it.
+   key that started it, and this renews it. Repairs of the search index go on while the app has any key.
 4. Delete the old key.
 
 After a leak delete the key first. `DELETE FROM app_keys WHERE app = 'notes' AND id = '2027-01'` stops its requests and
-its saved work.
+its saved work. [Job workers](../../docs/runs.md#conversation-turns) continue their waiting timers once they get a new
+key.
 
 ## Token
 

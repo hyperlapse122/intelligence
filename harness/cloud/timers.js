@@ -23,10 +23,11 @@ export class ConversationTimer extends Agent {
       if (!row) await this.ensureRepair();
       // A repeated request renews the grant, so that a timer survives a key rotation.
       this.sql`INSERT INTO turns(operation,run,input,due,"grant") VALUES(${operation},${run},${input},${due},${grant})
-        ON CONFLICT(operation) DO UPDATE SET "grant"=excluded."grant"`;
+        ON CONFLICT(operation) DO UPDATE SET "grant"=excluded."grant",
+          state=CASE state WHEN 'stopped' THEN 'active' ELSE state END`;
     } else if (!row) return {code:404};
     else if (method === "DELETE") {
-      if (row.state !== "scheduled") return {code:409};
+      if (!["scheduled","stopped"].includes(row.state)) return {code:409};
       this.sql`UPDATE turns SET state='withdrawn' WHERE operation=${operation}`;
     }
     await this.rearm();
@@ -98,9 +99,14 @@ export class ConversationTimer extends Agent {
     const url = "https://internal/runs/"+row.run;
     const call = (suffix,options) => rustFetch(new Request(url+suffix,options),env,this.ctx);
     let res = await call("",{});
+    if (res.status === 401) {
+      // The key is gone. Step aside for the other timers of the session, unless a PUT came first.
+      this.sql`UPDATE turns SET state='stopped' WHERE run=${row.run} AND state='active' AND "grant"=${row.grant}`;
+      return this.arm();
+    }
     if (res.status === 404) {
       const body = JSON.stringify({goal:row.goal,route:"default"});
-      res = await call("",{method:"POST",body,headers:{"Content-Length":String(bytes(body).length)}});
+      res = await call("",{method:"POST",body});
     }
     if (!res.ok) return;
     let {run,version} = await res.json();

@@ -62,9 +62,8 @@ uploading it, run `pnpm exec cf deploy --prebuilt --dry-run` from this directory
 | `POST /runs/{id}/cancel` | Cancel a run. |
 
 Sign every run request with an [app token](../protocol/README.md#token). IDs may contain
-letters, digits, underscores and hyphens, with a maximum of 64 bytes. Send
-`Content-Length` with every body. Successful run responses contain `version` and
-`run`. For actions on an existing run, pass its version as a quoted
+letters, digits, underscores and hyphens, with a maximum of 64 bytes. Successful run
+responses contain `version` and `run`. For actions on an existing run, pass its version as a quoted
 `If-Match` value, such as `If-Match: "0"`. A version mismatch returns 412.
 Concurrent changes and actions that cannot proceed in the current state return
 409. Read the saved run before retrying either response.
@@ -92,7 +91,7 @@ Send a signed request with the `default` route to
 `PUT /conversations/{session}/timers/{operation}` and a JSON body such as
 `{"input":"Review totals","due":1900000000}`. The timestamp is Unix seconds.
 Use GET on the same path for the run ID, state and final answer. DELETE
-withdraws a scheduled input. Changed terms under an existing ID return 409.
+withdraws a scheduled or stopped input. Changed terms under an existing ID return 409.
 The default route handles these turns. Use the existing run controls to
 resolve approval waits and external receipts.
 
@@ -100,9 +99,10 @@ A session Agent stores inputs, pinned goals and results in SQLite. It arms
 the earliest deadline, polls active runs at roughly ten-second intervals
 and schedules a five-minute backstop while work remains. These wakeups
 consume resources even for distant deadlines. Before you
-remove a key, repeat the PUT with the new one. A timer stops with the key of
-its last PUT. Avoid registering the
-same work in both operator and Agent queues.
+remove a key, repeat the PUT with the new one. A due timer whose last PUT was
+signed with a removed key gets the state `stopped`, and the later timers of the
+session run. The same PUT with a registered key continues it. Avoid registering
+the same work in both operator and Agent queues.
 
 Run `pnpm run test:spaces` after building the Worker locally. The fixture pre-cancels the run before scheduling.
 
@@ -134,7 +134,7 @@ Set `INDEX_REPAIR_CRON` in the build environment to a Cloudflare cron expression
 such as `*/5 * * * *` to register the scheduled handler on the next deployment.
 Omit it to leave periodic processing disabled. No public repair route is
 exposed. Each tick attempts one pending memory in each of up to 100 spaces of
-registered apps, four at a time. The handler uses the existing BYOK embedding
+apps with a registered key, four at a time. The handler uses the existing BYOK embedding
 connection. Failed writes remain pending for later ticks. Size the schedule
 and number of spaces for the Worker's subrequest and inference budgets.
 

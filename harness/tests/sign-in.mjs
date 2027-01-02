@@ -19,10 +19,7 @@ export function signInTests(host) {
   async function send(token, { method, path, version, body }, headers = {}) {
     if (token) headers.Authorization = token;
     if (version !== undefined) headers['If-Match'] = '"' + version + '"';
-    if (body) {
-      headers['Content-Type'] = 'application/json';
-      headers['Content-Length'] = String(Buffer.byteLength(body));
-    }
+    if (body) headers['Content-Type'] = 'application/json';
     const response = await host.send(path, { method, headers, body });
     const text = await response.text();
     return { status: response.status, value: response.ok ? JSON.parse(text) : null };
@@ -165,5 +162,16 @@ export function signInTests(host) {
     const message = length => ({ ...act('missing', 'enqueue'), body: 'a'.repeat(length) });
     assert.equal((await call(notes, message(100001))).status, 413);
     assert.equal((await call(notes, message(100000))).status, 404);
+  });
+
+  check('a body without a length has the same limit', async () => {
+    const streamed = async request => {
+      const body = new Blob([request.body]).stream();
+      const headers = { Authorization: await authorization(notes, request), 'Content-Type': 'application/json' };
+      return (await host.send(request.path, { method: request.method, headers, body, duplex: 'half' })).status;
+    };
+    assert.equal(await streamed(create('streamed')), 201);
+    assert.equal((await call(notes, read('streamed'))).value.run.messages[1].content, 'goal');
+    assert.equal(await streamed({ ...act('missing', 'enqueue'), body: 'a'.repeat(100001) }), 413);
   });
 }

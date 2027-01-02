@@ -55,7 +55,12 @@ Use the local Conversations store to submit or schedule a stable operation
 under a session. Wake due turns, advance ready sessions, withdraw pending
 turns and export history before resetting context. The PostgreSQL worker
 uses its own session ownership and database clock. Cloudflare uses
-Durable Object alarms backed by D1. Never share a local operator store
+Durable Object alarms backed by D1. After a [key change](../harness/protocol/README.md#change-a-key) the
+two differ. The PostgreSQL worker is a process of the app and signs every call
+with the key that it is given, so its waiting timers continue as soon as you
+start it with the new key. Withdraw unwanted timers before that. The Worker
+holds no key of the app, so each timer there stops until the app repeats its
+PUT with the new key. Never share a local operator store
 between different people.
 
 ## Scheduled report approval
