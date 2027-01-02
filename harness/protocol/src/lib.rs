@@ -8,12 +8,18 @@ use serde::{Deserialize, Serialize};
 pub const MAX_BODY_BYTES: usize = 100_000;
 /// Optional. The harness refuses the request when it differs from the space of the token.
 pub const SPACE_HEADER: &str = "x-intelligence-space";
+/// The run key: 32 bytes in base64url without padding. The harness uses it and never stores it.
+pub const SEAL_HEADER: &str = "x-intelligence-seal";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRun {
     pub goal: String,
     pub route: Option<String>,
+    /// The harness continues this run on its own. It has no run key then, so the run is stored
+    /// readable. Every other run needs the seal header.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 /// A change of an existing run, sent as `POST /runs/{id}/{action}`.

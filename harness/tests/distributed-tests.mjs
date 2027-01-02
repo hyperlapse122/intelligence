@@ -14,6 +14,7 @@ async function start(worker) {
   const env = {
     JOB_DATABASE_URL: 'postgres://postgres:fixture@db/postgres', JOB_ENDPOINT: 'http://127.0.0.1:8080',
     JOB_APP: 'notes', JOB_ENVIRONMENT: 'test', JOB_SPACE: 'home', JOB_KEY_ID: 'k1', JOB_KEY: 'A'.repeat(43),
+    JOB_SEAL: 'A'.repeat(43),
     JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10', JOB_MODE: 'conversations',
   };
   await docker('run', '-d', '--name', worker, '--network', name, '--read-only', '--cap-drop', 'ALL',

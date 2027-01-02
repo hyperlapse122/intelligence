@@ -1,6 +1,6 @@
 //! Trusted operator for versioned, space-bound runs.
 use anyhow::{Context, Result, ensure};
-use harness_client::{Action, Client, http};
+use harness_client::{Action, Client, StatusCode, http};
 use serde_json::Value;
 
 pub use harness_client::Signer;
@@ -109,6 +109,13 @@ impl Runner {
         self.transition(id, version(claim)?, Action::Receipt, output)
             .await
     }
+}
+/// Whether the run was deleted or expired, so that its id cannot start again.
+pub fn is_gone(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<harness_client::Error<reqwest::Error>>(),
+        Some(harness_client::Error::Status(StatusCode::GONE))
+    )
 }
 pub fn version(view: &Value) -> Result<i64> {
     view["version"].as_i64().context("Missing run version")

@@ -23,7 +23,7 @@ fn jobs(ws: &Workspace, url: &str, route: &str) -> Result<Jobs> {
     Jobs::new(
         Runner::new(
             url,
-            Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+            Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43)).unwrap(),
             "tenant",
             route,
         )?,
@@ -225,6 +225,32 @@ async fn timer_context_reset_and_archive() -> Result<()> {
     let mut archive = vec![];
     c.export("chat", &mut archive).await?;
     assert_eq!(String::from_utf8(archive)?.lines().count(), 2);
+    Ok(())
+}
+#[tokio::test]
+async fn a_deleted_run_ends_its_turn_and_lets_the_next_one_start() -> Result<()> {
+    let url = serve(Router::new().route(
+        "/runs/{id}",
+        post(|Json(body): Json<Value>| async move {
+            match body["goal"].as_str().unwrap() {
+                "gone" => Err(StatusCode::GONE),
+                goal => Ok(view(goal, json!({"Completed":"answer"}))),
+            }
+        }),
+    ))
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant")
+        .await?
+        .with_clock(|| 100.);
+    let owner = jobs(&ws, &url, "default")?;
+    let c = Conversations(ws);
+    c.schedule("chat", "one", "gone", 98).await?;
+    c.schedule("chat", "two", "next", 99).await?;
+    c.wake(2).await?;
+    assert!(c.advance(&owner, "chat").await?.is_none());
+    let next = c.advance(&owner, "chat").await?.unwrap();
+    assert_eq!(next["run"]["messages"][1]["content"], "next");
     Ok(())
 }
 #[tokio::test]

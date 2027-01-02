@@ -1,6 +1,6 @@
 //! Recover conversation timers and drive one session while holding its database lock.
 use crate::{Budget, BudgetError};
-use harness_client::{Action, Client};
+use harness_client::{Action, Client, Error::Status, StatusCode};
 use intelligence_database::{
     job_store::{
         self, conversations as store,
@@ -253,7 +253,14 @@ impl Conversations {
             session::activate(lock, &run, &goal).await?;
             goal
         };
-        let mut view = self.client.create_or_resume(&run, &goal).await?;
+        let mut view = match self.client.create_or_resume(&run, &goal).await {
+            // Its run was deleted or expired. Later turns must not wait for it.
+            Err(Status(StatusCode::GONE)) => {
+                session::finish(lock, &run, "expired", None).await?;
+                return Ok(true);
+            }
+            view => view?,
+        };
         crate::history::record(&self.pool, &run, &view).await?;
         while view["run"]["status"] == "Ready" {
             session::check(lock).await?;

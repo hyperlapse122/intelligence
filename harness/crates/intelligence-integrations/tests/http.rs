@@ -25,7 +25,8 @@ struct Request {
     body: Bytes,
 }
 fn signer() -> intelligence_operator::Signer {
-    intelligence_operator::Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap()
+    intelligence_operator::Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43))
+        .unwrap()
 }
 
 #[derive(Clone, Default)]
@@ -596,6 +597,36 @@ async fn schedule_revocation_between_model_steps_stops_before_second_request() -
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(schedule.tick(&runner).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_run_ends_its_scheduled_occurrence() -> Result<()> {
+    use intelligence_operator::{
+        Runner,
+        schedules::{Schedule, Terms},
+    };
+    let mock = Mock::start().await;
+    let runner = Runner::new(&mock.origin, signer(), "demo", "default")?;
+    let db = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    let schedule = Schedule::open(db, &runner, "owner").await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
+    schedule
+        .propose(&Terms {
+            id: "daily".into(),
+            goal: "report".into(),
+            interval: 3600,
+            due: now,
+            expires: now + 100,
+        })
+        .await?;
+    schedule
+        .decide(&schedule.review("daily").await?, true)
+        .await?;
+    mock.send(410, V::Null);
+    assert!(schedule.tick(&runner).await?.is_empty());
+    assert!(schedule.tick(&runner).await?.is_empty());
+    assert_eq!(mock.count(), 1);
     Ok(())
 }
 

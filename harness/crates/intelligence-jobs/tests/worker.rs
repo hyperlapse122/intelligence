@@ -132,7 +132,7 @@ async fn grouped_work_survives_worker_replacement() {
             budget.clone(),
             Client::new(
                 harness_client::http().unwrap(),
-                Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+                Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43)).unwrap(),
                 &endpoint,
                 "a",
                 "default",

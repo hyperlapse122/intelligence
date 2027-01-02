@@ -360,7 +360,8 @@ async function conversations(t) {
     env: {
       JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
       JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
-      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
+      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: 'A'.repeat(43),
+      JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
     },
   });
   const exited = once(worker, 'exit');

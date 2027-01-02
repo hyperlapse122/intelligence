@@ -181,7 +181,14 @@ impl Conversations {
         let Some((run, goal)) = self.place(session).await? else {
             return Ok(None);
         };
-        let view = runner.drive(&run, &goal, None).await?;
+        let view = match runner.drive(&run, &goal, None).await {
+            // Its run was deleted or expired. Later turns must not wait for it.
+            Err(error) if intelligence_transport::is_gone(&error) => {
+                store::finish(&self.0.db, &run, "expired", None).await?;
+                return Ok(None);
+            }
+            view => view?,
+        };
         let status = &view["run"]["status"];
         let state = if status.get("Completed").is_some() {
             "completed"

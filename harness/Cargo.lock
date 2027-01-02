@@ -859,10 +859,12 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
  "harness-protocol",
+ "hkdf",
  "http",
  "js-sys",
  "reqwest",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 

@@ -12,8 +12,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         &env::var("JOB_ENVIRONMENT")?,
         &env::var("JOB_KEY_ID")?,
         &env::var("JOB_KEY")?,
+        &env::var("JOB_SEAL")?,
     )
-    .ok_or("Invalid JOB_APP, JOB_ENVIRONMENT, JOB_KEY_ID or JOB_KEY")?;
+    .ok_or("Invalid JOB_APP, JOB_ENVIRONMENT, JOB_KEY_ID, JOB_KEY or JOB_SEAL")?;
     let route = env::var("JOB_ROUTE").unwrap_or_else(|_| "default".into());
     let client = Client::new(
         harness_client::http()?,
