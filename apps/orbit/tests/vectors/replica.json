@@ -493,6 +493,90 @@
       ]
     },
     {
+      "name": "calendar-targets-leave-with-their-feature",
+      "from": "first-sync",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 40,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "features": ["external", "goals", "read"],
+                  "targets": {"work": "cal-1"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": {"targets": {"$only": true, "work": "cal-1"}}}}}}
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "more": true,
+                  "features": ["external", "goals", "read"],
+                  "targets": {"work": "cal-1"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": {"targets": {"$only": true, "work": "cal-1"}}}}}}
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"delta": {"$use": "page", "cursor": "c4", "reset": false, "more": true}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"send": {"epoch": 1, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c4"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": {"targets": {"$only": true}}}}}}
+        }
+      ]
+    },
+    {
       "name": "rows-of-another-person-are-refused",
       "from": "first-sync",
       "steps": [

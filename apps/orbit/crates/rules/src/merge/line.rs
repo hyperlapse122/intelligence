@@ -430,24 +430,25 @@ mod tests {
     /// drafts too. Comparing every old line with every new one would be 1,280,000 comparisons.
     #[test]
     fn a_long_draft_that_both_rewrote_takes_few_comparisons() {
-        for count in [100, 300, 350, 800] {
+        for (count, sides) in [(100, 2), (350, 2), (500, 1), (501, 1), (800, 2)] {
             let draft = |first: usize| {
                 let lines = (first..first + count).map(|number| format!("{number}"));
                 lines.collect::<Vec<_>>().join("\n")
             };
-            let drafts = [draft(1_000), draft(3_000), draft(5_000)];
-            let sides = split_all(drafts.each_ref().map(String::as_str));
+            let theirs = if sides == 2 { 5_000 } else { 1_000 };
+            let drafts = [draft(1_000), draft(3_000), draft(theirs)];
+            let lines = split_all(drafts.each_ref().map(String::as_str));
             let mut numbering = Numbering::default();
-            let units = number(&sides, &mut numbering, str::trim_end);
+            let units = number(&lines, &mut numbering, str::trim_end);
             let mut comparisons = 0;
-            let moves = edited_moves(&units, &sides, &numbering.has_content, |a, b| {
+            let moves = edited_moves(&units, &lines, &numbering.has_content, |a, b| {
                 comparisons += 1;
                 a.is_like(b)
             });
-            let needed = 2 * count * count;
+            let needed = sides * count * count;
             assert_eq!(moves.is_some(), needed <= MOST_COMPARISONS);
             assert_eq!(comparisons, moves.map_or(0, |_| needed));
-            assert!(merge(&sides).is_none_or(|_| needed <= MOST_COMPARISONS));
+            assert!(merge(&lines).is_none_or(|_| needed <= MOST_COMPARISONS));
         }
     }
 }

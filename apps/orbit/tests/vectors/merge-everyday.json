@@ -4531,6 +4531,111 @@
           }
         }
       }
+    },
+    {
+      "name": "every-ending-changed-vs-added-line",
+      "call": "merge",
+      "input": {"base": "하나\n둘\n셋", "mine": "하나\r\n둘\r\n셋", "theirs": "하나\n새 줄\n둘\n셋"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "새 줄", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "하나\r\n새 줄\r\n둘\r\n셋"
+          }
+        }
+      }
+    },
+    {
+      "name": "one-ending-changed-vs-edits-around-it",
+      "call": "merge",
+      "input": {"base": "하나\n둘\n셋", "mine": "하나\r\n둘\n셋", "theirs": "하나!\n둘!\n셋"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "하나!\n둘!", "before": "하나\n둘", "change": "edited", "line": 0, "lines": 2, "origin": "theirs"}
+            ],
+            "text": "하나!\r\n둘!\n셋"
+          }
+        }
+      }
+    },
+    {
+      "name": "one-ending-changed-vs-a-line-that-became-two",
+      "call": "merge",
+      "input": {"base": "하나\n둘\n셋", "mine": "하나\n둘\r\n셋", "theirs": "하나\n둘 가\n둘 나\n셋"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "둘 가\n둘 나", "before": "둘", "change": "edited", "line": 1, "lines": 2, "origin": "theirs"}
+            ],
+            "text": "하나\n둘 가\n둘 나\r\n셋"
+          }
+        }
+      }
+    },
+    {
+      "name": "moved-line-vs-edit-and-a-new-line-elsewhere",
+      "call": "merge",
+      "input": {"base": "하나\n둘\n셋\n넷", "mine": "둘\n하나\n셋\n넷\n새 줄", "theirs": "하나\n둘!\n셋\n넷"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["하나", "둘"], "mine": ["둘", "하나"], "theirs": ["하나", "둘!"]}},
+              {
+                "agreed": {
+                  "lines": ["셋", "넷", "새 줄"],
+                  "notices": [
+                    {"after": "새 줄", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "mine"}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "deleted-line-vs-edit-and-a-deletion-elsewhere",
+      "call": "merge",
+      "input": {"base": "하나\n둘\n셋", "mine": "둘\n셋", "theirs": "하나!\n둘"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["하나"], "mine": [], "theirs": ["하나!"]}},
+              {
+                "agreed": {
+                  "lines": ["둘"],
+                  "notices": [
+                    {"after": "", "before": "셋", "change": "deleted", "line": 1, "lines": 0, "origin": "theirs"}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "two-moved-lines-vs-two-edits-make-two-choices",
+      "call": "merge",
+      "input": {"base": "하나\n둘\n가운데\n셋\n넷", "mine": "둘\n하나\n가운데\n넷\n셋", "theirs": "하나\n둘!\n가운데\n셋\n넷!"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["하나", "둘"], "mine": ["둘", "하나"], "theirs": ["하나", "둘!"]}},
+              {"agreed": {"lines": ["가운데"]}},
+              {"choice": {"base": ["셋", "넷"], "mine": ["넷", "셋"], "theirs": ["셋", "넷!"]}}
+            ]
+          }
+        }
+      }
     }
   ]
 }
