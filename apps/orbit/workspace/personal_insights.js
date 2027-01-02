@@ -62,12 +62,14 @@ async function personal_insights() {
           `<option value="${esc(key)}" ${key === value ? "selected" : ""}>${esc(label)}</option>`,
       )
       .join("");
+  let operation;
   let { items, generations = {} } = await request("list");
   const records = (kind) => items.filter((x) => x.kind === kind);
   function describe(item) {
     return fields[item.kind]
       .filter((k) => item[k] != null)
       .map((k) => {
+        if (k === "date" && item.measured_at) return item.measured_at;
         const v = item[k];
         if (k === "habit_id")
           return records("habit").find((x) => x.id === v)?.name || v;
@@ -86,7 +88,7 @@ async function personal_insights() {
         'inputmode="decimal" pattern="[0-9]{1,12}([.][0-9]{1,6})?" title="소수점 아래 여섯 자리까지 입력하세요."',
       currency: 'pattern="[A-Z]{3}" title="영문 대문자 세 글자를 입력하세요."',
       phone: 'type="tel"',
-      email: 'type="email"',
+      email: 'type="text" inputmode="email" autocapitalize="none"',
     };
     const choices =
       k === "habit_id"
@@ -120,14 +122,31 @@ async function personal_insights() {
         if (v.trim())
           record[k] = ["minutes", "value"].includes(k) ? Number(v) : v.trim();
       if (item.measured_at && record.date === item.date) record.measured_at = item.measured_at;
-      await request("save", { record, generation, expected: item.id ? item : null });
+      const editor = $("#recordEdit");
+      editor.inert = true;
+      try {
+        await request("save", { record, generation, expected: item.id ? item : null });
+      } finally {
+        editor.inert = false;
+      }
       await refresh(kind, "기록을 저장했습니다.");
     });
   }
   async function refresh(kind, message) {
     closeDialog();
     ({ items, generations = {} } = await request("list"));
+    const plan = $("#planGoal");
+    const draft = plan && new FormData(plan);
     render(kind);
+    if (draft && $("#planGoal")) {
+      const controls = $("#planGoal").elements;
+      for (const [key, value] of draft) controls[key].value = value;
+      if (!controls.goal_id.value) {
+        operation = undefined;
+        message += " 기존 목표가 없어 다른 목표를 선택해 주세요.";
+      }
+    } else operation = undefined;
+    $("#recordKind").focus();
     announce(message);
   }
   function remove(item) {
@@ -195,7 +214,7 @@ async function personal_insights() {
  <section id="entries"></section>
  <details><summary>건강·운동 기록 가져오기</summary><form id="importHealth" class="stack"><label>건강·운동 기록 파일 (CSV, JSON, FHIR JSON)<input type="file" name="file" accept=".csv,.json,text/csv,application/json,application/fhir+json" required></label><small>한 번에 1~500건을 가져올 수 있습니다.</small><button>미리 보기</button></form></details>
  <h2>목표를 일정으로 제안</h2>
- ${goals.length ? `<form class="stack" id="planGoal"><label>목표<select name="goal_id">${options(goals.map((x) => [x.id, x.name + " · " + x.action]))}</select></label>${field("date")}<label>시작 시각<input type="time" name="time" required></label>${field("minutes", 30)}<small>여행 중에는 여행지 시간대를 적용합니다. 승인하면 내 일정에 추가됩니다.</small><button>승인 요청</button></form><p id="proposed" role="status"></p>` : empty("목표를 추가하면 일정을 제안할 수 있습니다.")}
+ ${goals.length ? `<form class="stack" id="planGoal"><label>목표<select required name="goal_id">${options(goals.map((x) => [x.id, x.name + " · " + x.action]))}</select></label>${field("date")}<label>시작 시각<input type="time" name="time" required></label>${field("minutes", 30)}<small>여행 중에는 여행지 시간대를 적용합니다. 승인하면 내 일정에 추가됩니다.</small><button>승인 요청</button></form><p id="proposed" role="status"></p>` : empty("목표를 추가하면 일정을 제안할 수 있습니다.")}
  ${can("analyze") ? '<form class="bar" id="summaryDate"><label>요약 기준일 (기본값은 오늘)<input type="date" name="date"></label><button>하루 요약 보기</button></form><section id="daily"></section>' : empty("하루 요약에는 일정 분석 권한이 필요합니다.")}`;
     function entries(k) {
       $("#entries").innerHTML =
@@ -203,8 +222,8 @@ async function personal_insights() {
           .map((x) =>
             row(
               esc(describe(x)),
-              button("수정", () => edit(k, x)) +
-                button("삭제", () => remove(x)),
+              button("수정", () => edit(k, x), "", "", "수정 · " + describe(x)) +
+                button("삭제", () => remove(x), "", "", "삭제 · " + describe(x)),
             ),
           )
           .join("") || empty(kinds[k] + " 기록이 없습니다.");
@@ -213,7 +232,6 @@ async function personal_insights() {
     $("#recordKind").onchange = (e) => {
       entries(e.target.value);
     };
-    let operation;
     if (goals.length) {
       $("#planGoal").oninput = () => { operation = undefined; };
       form("#planGoal", async (v) => {

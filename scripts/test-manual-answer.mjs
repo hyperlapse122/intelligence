@@ -4,13 +4,13 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../apps/orbit/workspace/app.js", import.meta.url), "utf8");
-const goals = source.slice(source.indexOf("async function goals()"), source.indexOf("const features = {"));
+const goals = source.slice(source.indexOf("function workflowTiming("), source.indexOf("const features = {"));
 
 for (const failure of ["offline", "forbidden", "unauthorized"]) {
   test("manual answer on refresh failure: " + failure, async () => {
     let run, answer, feedback, completed = false;
     const page = runInNewContext(goals + "\ngoals", {
-      $: () => ({}), esc: String, fmt: String, row: String, statusNames: {},
+      $: () => ({}), esc: String, fmt: String, row: String, statusNames: {}, can: () => true,
       evidence: () => "", pretty: JSON.stringify,
       button(label, callback) {
         if (label === "지금 실행") run = callback;
