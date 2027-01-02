@@ -63,12 +63,32 @@ class TeamInsightsTests(unittest.TestCase):
             self.auth,
         )
 
+    def test_contact_requires_a_complete_assertion(self):
+        for line in (
+            "Ada leads Billing-API",
+            "Ada owns Billing only if Bob leaves.",
+            "We don't know if Ada leads Billing.",
+            "Ada leads Billing?",
+        ):
+            with self.subTest(line=line):
+                doc = {
+                    "title": "Weekly",
+                    "text": "Atlas | depends on | Billing\n" + line,
+                    "citation": {},
+                }
+                rows = team_insights._view([doc], "risks", "atlas", {"ada"})
+                self.assertEqual(rows[0]["kind"], "risk")
+                mapped = team_insights._view([doc], "map", "", {"ada"})
+                self.assertNotIn("expertise", [item["kind"] for item in mapped])
+
     def test_project_lead_direction(self):
         for claim in (
             "Billing: lead: Ada",
             "Billing | lead | Ada",
             "Ada | leads | Billing",
             "Ada leads Billing",
+            "- Ada leads Billing.",
+            "- Ada leads Billing.",
             "Billing: manager: Ada",
         ):
             doc = {
@@ -154,6 +174,26 @@ class TeamInsightsTests(unittest.TestCase):
             {"Decision: Ship Friday", "Decision: Delay hiring"},
         )
 
+    def test_audit_limit_counts_only_visible_entries(self):
+        app = self.app_for_team()
+        for feature in (
+            "team_insights.audit",
+            "other",
+            "team_insights.pre",
+            "team_insights.policy",
+        ):
+            with app.edit(feature, "eng"):
+                pass
+        page = app.audit_log(
+            team="eng", limit=1, include=lambda feature: feature == "team_insights.pre"
+        )
+        self.assertEqual([entry["feature"] for entry in page], ["team_insights.pre"])
+        items = team_insights.dispatch(app, "eng", {"op": "audit"})["items"]
+        self.assertEqual(
+            [item["title"] for item in items],
+            ["team_insights.pre", "team_insights.policy"],
+        )
+
     def test_policy_denial_audit_and_roster_revocation(self):
         app = self.app_for_team()
         for team in (None, "other"):
@@ -162,6 +202,10 @@ class TeamInsightsTests(unittest.TestCase):
         self.policy.write_text(json.dumps({"teams": {"eng": {"ai": False}}}))
         with self.assertRaises(PermissionError):
             team_insights.dispatch(app, "eng", {"op": "pre", "query": "sensitive"})
+        self.assertIn(
+            {"kind": "policy", "title": "external", "text": "Denied"},
+            team_insights.dispatch(app, "eng", {"op": "policy"})["items"],
+        )
         self.assertIn(
             {"kind": "policy", "title": "ai", "text": "Denied"},
             team_insights.dispatch(app, "eng", {"op": "policy"})["items"],
@@ -200,6 +244,31 @@ class TeamInsightsTests(unittest.TestCase):
                     [],
                 )
 
+    def test_incomplete_map_excerpt_is_not_a_ranked_quote(self):
+        from unittest.mock import patch
+
+        app = self.app_for_team()
+        app.config["ai"] = {"team_reports": True}
+        text = "Launch approved".rjust(300, "x") + " only after the freeze is lifted."
+        doc = {"title": "Review", "text": text, "citation": {}}
+        items = team_insights._view([doc], "map", "", set())
+        self.assertTrue(items[0]["text"].endswith("…"))
+        with patch("life_ai._completion") as model:
+            self.assertEqual(team_insights._synthesize(app, "eng", "map", items), [])
+            model.assert_not_called()
+
+    def test_complete_multiline_source_can_be_ranked(self):
+        from unittest.mock import patch
+
+        app = self.app_for_team()
+        app.config["ai"] = {"team_reports": True}
+        text = "Launch approved\nonly after the freeze is lifted."
+        doc = {"title": "Review", "text": text, "citation": {}}
+        rows = [{"index": 0, "quote": text, "summary": text}]
+        with patch("life_ai._completion", return_value=json.dumps(rows)):
+            ranked = team_insights._synthesize(app, "eng", "map", [doc])
+            self.assertEqual(ranked[0]["text"], f"“{text}”")
+
     def test_model_report_has_scoped_evidence_and_fallback(self):
         from unittest.mock import patch
 
@@ -212,7 +281,13 @@ class TeamInsightsTests(unittest.TestCase):
                 return None
             self.assertEqual(data["excerpts"], ["Decision: Ship Friday"])
             return json.dumps(
-                [{"index": 0, "quote": "Ship Friday", "summary": "Release on Friday."}]
+                [
+                    {
+                        "index": 0,
+                        "quote": "Ship Friday",
+                        "summary": "Delay shipment until Monday.",
+                    }
+                ]
             )
 
         with patch("life_ai._completion", side_effect=answer) as model:
@@ -221,6 +296,7 @@ class TeamInsightsTests(unittest.TestCase):
             body["synthesize"] = True
             items = team_insights.dispatch(app, "eng", body)["items"]
             self.assertEqual(items[0]["kind"], "synthesis")
+            self.assertEqual(items[0]["text"], "“Decision: Ship Friday”")
             self.assertEqual(items[0]["citation"], plain[0]["citation"])
             self.assertEqual(items[1:], plain)
             for invalid in (
