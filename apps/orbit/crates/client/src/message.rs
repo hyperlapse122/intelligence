@@ -65,9 +65,11 @@ pub enum Event {
         shown: DraftHead,
         text: String,
     },
-    /// `head` is the other version that was on screen.
+    /// `question` is the request id of the draft whose conflict was on screen, and `head` is the
+    /// revision of the other version. An answer to any other question is refused.
     ResolveDraft {
         space: Space,
+        question: RequestId,
         head: Revision,
         resolution: Resolution,
     },
@@ -205,7 +207,7 @@ pub enum RefusedEvent {
     /// The goal was sent and it is not known whether the server accepted it. It is sent again
     /// unchanged until the server says so.
     Busy,
-    /// There is no open conflict with this head.
+    /// The question that was answered is not open. Another one may be.
     NoConflict,
     Merge(MergeError),
 }

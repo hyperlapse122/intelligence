@@ -68,7 +68,8 @@ fn erase_account(client: &mut Client, effects: &mut Vec<Effect>) {
 }
 
 fn hide_answer(space: &Space, replica: &Replica, effects: &mut Vec<Effect>) {
-    if replica.answer.is_some() {
+    // Results of the offline index are on screen without an answer of the server.
+    if replica.answer.is_some() || replica.index.is_some() {
         effects.push(Effect::HideAnswers {
             space: space.clone(),
         });
@@ -228,16 +229,19 @@ impl Replica {
                 })
             }
             Event::ResolveDraft {
-                head, resolution, ..
+                question,
+                head,
+                resolution,
+                ..
             } => self.change_unsent(context, |_, unsent, env| {
-                match unsent.resolve_draft(&head, resolution, env.id.clone()) {
+                match unsent.resolve_draft(&question, &head, resolution, env.id.clone()) {
                     Ok(true) => Ok(()),
                     Ok(false) => Err(RefusedEvent::NoConflict),
                     Err(error) => Err(RefusedEvent::Merge(error)),
                 }
             }),
             Event::DiscardDraft { .. } => self.change_unsent(context, |_, unsent, _| {
-                unsent.draft = None;
+                unsent.discard_draft();
                 Ok(())
             }),
             Event::MergeSeen { last, .. } => self.change_unsent(context, |_, unsent, _| {

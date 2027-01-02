@@ -11,11 +11,12 @@ mod outbox;
 mod reduce;
 mod replica;
 mod reply;
+mod rights;
 mod state;
 mod sync;
 
 pub use address::{InvalidAddress, command_url};
-pub use draft::{DraftEdit, MergeState, SentDraft};
+pub use draft::{Basis, Change, DraftEdit, MergeState, Outgoing};
 pub use message::*;
 pub use outbox::QueuedGoal;
 pub use reduce::reduce;

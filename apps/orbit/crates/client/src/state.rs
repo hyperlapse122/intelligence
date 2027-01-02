@@ -1,5 +1,5 @@
 use crate::{
-    draft::DraftEdit,
+    draft::{DraftEdit, Outgoing},
     outbox::QueuedGoal,
     sync::{Round, Staged},
 };
@@ -90,6 +90,9 @@ pub struct Index {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Unsent {
+    /// The save of the draft that the server has to answer first.
+    pub outgoing: Option<Outgoing>,
+    /// What the person wrote after that.
     pub draft: Option<DraftEdit>,
     pub goals: Vec<QueuedGoal>,
     /// Oldest first. Only [`crate::Event::MergeSeen`] removes them. They are not edits, but they
@@ -130,7 +133,7 @@ impl Default for Held {
 
 impl Unsent {
     pub fn edits(&self) -> usize {
-        self.goals.len() + usize::from(self.draft.is_some())
+        self.goals.len() + usize::from(self.outgoing.is_some() || self.draft.is_some())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -196,13 +199,7 @@ impl Replica {
         let Held::Open(unsent) = &self.unsent else {
             return None;
         };
-        Some(match &unsent.draft {
-            Some(draft) => DraftHead {
-                revision: draft.onto.revision.clone(),
-                text: draft.content().to_owned(),
-            },
-            None => rows.draft.clone(),
-        })
+        Some(unsent.shown(&rows.draft))
     }
 
     /// The rows, unless their lease ended or the clock is before it began.

@@ -200,6 +200,18 @@
       ]
     },
     {
+      "name": "an-answer-before-the-last-confirmation-is-not-shown",
+      "from": "first-sync",
+      "steps": [
+        {
+          "at": 19,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
       "name": "an-answer-from-before-the-end-of-the-lease-is-dropped",
       "from": "first-sync",
       "steps": [

@@ -1,152 +1,280 @@
+//! The shared draft on this device, as at most two texts. [`Outgoing`] is a save that the person
+//! finished. It never changes, and only an answer of the server or a newer draft ends it.
+//! [`DraftEdit`] is what the person wrote after that.
+//!
+//! Every change goes through [`Unsent::replace_draft`]. It compares the texts and merges before and
+//! after, and puts what would be gone into the list of past merges. So a transition cannot forget
+//! to keep something.
+
 use crate::state::{PastMerge, Unsent};
 use orbit_rules::{
-    merge::{self, Conflict, Merge, MergeError, Merged},
+    merge::{self, Conflict, Merge, MergeError, Merged, Notice},
     text::{MAX_DRAFT, fits},
 };
 use orbit_types::{DraftHead, ErrorCode, RequestId, Resolution, Revision, SaveDraft};
 use serde::{Deserialize, Serialize};
 
-/// A change of the shared draft that the server has not accepted.
+/// What the person wrote, and the two texts that it is compared with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DraftEdit {
-    /// What the person started from. It stays until the server accepts.
+pub struct Change {
+    /// What was on screen when the person started.
     pub base: DraftHead,
-    /// `base` is what the editor showed and not a draft of the server. The server cannot repeat
-    /// such a merge, so it gets the finished text.
-    pub is_local_base: bool,
+    pub basis: Basis,
     /// What the person wrote. A text over the limit is kept here and not sent.
     pub text: String,
-    /// The newest draft of the server, which the change is saved on top of.
+    /// What the change goes on top of: the result of the save before it, or else the newest draft
+    /// of the server.
     pub onto: DraftHead,
-    pub merge: MergeState,
-    /// A comparison by lines could silently bring back what another person removed. The person
-    /// chooses between the two complete versions.
-    pub must_ask: bool,
+    /// Together with the revision of `onto` it names the question about this change.
     pub request_id: RequestId,
-    /// The save that was sent and not answered. It is repeated unchanged, because the server may
-    /// have accepted it.
-    pub sent: Option<SentDraft>,
-    pub refused: Option<ErrorCode>,
 }
 
+/// What a comparison with the base can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Basis {
+    /// The base is a draft of the server, which can repeat the comparison.
+    Server,
+    /// Only this device knows the base, so the server gets the finished text.
+    Screen,
+    /// A comparison could silently bring back what another person removed, or a third text was
+    /// open. The person chooses between the two complete versions.
+    Unclear,
+}
+
+/// The text that the person is working on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SentDraft {
+pub struct DraftEdit {
     #[serde(flatten)]
-    pub save: SaveDraft,
-    /// The draft after this save, as the editor showed it.
-    pub result: String,
-    /// An earlier attempt had no answer.
-    pub is_repeated: bool,
+    pub change: Change,
+    pub merge: MergeState,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeState {
-    /// The text already contains the newest draft of the server.
+    /// The text already contains `onto`.
     NotNeeded,
     /// The text is over the limit. The merge waits until the person shortens it.
     TooLong,
     Merged(Merged),
     /// Waits for the person. Nothing is sent.
     Conflicted(Conflict),
-    Resolved {
-        /// What the server needs to get the same result.
-        resolution: Resolution,
-        merged: Merged,
-    },
+}
+
+/// A save that waits for the server: a text that was sent, or a decision from the moment it is
+/// made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Outgoing {
+    #[serde(flatten)]
+    pub change: Change,
+    /// The decision of the person, in words that the server can repeat.
+    pub resolution: Option<Resolution>,
+    /// The draft after this save, as the editor shows it.
+    pub result: Merged,
+    /// How often it was sent without a definite answer. The server may have accepted each of them.
+    pub unanswered: u32,
+    /// Why the server refused it last time. An invalid save is not sent again.
+    pub refused: Option<ErrorCode>,
+}
+
+impl Change {
+    fn past(&self, mine: &str, notices: &[Notice]) -> PastMerge {
+        PastMerge {
+            id: self.request_id.clone(),
+            mine: mine.to_owned(),
+            theirs: self.onto.text.clone(),
+            notices: notices.to_vec(),
+        }
+    }
 }
 
 impl DraftEdit {
+    fn new(change: Change) -> Self {
+        let Change {
+            base, text, onto, ..
+        } = &change;
+        let is_clear = change.basis != Basis::Unclear;
+        let merge = if *text == onto.text {
+            MergeState::NotNeeded
+        } else if !fits(text, MAX_DRAFT) {
+            MergeState::TooLong
+        } else if is_clear && base.text == onto.text {
+            MergeState::NotNeeded
+        } else {
+            match merge::merge(&base.text, text, &onto.text) {
+                Ok(Merge::Merged(merged)) if is_clear => MergeState::Merged(merged),
+                Ok(Merge::Conflicted(conflict)) if is_clear => MergeState::Conflicted(conflict),
+                _ => MergeState::Conflicted(Conflict::whole(&base.text, text, &onto.text)),
+            }
+        };
+        Self { change, merge }
+    }
+
     /// The text for the editor.
     pub fn content(&self) -> &str {
         match &self.merge {
-            MergeState::Merged(merged) | MergeState::Resolved { merged, .. } => &merged.text,
-            MergeState::NotNeeded | MergeState::TooLong | MergeState::Conflicted(_) => &self.text,
+            MergeState::Merged(merged) => &merged.text,
+            MergeState::NotNeeded | MergeState::TooLong | MergeState::Conflicted(_) => {
+                &self.change.text
+            }
         }
     }
 
-    /// The server already has this text. A decision is still sent, so that the server can keep
-    /// both versions.
-    fn is_settled(&self) -> bool {
-        self.sent.is_none()
-            && !matches!(self.merge, MergeState::Resolved { .. })
-            && self.content() == self.onto.text
-    }
-
-    /// Later changes build on the merged text and on the head that it contains. Returns the merge
-    /// that this ends, which the person may not have seen.
-    #[must_use]
-    fn build_on_merge(&mut self) -> Option<PastMerge> {
-        let (merged, is_decision) = match &self.merge {
-            MergeState::Merged(merged) => (merged.clone(), false),
-            MergeState::Resolved { merged, .. } => (merged.clone(), true),
-            MergeState::NotNeeded | MergeState::TooLong | MergeState::Conflicted(_) => return None,
-        };
-        self.restart(self.onto.clone());
-        self.merge = MergeState::NotNeeded;
-        let mine = std::mem::replace(&mut self.text, merged.text);
-        (is_decision || !merged.notices.is_empty()).then(|| PastMerge {
-            id: self.request_id.clone(),
-            mine,
-            theirs: self.onto.text.clone(),
-            notices: merged.notices,
-        })
-    }
-
-    fn restart(&mut self, base: DraftHead) {
-        self.base = base;
-        self.is_local_base = false;
-        self.must_ask = false;
-    }
-
-    /// Compares the text with the newest head, after one of them changed.
-    fn compare(&mut self) {
-        self.merge = if self.text == self.onto.text {
-            self.restart(self.onto.clone());
-            MergeState::NotNeeded
-        } else if !fits(&self.text, MAX_DRAFT) {
-            MergeState::TooLong
-        } else if !self.is_local_base && self.base.revision == self.onto.revision {
-            MergeState::NotNeeded
-        } else {
-            let (base, mine, theirs) = (&self.base.text, &self.text, &self.onto.text);
-            match merge::merge(base, mine, theirs) {
-                Ok(Merge::Merged(merged)) if !self.must_ask => MergeState::Merged(merged),
-                Ok(Merge::Conflicted(conflict)) if !self.must_ask => {
-                    MergeState::Conflicted(conflict)
-                }
-                _ => MergeState::Conflicted(Conflict::whole(base, mine, theirs)),
-            }
-        };
-    }
-
-    fn save(&self) -> Option<SaveDraft> {
-        // The server refuses the same text again.
-        if self.refused == Some(ErrorCode::Invalid) {
-            return None;
+    fn notices(&self) -> &[Notice] {
+        match &self.merge {
+            MergeState::Merged(merged) => &merged.notices,
+            MergeState::NotNeeded | MergeState::TooLong | MergeState::Conflicted(_) => &[],
         }
-        let resolution = match &self.merge {
-            MergeState::TooLong | MergeState::Conflicted(_) => return None,
-            MergeState::Resolved { resolution, .. } => Some(resolution.clone()),
-            MergeState::Merged(merged) if self.is_local_base => {
-                Some(Resolution::Text(merged.text.clone()))
-            }
-            MergeState::NotNeeded | MergeState::Merged(_) => None,
-        };
-        Some(SaveDraft {
-            request_id: self.request_id.clone(),
-            expected: self.onto.revision.clone(),
-            base: self.base.revision.clone(),
-            text: self.text.clone(),
-            resolution,
-        })
+    }
+
+    /// Whether the editor shows a text that contains `onto`.
+    fn is_on_top(&self) -> bool {
+        matches!(self.merge, MergeState::Merged(_))
+            || self.change.base.text == self.change.onto.text
     }
 }
 
-/// The draft and the list of past merges change together, so that no merge ends unlisted.
+impl Outgoing {
+    /// It only depends on what never changes, so a repeated save is the same.
+    fn save(&self) -> SaveDraft {
+        let Change {
+            base,
+            basis,
+            text,
+            onto,
+            request_id,
+        } = &self.change;
+        let finished = || Resolution::Text(self.result.text.clone());
+        SaveDraft {
+            request_id: request_id.clone(),
+            expected: onto.revision.clone(),
+            base: base.revision.clone(),
+            text: text.clone(),
+            resolution: self
+                .resolution
+                .clone()
+                .or_else(|| (*basis == Basis::Screen).then(finished)),
+        }
+    }
+
+    /// The draft that a later change is based on.
+    fn head(&self) -> DraftHead {
+        DraftHead {
+            revision: self.change.onto.revision.clone(),
+            text: self.result.text.clone(),
+        }
+    }
+}
+
 impl Unsent {
-    /// The person changed `shown` to `text`. What was on screen can be older than `head` and than
-    /// the merged text, and then the newer changes must not look as if the person removed them.
+    /// What the editor shows.
+    pub(crate) fn shown(&self, head: &DraftHead) -> DraftHead {
+        match &self.draft {
+            Some(draft) => DraftHead {
+                revision: draft.change.onto.revision.clone(),
+                text: draft.content().to_owned(),
+            },
+            None => self.target(head),
+        }
+    }
+
+    fn target(&self, head: &DraftHead) -> DraftHead {
+        self.outgoing
+            .as_ref()
+            .map_or_else(|| head.clone(), Outgoing::head)
+    }
+
+    /// Replaces both texts. `known` is the text that the server accepted or that the person just
+    /// replaced with their own hands.
+    fn replace_draft(
+        &mut self,
+        outgoing: Option<Outgoing>,
+        draft: Option<DraftEdit>,
+        known: Option<&str>,
+    ) {
+        let outgoing = std::mem::replace(&mut self.outgoing, outgoing);
+        let draft = std::mem::replace(&mut self.draft, draft);
+        self.list_what_is_gone(outgoing, draft, known);
+        // Nothing is left to send when the text below already says the same.
+        let is_settled = |draft: &mut DraftEdit| draft.content() == draft.change.onto.text;
+        if let Some(draft) = self.draft.take_if(is_settled) {
+            let known = draft.change.onto.text.clone();
+            self.list_what_is_gone(None, Some(draft), Some(&known));
+        }
+    }
+
+    fn list_what_is_gone(
+        &mut self,
+        outgoing: Option<Outgoing>,
+        draft: Option<DraftEdit>,
+        known: Option<&str>,
+    ) {
+        // The person saw this text and changed it.
+        let replaced = draft.as_ref().map(|draft| draft.change.base.text.as_str());
+        let is_gone =
+            |text: &str| known != Some(text) && replaced != Some(text) && !self.holds(text);
+        let sent = self.outgoing.as_ref().map(|save| &save.change.request_id);
+        let mut gone = Vec::new();
+        if let Some(Outgoing {
+            change,
+            resolution,
+            result,
+            ..
+        }) = outgoing.filter(|save| sent != Some(&save.change.request_id))
+        {
+            let is_decision = resolution.is_some();
+            let is_merge = !result.notices.is_empty() && !self.shows_merge_with(&change.onto);
+            if is_decision || is_merge || is_gone(&change.text) {
+                gone.push(change.past(&change.text, &result.notices));
+            }
+            if is_decision && is_gone(&result.text) {
+                gone.push(change.past(&result.text, &[]));
+            }
+        }
+        if let Some(draft) = draft.as_ref()
+            && sent != Some(&draft.change.request_id)
+        {
+            let notices = draft.notices();
+            let is_merge = !notices.is_empty() && !self.shows_merge_with(&draft.change.onto);
+            if is_merge || is_gone(&draft.change.text) {
+                gone.push(draft.change.past(&draft.change.text, notices));
+            }
+        }
+        self.merges.extend(gone);
+    }
+
+    fn holds(&self, text: &str) -> bool {
+        let in_outgoing = |save: &Outgoing| save.change.text == text || save.result.text == text;
+        let in_draft = |draft: &DraftEdit| {
+            [&draft.change.text, &draft.change.onto.text]
+                .into_iter()
+                .any(|own| own == text)
+        };
+        self.outgoing.as_ref().is_some_and(in_outgoing) || self.draft.as_ref().is_some_and(in_draft)
+    }
+
+    /// The same text is still merged, and the merge will be listed when it ends.
+    fn shows_merge_with(&self, onto: &DraftHead) -> bool {
+        let draft = self.draft.as_ref();
+        draft.is_some_and(|draft| draft.change.onto == *onto && !draft.notices().is_empty())
+    }
+
+    /// The base for the next text of an editor that showed the content of `draft`.
+    fn next_base(&self, draft: &DraftEdit) -> (DraftHead, Basis) {
+        if !matches!(draft.merge, MergeState::Merged(_)) {
+            return (draft.change.base.clone(), draft.change.basis);
+        }
+        let basis = if self.outgoing.is_some() {
+            Basis::Screen
+        } else {
+            Basis::Server
+        };
+        (draft.change.onto.clone(), basis)
+    }
+
+    /// The person changed `shown` to `text`. What was on screen can be older than the newest texts,
+    /// and then the newer changes must not look as if the person removed them.
     pub(crate) fn edit_draft(
         &mut self,
         head: &DraftHead,
@@ -154,196 +282,282 @@ impl Unsent {
         text: String,
         id: RequestId,
     ) {
-        match &mut self.draft {
-            None => {
-                let is_local_base = shown.text != head.text;
-                self.draft = Some(DraftEdit {
-                    base: if is_local_base { shown } else { head.clone() },
-                    is_local_base,
-                    text,
-                    onto: head.clone(),
-                    merge: MergeState::NotNeeded,
-                    must_ask: false,
-                    request_id: id,
-                    sent: None,
-                    refused: None,
-                });
-            }
-            Some(draft) if draft.content() == text => return,
-            Some(draft) => {
-                if draft.content() == shown.text {
-                    self.merges.extend(draft.build_on_merge());
-                    draft.text = text;
-                } else if draft.text == shown.text {
-                    // The merge was not on screen yet, so it is made again with the new text.
-                    // Without a change of the person the new one lists nothing, so the earlier one,
-                    // which may be on its way to the server, stays listed.
-                    if text == draft.base.text {
-                        self.merges.extend(draft.clone().build_on_merge());
-                    }
-                    draft.text = text;
-                } else {
-                    self.merges.extend(draft.build_on_merge());
-                    let earlier = draft.text.clone();
-                    if let Ok(Merge::Merged(merged)) = merge::merge(&shown.text, &text, &earlier) {
-                        self.merges.push(PastMerge {
-                            id: id.clone(),
-                            mine: text,
-                            theirs: earlier,
-                            notices: merged.notices,
-                        });
-                        draft.text = merged.text;
-                    } else {
-                        // Three texts are open. The earlier one goes to the list, and the person
-                        // chooses between the new one and the server's.
-                        self.merges.push(PastMerge {
-                            id: id.clone(),
-                            mine: earlier,
-                            theirs: draft.onto.text.clone(),
-                            notices: Vec::new(),
-                        });
-                        draft.base = shown;
-                        draft.is_local_base = true;
-                        draft.must_ask = true;
-                        draft.text = text;
-                    }
-                }
-                draft.request_id = id;
-                draft.refused = None;
-            }
+        if shown.text == text {
+            return;
         }
-        self.compare_draft();
+        let known = shown.text.clone();
+        let onto = self.target(head);
+        let edit = |base, basis, text| {
+            DraftEdit::new(Change {
+                base,
+                basis,
+                text,
+                onto: onto.clone(),
+                request_id: id.clone(),
+            })
+        };
+        let next = match &self.draft {
+            None if self.outgoing.is_none() && shown.text == head.text => {
+                edit(head.clone(), Basis::Server, text)
+            }
+            None => edit(shown, Basis::Screen, text),
+            Some(draft) if draft.content() == text => return,
+            Some(draft) if draft.content() == shown.text => {
+                let (base, basis) = self.next_base(draft);
+                edit(base, basis, text)
+            }
+            // The merge was not on screen yet, so it is made again with the new text.
+            Some(draft) if draft.change.text == shown.text => {
+                edit(draft.change.base.clone(), draft.change.basis, text)
+            }
+            // Another editor changed something else meanwhile.
+            Some(draft) => {
+                let joined = DraftEdit::new(Change {
+                    base: shown.clone(),
+                    basis: Basis::Screen,
+                    text: text.clone(),
+                    onto: DraftHead {
+                        revision: onto.revision.clone(),
+                        text: draft.content().to_owned(),
+                    },
+                    request_id: id.clone(),
+                });
+                if let MergeState::Merged(Merged { text, .. }) = &joined.merge {
+                    let (base, basis) = self.next_base(draft);
+                    let next = edit(base, basis, text.clone());
+                    self.replace_draft(self.outgoing.clone(), Some(joined), Some(&known));
+                    next
+                } else {
+                    // Three texts are open. The earlier one goes to the list.
+                    edit(shown, Basis::Unclear, text)
+                }
+            }
+        };
+        self.replace_draft(self.outgoing.clone(), Some(next), Some(&known));
+        let is_invalid = |save: &Outgoing| save.refused == Some(ErrorCode::Invalid);
+        if self.draft.is_some() && self.outgoing.as_ref().is_some_and(is_invalid) {
+            self.reopen_draft(head, id);
+        }
     }
 
-    /// The server's draft is now `head`.
-    pub(crate) fn rebase_draft(&mut self, head: &DraftHead, id: &RequestId) {
-        let Some(draft) = &mut self.draft else {
+    /// The newest draft of the server is now `head`.
+    pub(crate) fn rebase_draft(&mut self, head: &DraftHead, id: RequestId) {
+        if let Some(save) = &self.outgoing {
+            // A save that the server certainly does not have would be a conflict now. An invalid one
+            // waits for the person, whatever the others write.
+            let can_wait = save.unanswered > 0 || save.refused == Some(ErrorCode::Invalid);
+            if !can_wait && save.change.onto.revision != head.revision {
+                self.reopen_draft(head, id);
+            }
+        } else if let Some(draft) = &self.draft
+            && draft.change.onto.revision != head.revision
+        {
+            let next = DraftEdit::new(Change {
+                onto: head.clone(),
+                request_id: id,
+                ..draft.change.clone()
+            });
+            self.replace_draft(None, Some(next), None);
+        }
+    }
+
+    /// The outgoing save ended and the server does not have it, as far as anybody knows. What it
+    /// contains goes back into the text that the person works on.
+    fn reopen_draft(&mut self, head: &DraftHead, id: RequestId) {
+        let Some(save) = &self.outgoing else {
             return;
         };
-        if draft.sent.is_some() || draft.onto.revision == head.revision {
-            return;
-        }
-        if matches!(draft.merge, MergeState::Resolved { .. }) {
-            self.merges.extend(draft.build_on_merge());
-        }
-        draft.onto = head.clone();
-        draft.request_id = id.clone();
-        draft.refused = None;
-        self.compare_draft();
+        // An earlier attempt may have been accepted, and then somebody changed that draft.
+        let is_unclear = save.unanswered > 0;
+        let on_result = |text: &str| Change {
+            base: save.change.onto.clone(),
+            basis: if is_unclear {
+                Basis::Unclear
+            } else {
+                Basis::Server
+            },
+            text: text.to_owned(),
+            onto: head.clone(),
+            request_id: id.clone(),
+        };
+        let next = match &self.draft {
+            None if save.resolution.is_none() && !is_unclear => Change {
+                onto: head.clone(),
+                request_id: if head.revision == save.change.onto.revision {
+                    save.change.request_id.clone()
+                } else {
+                    id
+                },
+                ..save.change.clone()
+            },
+            None => on_result(&save.result.text),
+            Some(draft) if draft.is_on_top() => on_result(draft.content()),
+            // Three texts are open. The saved one goes to the list.
+            Some(draft) => Change {
+                basis: Basis::Unclear,
+                onto: head.clone(),
+                request_id: id,
+                ..draft.change.clone()
+            },
+        };
+        self.replace_draft(None, Some(DraftEdit::new(next)), None);
     }
 
-    /// Returns `false` when there is no open question about this head.
+    /// Answers the question with the id `question` about `head`. Returns `false` when that question
+    /// is not open any more.
     pub(crate) fn resolve_draft(
         &mut self,
+        question: &RequestId,
         head: &Revision,
         resolution: Resolution,
         id: RequestId,
     ) -> Result<bool, MergeError> {
-        let Some(draft) = &mut self.draft else {
+        let Some(draft) = &self.draft else {
             return Ok(false);
         };
         let MergeState::Conflicted(conflict) = &draft.merge else {
             return Ok(false);
         };
-        if draft.onto.revision != *head {
+        let Change {
+            basis, text, onto, ..
+        } = &draft.change;
+        if draft.change.request_id != *question || onto.revision != *head {
             return Ok(false);
         }
-        let (mine, theirs) = (&draft.text, &draft.onto.text);
-        let merged = merge::resolve(Some(conflict), mine, theirs, &resolution)?;
+        let result = merge::resolve(Some(conflict), text, &onto.text, &resolution)?;
+        if self.outgoing.is_some() {
+            // The other text is this device's own and is on its way. So the answer is a change of
+            // it, and both texts go to the list.
+            let next = DraftEdit::new(Change {
+                base: onto.clone(),
+                basis: Basis::Screen,
+                text: result.text.clone(),
+                onto: onto.clone(),
+                request_id: id,
+            });
+            let answered = DraftEdit {
+                change: draft.change.clone(),
+                merge: MergeState::Merged(result),
+            };
+            self.replace_draft(self.outgoing.clone(), Some(answered), None);
+            self.replace_draft(self.outgoing.clone(), Some(next), None);
+            return Ok(true);
+        }
         let resolution = match resolution {
             // The server does not know the choices of this client's own question.
-            Resolution::Picks(_) if draft.is_local_base || draft.must_ask => {
-                if merged.text == *mine {
+            Resolution::Picks(_) if *basis != Basis::Server => {
+                if result.text == *text {
                     Resolution::Mine
-                } else if merged.text == *theirs {
+                } else if result.text == onto.text {
                     Resolution::Theirs
                 } else {
-                    Resolution::Text(merged.text.clone())
+                    Resolution::Text(result.text.clone())
                 }
             }
             resolution => resolution,
         };
-        draft.merge = MergeState::Resolved { resolution, merged };
-        draft.request_id = id;
-        draft.refused = None;
+        let save = Outgoing {
+            change: Change {
+                request_id: id,
+                ..draft.change.clone()
+            },
+            resolution: Some(resolution),
+            result,
+            unanswered: 0,
+            refused: None,
+        };
+        self.replace_draft(Some(save), None, None);
         Ok(true)
     }
 
-    /// The save to send now, and whether it is a new one that has to be stored first.
+    /// The save to send now, and whether it has to be stored first.
     pub(crate) fn send_draft(&mut self) -> Option<(SaveDraft, bool)> {
-        let draft = self.draft.as_mut()?;
-        if let Some(sent) = &mut draft.sent {
-            sent.is_repeated = true;
-            return Some((sent.save.clone(), false));
+        if self.outgoing.is_none() {
+            let draft = self.draft.as_ref()?;
+            let result = match &draft.merge {
+                MergeState::NotNeeded => Merged {
+                    text: draft.change.text.clone(),
+                    notices: Vec::new(),
+                },
+                MergeState::Merged(merged) => merged.clone(),
+                MergeState::TooLong | MergeState::Conflicted(_) => return None,
+            };
+            let save = Outgoing {
+                change: draft.change.clone(),
+                resolution: None,
+                result,
+                unanswered: 0,
+                refused: None,
+            };
+            self.replace_draft(Some(save), None, None);
         }
-        let save = draft.save()?;
-        draft.sent = Some(SentDraft {
-            save: save.clone(),
-            result: draft.content().to_owned(),
-            is_repeated: false,
-        });
-        Some((save, true))
+        let save = self.outgoing.as_mut()?;
+        if save.refused == Some(ErrorCode::Invalid) {
+            return None;
+        }
+        let is_first = save.unanswered == 0;
+        save.unanswered += 1;
+        Some((save.save(), is_first))
+    }
+
+    /// The save that an answer of the server is about. A decision that was made after the person
+    /// discarded that save was not sent yet.
+    pub(crate) fn sent_draft(&self) -> Option<&Outgoing> {
+        self.outgoing.as_ref().filter(|save| save.unanswered > 0)
     }
 
     /// The server accepted the save that was sent and made `head`. The newest draft is `newest`.
-    pub(crate) fn draft_saved(&mut self, head: DraftHead, newest: &DraftHead, id: &RequestId) {
-        let Some(draft) = &mut self.draft else {
-            return;
-        };
-        let Some(sent) = draft.sent.take() else {
-            return;
-        };
-        self.merges.extend(draft.build_on_merge());
-        if draft.request_id == sent.save.request_id {
-            self.draft = None;
+    pub(crate) fn draft_saved(&mut self, head: DraftHead, newest: &DraftHead) {
+        if self.sent_draft().is_none() {
             return;
         }
-        // The person typed on, either from the saved text or from what they had written for it.
-        if !(draft.is_local_base && draft.must_ask) {
-            let is_on_result = !draft.is_local_base && draft.base.revision == sent.save.expected;
-            let text = if is_on_result {
-                sent.result
-            } else {
-                sent.save.text
-            };
-            let is_local_base = text != head.text;
-            let revision = head.revision.clone();
-            draft.restart(DraftHead { revision, text });
-            draft.is_local_base = is_local_base;
-        }
-        draft.onto = head;
-        self.compare_draft();
-        self.rebase_draft(newest, id);
+        let next = self.draft.as_ref().map(|draft| {
+            let (base, basis) = self.next_base(draft);
+            DraftEdit::new(Change {
+                basis: if basis == Basis::Unclear {
+                    Basis::Unclear
+                } else if base.text == head.text {
+                    Basis::Server
+                } else {
+                    Basis::Screen
+                },
+                base: DraftHead {
+                    revision: head.revision.clone(),
+                    text: base.text,
+                },
+                text: draft.content().to_owned(),
+                onto: newest.clone(),
+                request_id: draft.change.request_id.clone(),
+            })
+        });
+        self.replace_draft(None, next, Some(&head.text));
     }
 
     /// The server definitely refused the save that was sent. `newest` is the newest known draft.
-    pub(crate) fn draft_refused(&mut self, code: ErrorCode, newest: &DraftHead, id: &RequestId) {
-        let Some(draft) = &mut self.draft else {
+    pub(crate) fn draft_refused(
+        &mut self,
+        code: ErrorCode,
+        newest: Option<&DraftHead>,
+        id: RequestId,
+    ) {
+        let Some(save) = self.outgoing.as_mut().filter(|save| save.unanswered > 0) else {
             return;
         };
-        let Some(sent) = draft.sent.take() else {
-            return;
-        };
-        if sent.is_repeated {
-            // An earlier attempt may have been accepted, and then somebody changed that draft.
-            self.merges.extend(draft.build_on_merge());
-            draft.must_ask = true;
-        }
-        if code == ErrorCode::Conflict {
-            self.rebase_draft(newest, id);
-        } else {
-            draft.refused = Some(code);
+        save.unanswered -= 1;
+        save.refused = Some(code);
+        // The person already has a later text, which an invalid one must not hold back.
+        let is_over =
+            code == ErrorCode::Conflict || (code == ErrorCode::Invalid && self.draft.is_some());
+        if is_over {
+            let newest = newest.unwrap_or(&save.change.onto).clone();
+            self.reopen_draft(&newest, id);
         }
     }
 
-    fn compare_draft(&mut self) {
-        if let Some(draft) = &mut self.draft {
-            draft.compare();
-            if draft.is_settled() {
-                self.merges.extend(draft.build_on_merge());
-                self.draft = None;
-            }
-        }
+    /// The person gives up everything that the server does not have.
+    pub(crate) fn discard_draft(&mut self) {
+        self.outgoing = None;
+        self.draft = None;
     }
 
     /// The person has seen the merges up to `last`.

@@ -1486,13 +1486,25 @@
       ]
     },
     {
+      "name": "search-results-leave-with-the-account",
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": "signed_out",
+          "effects": [{"hide_answers": {"space": "personal"}}, {"erase": {"target": "account", "lost_edits": 0}}],
+          "state": {"account": null}
+        }
+      ]
+    },
+    {
       "name": "an-answer-to-an-earlier-account-is-dropped",
       "from": "index",
       "steps": [
         {
           "at": 40,
           "event": {"signed_in": {"person": "p2"}},
-          "effects": [{"erase": {"target": "account", "lost_edits": 0}}]
+          "effects": [{"hide_answers": {"space": "personal"}}, {"erase": {"target": "account", "lost_edits": 0}}]
         },
         {
           "at": 50,
