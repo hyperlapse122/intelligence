@@ -1,9 +1,19 @@
-"""Check project entrypoints and the deployment-only boundary from a source tree."""
+"""Check that every local path in build files and documents names a tracked file.
 
-from pathlib import Path
+Reads Dockerfiles, their ignore files, Compose files, CI workflows, the XcodeGen
+project, Gradle files, package.json scripts and Markdown links.
+"""
 
-root = Path(__file__).resolve().parents[1]
-required = (
+import json
+import re
+import subprocess
+import sys
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+from posixpath import normpath
+from urllib.parse import unquote
+
+REQUIRED = (
     "apps/cloud/package.json",
     "apps/apple/project.yml",
     "apps/apple/Widget/OrbitWidget.swift",
@@ -22,25 +32,178 @@ required = (
     "packages/IntelligenceApple/Package.swift",
     "deploy/sources/install.sh",
 )
-errors = [
-    f"Missing project file {name}" for name in required if not (root / name).is_file()
-]
-for path in (root / "deploy").rglob("*"):
-    if not path.is_file():
-        continue
-    if path.name == "Dockerfile" or path.suffix in {
-        ".md",
-        ".yaml",
-        ".yml",
-        ".Dockerfile",
-        ".dockerignore",
-        ".service",
-        ".timer",
-        ".sh",
-    }:
-        continue
-    errors.append(
-        f"Move application files out of deployment assets: {path.relative_to(root)}"
+DEPLOYMENT_SUFFIXES = {
+    ".md",
+    ".yaml",
+    ".yml",
+    ".Dockerfile",
+    ".dockerignore",
+    ".service",
+    ".timer",
+    ".sh",
+}
+SCRIPT_FILE = re.compile(r"[\w.*-]+\.(?:py|sh|m?[jt]s|toml|sln|csproj|txt|json|ya?ml)")
+LOCAL_PATH = re.compile(r"[\w.*-]+(?:/[\w.*-]+)+/?")
+
+
+def command_paths(script: str, directory: str):
+    """Yield (directory, path) for each local path in shell commands."""
+    for command in re.split(r"&&|\|\||[;|\n]", script.replace("\\\n", " ")):
+        words = [word.strip("\"'") for word in command.split()]
+        if words[:1] == ["cd"] and len(words) == 2:
+            yield directory, words[1]
+            directory = normpath(f"{directory}/{words[1]}")
+            continue
+        # `unittest discover -s scripts -p test_x.py` names a file in scripts.
+        start = "."
+        if "discover" in words and "-s" in words:
+            start = words[words.index("-s") + 1]
+            yield directory, start
+        for before, word in zip(["", *words], words):
+            if before == "--out-dir":
+                continue
+            if LOCAL_PATH.fullmatch(word):
+                yield directory, word
+            elif SCRIPT_FILE.fullmatch(word):
+                yield directory, f"{start}/{word}"
+
+
+def workflow_paths(text: str):
+    for step in re.split(r"(?m)^(?= *- )", text):
+        step = re.sub(r"^( *)- ", r"\1  ", step)
+        for action in re.findall(r"uses: *(\./\S+)", step):
+            yield ".", action
+        directory = "."
+        if place := re.search(r"working-directory: *(\S+)", step):
+            directory = place[1]
+            yield ".", directory
+        if run := re.search(r"(?m)^( *)run: *(.*)\n?((?:\1 +.*\n?|\s*\n)*)", step):
+            block = run[2] in {"|", "|-", ">", ">-"}
+            yield from command_paths(run[3] if block else run[2], directory)
+
+
+def xcodegen_paths(text: str):
+    parents: list[tuple[int, str]] = []
+    for line in text.splitlines():
+        match = re.match(r"( *(?:- )*)(?:(\w+):)? *(.*)$", line)
+        indent, key, value = len(match[1]), match[2], match[3].strip("\"'")
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        parent = parents[-1][1] if parents else ""
+        if key:
+            parents.append((indent, key))
+        if key == "sources" and value:
+            yield from (item.strip(" \"'") for item in value.strip("[]").split(","))
+        elif key is None and value and parent == "sources":
+            yield value
+        # XcodeGen writes the files named under info and entitlements.
+        elif key == "path" and parent not in {"info", "entitlements"}:
+            yield value
+
+
+def gradle_paths(text: str):
+    calls = r"\b(?:file|files|fileTree|srcDirs?|from|includeBuild)\(([^()]*)\)"
+    for arguments in re.findall(calls, text):
+        yield from re.findall(r'"([^"$]+)"', arguments)
+    for arguments in re.findall(r"\binclude\(([^()]*)\)", text):
+        for project in re.findall(r'"([^"$]+)"', arguments):
+            yield project.strip(":").replace(":", "/")
+
+
+def dockerfile_paths(text: str):
+    for line in text.replace("\\\n", " ").splitlines():
+        words = line.split()
+        if words[:1] in (["COPY"], ["ADD"]) and "--from=" not in line:
+            yield from (word for word in words[1:-1] if not word.startswith("--"))
+
+
+def markdown_paths(text: str):
+    text = re.sub(r"(?ms)^ *(```|~~~).*?^ *\1", "", text)
+    text = re.sub(r"`[^`\n]*`", "", text)
+    links = re.findall(r"\]\(\s*<?([^)\s>]+)", text)
+    links += re.findall(r"(?m)^ {0,3}\[[^\]]+\]: *<?([^\s>]+)", text)
+    for link in links:
+        path = unquote(re.split(r"[#?]", link)[0])
+        if path and not re.match(r"[a-zA-Z][\w+.-]*:|//", link):
+            yield path
+
+
+def paths_in(name: str, text: str):
+    """Yield (directory, path) for each local path in a file."""
+    file = PurePosixPath(name)
+    here = str(file.parent)
+    if file.name.endswith("Dockerfile"):
+        # Both images are built from the repository root.
+        return [(".", path) for path in dockerfile_paths(text)]
+    if file.name.endswith(".dockerignore"):
+        return [(".", line[1:]) for line in text.split() if line.startswith("!")]
+    if re.fullmatch(r"(?:docker-)?compose\.ya?ml", file.name):
+        found = []
+        for context, dockerfile in re.findall(
+            r"context: *(\S+)\n *dockerfile: *(\S+)", text
+        ):
+            found += [(here, context), (normpath(f"{here}/{context}"), dockerfile)]
+        return found
+    if file.match(".github/workflows/*"):
+        return list(workflow_paths(text))
+    if file.name == "project.yml":
+        return [(here, path) for path in xcodegen_paths(text)]
+    if file.name.endswith((".gradle.kts", ".gradle")):
+        return [(here, path) for path in gradle_paths(text)]
+    if file.name == "package.json":
+        scripts = json.loads(text).get("scripts", {}).values()
+        return [pair for script in scripts for pair in command_paths(script, here)]
+    if file.suffix == ".md":
+        return [
+            (".", path.lstrip("/")) if path.startswith("/") else (here, path)
+            for path in markdown_paths(text)
+        ]
+    return []
+
+
+def main() -> None:
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parents[1])
+    listing = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"], check=True, stdout=subprocess.PIPE
     )
-if errors:
-    raise SystemExit("\n".join(errors))
+    files = {
+        name
+        for name in listing.stdout.decode().split("\0")
+        if name and (root / name).is_file()
+    }
+    known = files | {
+        str(parent) for name in files for parent in PurePosixPath(name).parents
+    }
+
+    errors = [f"Missing project file {name}" for name in REQUIRED if name not in files]
+    for name in sorted(files):
+        file = PurePosixPath(name)
+        if (
+            file.parts[0] == "deploy"
+            and file.name != "Dockerfile"
+            and file.suffix not in DEPLOYMENT_SUFFIXES
+        ):
+            errors.append(f"Move application files out of deployment assets: {name}")
+        if file.suffix not in {
+            ".md",
+            ".yml",
+            ".yaml",
+            ".json",
+            ".kts",
+            ".gradle",
+            ".dockerignore",
+            ".Dockerfile",
+        } and not file.name.endswith("Dockerfile"):
+            continue
+        for directory, path in paths_in(name, (root / name).read_text("utf-8")):
+            target = normpath(f"{directory}/{path}")
+            if target not in known and not (
+                "*" in target and any(fnmatchcase(item, target) for item in files)
+            ):
+                errors.append(f"{name}: {path} does not exist")
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
+if __name__ == "__main__":
+    main()

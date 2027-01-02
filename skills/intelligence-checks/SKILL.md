@@ -6,7 +6,11 @@ description: Choose and run local checks for Intelligence changes spanning Rust 
 From the repository root, map every changed path to its owner in
 `docs/orbit-architecture.md`. Include both sides of a changed contract.
 
-- For entrypoint moves or changes under `deploy/`, run `python3 scripts/check-layout.py`.
+- For moved files, build files, CI workflows, Markdown links or changes under
+  `deploy/`, run `python3 scripts/check-layout.py`. It reads tracked files, so
+  `git add` new files first.
+- For a behavior listed in `apps/orbit/tests/behaviors.tsv`, run
+  `python3 scripts/check_ledger.py --base origin/main`.
 - For Rust, read the affected Cargo.toml and run `cargo test --locked -p <package>`.
   For workspace-wide changes, follow “Check a change” in the root README.md.
   Set up the reader environment described there before running live tests.
