@@ -25,7 +25,19 @@ import CryptoKit
         corrupt[corrupt.count - 1] ^= 1
         try corrupt.write(to:s.location(nil))
         do { _ = try s.read(nil); fatalError("Accepted changed ciphertext") } catch CryptoKitError.authenticationFailure {}
-        let fixture: Object = ["validated":100.0]
+        let limits: Object = ["offline_seconds":86400,"events":2]
+        let fixture: Object = ["validated":100.0,"limits":limits]
+        precondition(!Offline.valid(["validated":100.0,"limits":["offline_seconds":0]],now:100))
+        precondition(!Offline.valid(["validated":100.0,"limits":["offline_seconds":60]],now:160))
+        precondition(Offline.events(fixture) == 2)
+        var editing = Draft(revision:"r",text:"base")
+        editing.edit("first")
+        editing.edit("second")
+        precondition(editing.payload["base_draft"] as? String == "base")
+        try editing.accept(["revision":"merged","draft":"both"])
+        precondition(editing.text == "both" && editing.request == nil)
+        editing.edit("third")
+        precondition(editing.base == "both")
         precondition(Offline.valid(fixture,now:86499.99))
         precondition(!Offline.valid(fixture,now:86500) && !Offline.valid(fixture,now:99))
         precondition(!Offline.readable(["features":["goals"]]))
@@ -46,40 +58,35 @@ import CryptoKit
         precondition((Offline.display(next)["goals"] as? [Object])?.count == 1)
         let reset = try Offline.merge(next,["cursor":"c3","reset":true,"upserts":[row],"deleted":[]])
         precondition((Offline.display(reset)["goals"] as? [Object])?.isEmpty == true)
-        let doc: Object = ["id":"1","title":"서울","text":"Synthetic private document","source":"fixture"]
-        var pages = Pages(stamp:"old")
-        let first = try pages.accept(["stamp":"s","documents":[doc],"next":1])
-        precondition(!first)
-        do { _ = try pages.accept(["stamp":"changed","documents":[],"next":NSNull()]); fatalError("mixed stamps") }
-        catch Problem.conflict {}
-        let last = try pages.accept(["stamp":"s","documents":[],"next":NSNull()])
-        precondition(last && Offline.search(pages.docs,"서울 SYNTHETIC").contains("private"))
-        try s.saveJSON(["stamp":"s","documents":pages.docs],"a","corpus")
+        let doc: Object = ["id":"1","title":"서울","text":"Synthetic private document","source":"fixture","vector":[1.0,0.0]]
+        let other: Object = ["id":"2","title":"related","text":"near","source":"fixture","vector":[0.9,0.1]]
+        let far: Object = ["id":"3","title":"irrelevant","text":"opposite","source":"fixture","vector":[-1.0,0.0]]
+        let result = Offline.search([far,other,doc],"서울 SYNTHETIC")
+        precondition(result.hasPrefix("서울") && result.contains("related") && !result.contains("irrelevant"))
+        try await s.refreshCorpus("a",limits:limits,invalidate:{}) { cursor in
+            precondition(cursor.isEmpty)
+            return ["reset":true,"cursor":"one","upserts":[doc,other],"deleted":[]]
+        }
         let bytes = try Data(contentsOf:s.file("a","corpus"))
         precondition(bytes.range(of:Data("Synthetic private document".utf8)) == nil)
-        let stale = try s.loadJSON("a","corpus")
-        precondition(!Offline.valid(stale))
-        try await s.refreshCorpus("a",invalidate:{ fatalError("unchanged") }) { stamp,offset in
-            precondition(stamp == "s" && offset == 0)
-            return ["stamp":"s","unchanged":true]
+        try await s.refreshCorpus("a",limits:limits,invalidate:{}) { cursor in
+            precondition(cursor == "one")
+            return ["reset":false,"cursor":"two","upserts":[far],"deleted":["2"]]
         }
-        let renewed = try s.loadJSON("a","corpus")
-        precondition(Offline.valid(renewed) && (renewed["documents"] as? [Object])?.count == 1)
+        let cached = try s.loadJSON("a","corpus")
+        let docs = cached["byID"] as? [String:Object] ?? [:]
+        precondition(Offline.valid(cached) && Set(docs.keys) == ["1","3"] && cached["cursor"] as? String == "two")
         do {
-            try await s.refreshCorpus("a",invalidate:{}) { stamp,offset in
-                if offset == 0 { return ["stamp":"new","documents":[doc],"next":1] }
-                precondition(stamp == "new" && !FileManager.default.fileExists(atPath:s.file("a","corpus").path))
-                throw URLError(.notConnectedToInternet)
+            try await s.refreshCorpus("a",limits:limits,invalidate:{}) { _ in
+                ["reset":true,"cursor":"broken","upserts":[["id":"missing-vector"]],"deleted":[]]
             }
-            fatalError("expected interruption")
-        } catch is URLError {}
-        precondition(!FileManager.default.fileExists(atPath:s.file("a","corpus").path))
-        try await s.refreshCorpus("a",invalidate:{}) { _,_ in ["stamp":"new","documents":[doc],"next":NSNull()] }
-        let rebuilt = try s.loadJSON("a","corpus")
-        precondition(Offline.valid(rebuilt))
+            fatalError("invalid delta")
+        } catch Problem.invalid {}
+        let retained = try s.loadJSON("a","corpus")
+        precondition(retained["cursor"] as? String == "two")
         do {
-            try await s.refreshCorpus("a",invalidate:{}) { _,_ in
-                try Transport.decode(403,Data(),["action":"corpus"],"token")
+            try await s.refreshCorpus("a",limits:limits,invalidate:{}) { _ in
+                try Transport.decode(403,Data(),["action":"corpus_delta"],"token")
             }
             fatalError("expected corpus denial")
         } catch Problem.restricted {}
@@ -90,12 +97,14 @@ import CryptoKit
         try s.saveJSON(["items":[proposal]],nil,"queue")
         let items = try s.loadJSON(nil,"queue")["items"] as? [Object]
         precondition(items?.first?["request_id"] as? String == id && (items?.first?["writes"] as? [Object])?.count == 1)
+        let blocked = try await s.deliverGoals(nil,eventLimit:0) { _ in fatalError("event cap ignored") }
+        precondition(!blocked)
         let second = requestID()
         let third = requestID()
         let pending: [Object] = [proposal,["team":NSNull(),"request_id":second],
                                  ["team":NSNull(),"request_id":third],["team":NSNull()]]
         try s.saveJSON(["items":pending],nil,"queue")
-        let delivered = try await s.deliverGoals(nil) { item in
+        let delivered = try await s.deliverGoals(nil,eventLimit:2) { item in
             if item["request_id"] as? String == id { throw Problem.restricted }
             if item["request_id"] as? String == second { return ["id":"unrelated"] }
             return ["id":third]
@@ -105,7 +114,7 @@ import CryptoKit
         precondition(remaining.compactMap { $0["request_id"] as? String } == [id,second])
         _ = try s.removeGoal(nil,at:2,matching:remaining[2])
         _ = try s.removeGoal(nil,at:1,matching:remaining[1])
-        let retried = try await s.deliverGoals(nil) { item in
+        let retried = try await s.deliverGoals(nil,eventLimit:2) { item in
             precondition(item["request_id"] as? String == id)
             return ["id":id]
         }
@@ -115,6 +124,6 @@ import CryptoKit
         precondition(!FileManager.default.fileExists(atPath:s.file("a","state").path))
         precondition(!FileManager.default.fileExists(atPath:s.file("a","corpus").path))
         precondition(FileManager.default.fileExists(atPath:s.file(nil,"queue").path))
-        print("PASS queue isolation, receipt matching, stop retrying, stable replay, all-five permissions, delta and corpus denial, independent expiry, interrupted replacement, endpoint, conflicts, authenticated storage, expiry, delta, pagination, search, outbox, revocation")
+        print("PASS corpus delta, rollback, purge, lexical and cosine search, draft merge, dynamic limits, offline expiry, encrypted queue and receipts")
     }
 }

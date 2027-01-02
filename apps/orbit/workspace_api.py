@@ -7,9 +7,11 @@ import re
 import time
 from uuid import uuid4
 
+import continuity
 import directory
 import goals
 import life_store
+import limits
 import workspace_policy
 
 
@@ -78,12 +80,15 @@ def dispatch(app, body):
             if "directory_file" in app.config
             else "",
             "teams": sorted(teams),
+            "limits": limits.get(app.config),
             "zone": app.zone,
             "sources": sources,
             **settings,
         }
     if action == "policy":
         return workspace_policy.update(app, team, body)
+    if action == "hybrid":
+        return continuity.search(app, team, body["query"])
     if action == "search":
         return app.knowledge(
             {"action": "ask", "query": body["query"], "limit": 10}, team=team
@@ -195,6 +200,7 @@ def dispatch(app, body):
         with app.edit("goals", team) as state:
             items = []
             now = time.time()
+            goals.prune_results(state, now, limits.get(app.config))
             for key, goal in state.get("goals", {}).items():
                 if goal["team"] == team:
                     goals._refresh(goal, now)

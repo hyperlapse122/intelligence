@@ -246,11 +246,17 @@ async function search() {
   const sources = [...(!team ? ["개인 메모"] : []), ...state.sources];
   main.innerHTML = `<div class="searchhome"><h1>무엇을 찾고 있나요?</h1>
  <form id="find"><div class="search">${icon("search")}<input type="search" name="query" required maxlength="4096" aria-label="검색어" placeholder="키워드나 질문을 입력하세요"><button class="primary">검색 ${icon("next")}</button></div>
- <div class="mode"><label><input type="radio" name="mode" value="search" checked>통합 검색</label>${can("reason") ? '<label><input type="radio" name="mode" value="reason">관계 따라 찾기</label>' : ""}</div></form>
+ <div class="mode"><label><input type="radio" name="mode" value="search" checked>통합 검색</label>${["index","graph","resolve"].every(can) ? '<label><input type="radio" name="mode" value="hybrid">관련 문서</label>' : ""}${can("reason") ? '<label><input type="radio" name="mode" value="reason">관계 따라 찾기</label>' : ""}</div></form>
  <div id="results"><h2>검색 범위</h2><div class="sources">${sources.map((x) => `<span class="source">${esc(x)}</span>`).join("") || empty("연결된 자료가 없습니다.")}</div><div id="tips"></div></div></div>`;
   form("#find", async (v) => {
     $("#results").replaceChildren();
     const r = await api(v.mode, { query: v.query.trim() });
+    if (v.mode === "hybrid") {
+      $("#results").innerHTML = r.items.map(doc =>
+        row(`<small>${esc(doc.source)}</small><h3>${esc(doc.title)}</h3><p class="copy">${esc(doc.text)}</p>`)
+      ).join("") || empty("관련 문서가 없습니다.");
+      return;
+    }
     const conflict = r.conflicts?.length;
     $("#results").innerHTML =
       `<h2>${conflict ? "서로 다른 근거가 있습니다" : r.abstained ? "답변을 찾지 못했습니다" : "검색 결과"}</h2>
@@ -482,7 +488,7 @@ function studio() {
           .querySelector("button")
           .setAttribute("aria-label", "일정 " + (i + 1) + " 삭제");
       });
-      add.disabled = list.children.length >= 21;
+      add.disabled = list.children.length >= Math.min(state.limits.events, state.limits.budget - 1);
     }
     function append(write) {
       const event = write?.action;
@@ -569,7 +575,7 @@ function studio() {
           <legend>일정 정보 · ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</legend>
           <div class="stack" id="event-list"></div>
           <button type="button" id="add-event">일정 하나 더 추가</button>
-          <small>최대 21개까지 제안할 수 있습니다. 실행 후 승인한 일정만 외부 캘린더에 전송됩니다.</small>
+          <small>최대 ${Math.min(state.limits.events, state.limits.budget - 1)}개까지 제안할 수 있습니다. 실행 후 승인한 일정만 외부 캘린더에 전송됩니다.</small>
         </fieldset>`
             : "<small>일정을 제안할 수 있는 캘린더가 없습니다.</small>"
       }
@@ -617,7 +623,7 @@ function studio() {
         <ol>${plan.steps.map((s) => `<li>${stepNames[s]}</li>`).join("")}
         ${events.length ? `<li>일정 추가 승인 요청 ${events.length}건</li>` : ""}</ol>
         ${events.length ? `<ol>${events.map((w) => `<li>${eventSummary(w)}</li>`).join("")}</ol><p>실행 후 각 일정을 따로 승인하세요. 승인한 일정만 전송됩니다.</p>` : "<p>자료를 읽기만 합니다.</p>"}
-        <p>등록하면 예약 실행 대상이 됩니다. 재시도를 포함해 24시간 안에 최대 ${Math.max(6, 3 + events.length)}단계를 실행합니다.</p>
+        <p>등록하면 예약 실행 대상이 됩니다. 재시도를 포함해 24시간 안에 최대 ${Math.min(state.limits.budget, Math.max(6, 3 + events.length))}단계를 실행합니다.</p>
         <div class="actions">${button("다시 편집", closeDialog)}
         ${button(
           "워크플로 등록",

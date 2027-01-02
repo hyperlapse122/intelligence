@@ -245,14 +245,14 @@ struct Goals: View {
                         }
                     }
                 }
-                Button("일정 제안 추가") { events.append(Proposal(target:first)) }.disabled(events.count >= 21)
+                Button("일정 제안 추가") { events.append(Proposal(target:first)) }.disabled(events.count >= store.eventLimit)
             }
             Button(store.online ? "목표 등록" : "목표 전송 예약") {
                 var body: Object = ["query":query,"title":title]
                 if store.team == nil && !events.isEmpty { body["writes"] = events.map(\.json) }
                 Task { await store.execute("submit",body) { title = ""; query = ""; events = [] } }
             }.buttonStyle(.borderedProminent)
-                .disabled(title.isEmpty || query.isEmpty || events.contains { $0.title.isEmpty || $0.start >= $0.end || !targets.contains($0.target) })
+                .disabled(events.count > store.eventLimit || title.isEmpty || query.isEmpty || events.contains { $0.title.isEmpty || $0.start >= $0.end || !targets.contains($0.target) })
             if !store.output.isEmpty { Section("실행 결과") { Text(store.output).textSelection(.enabled) } }
             Section("등록한 목표") {
                 ForEach(rows.indices,id: \.self) { i in

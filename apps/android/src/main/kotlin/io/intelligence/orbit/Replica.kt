@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
+import kotlin.math.sqrt
 
 internal typealias Obj = JSONObject
 internal fun obj(vararg pairs: Pair<String, Any?>) =
@@ -20,9 +21,15 @@ internal fun endpoint(address: String): String {
     return uri.resolve("/native").toASCIIString()
 }
 
-internal const val LEASE = 86_400_000L
+internal const val MAX_OFFLINE_SECONDS = 86_400
+internal const val DEFAULT_EVENT_LIMIT = 21
 internal val corpusFeatures = setOf("read", "ask", "graph", "index", "resolve")
-internal fun Obj.valid(now: Long) = has("validated") && now - getLong("validated") in 0L until LEASE
+internal fun Obj.lease() = (optJSONObject("limits")?.optInt("offline_seconds", MAX_OFFLINE_SECONDS)
+    ?: MAX_OFFLINE_SECONDS).coerceIn(0, MAX_OFFLINE_SECONDS) * 1000L
+internal fun Obj.eventLimit() = (optJSONObject("limits")?.optInt("events", DEFAULT_EVENT_LIMIT)
+    ?: DEFAULT_EVENT_LIMIT).coerceIn(0, 256)
+internal fun Obj.valid(now: Long) = has("validated") && now - getLong("validated") in 0L until lease()
+internal fun Obj.indexedAt() = optJSONObject("corpus")?.getLong("indexed") ?: optLong("indexed")
 
 internal fun Obj.applyDelta(data: Obj, now: Long) {
     val rows = if (data.getBoolean("reset")) Obj() else child("rows")
@@ -32,8 +39,9 @@ internal fun Obj.applyDelta(data: Obj, now: Long) {
     for (field in listOf("features", "cursor", "pending", "targets", "revision", "draft")) {
         put(field, data.get(field))
     }
+    data.optJSONObject("limits")?.let { put("limits", it) }
     val features = list("features").strings()
-    if (!features.containsAll(corpusFeatures)) clearIndex()
+    if (lease() == 0L || !features.containsAll(corpusFeatures)) clearIndex()
     if ("goals" !in features) {
         remove("edit")
         remove("outbox")
@@ -42,36 +50,85 @@ internal fun Obj.applyDelta(data: Obj, now: Long) {
 }
 
 internal fun Obj.clearIndex() {
+    remove("corpus")
     remove("docs")
     remove("stamp")
     remove("indexed")
 }
 
+internal fun Obj.applyCorpusDelta(data: Obj, now: Long) {
+    val previous = optJSONObject("corpus")?.getJSONObject("documents")
+    val docs = Obj()
+    if (!data.getBoolean("reset") && previous != null) {
+        previous.keys().forEach { docs.put(it, previous.getJSONObject(it)) }
+    }
+    data.getJSONArray("deleted").strings().forEach(docs::remove)
+    data.getJSONArray("upserts").objects().forEach { doc ->
+        val id = doc.getString("id")
+        for (field in listOf("source", "title", "text")) doc.getString(field)
+        doc.getJSONArray("vector")
+        docs.put(id, doc)
+    }
+    val corpus = obj("cursor" to data.getString("cursor"), "indexed" to now, "documents" to docs)
+    clearIndex()
+    put("corpus", corpus)
+}
+
 internal fun Obj.search(query: String, now: Long): List<Obj> {
-    if (!valid(now) || !has("indexed") || now - getLong("indexed") !in 0L until LEASE) return emptyList()
+    val indexed = indexedAt()
+    if (!valid(now) || indexed == 0L || now - indexed !in 0L until lease()) return emptyList()
     val words = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
     if (words.isEmpty()) return emptyList()
-    return list("docs").objects().filter { doc ->
-        words.all { word -> listOf("title", "text", "source").any { doc.optString(it).contains(word, true) } }
+    val docs = optJSONObject("corpus")?.getJSONObject("documents")
+    val documents = docs?.let { index -> index.keys().asSequence().map(index::getJSONObject).toList() }
+        ?: list("docs").objects()
+    val matches = documents.map { doc ->
+        words.count { word -> listOf("title", "text", "source").any { doc.optString(it).contains(word, true) } }
     }
+    val vectors = documents.map { doc ->
+        val vector = doc.list("vector")
+        DoubleArray(vector.length()) { vector.getDouble(it) }
+    }
+    val queries = mutableMapOf<Int, DoubleArray>()
+    for ((index, vector) in vectors.withIndex()) {
+        if (matches[index] == 0 || vector.isEmpty()) continue
+        val sum = queries.getOrPut(vector.size) { DoubleArray(vector.size) }
+        for (component in vector.indices) sum[component] += vector[component]
+    }
+    val scores = vectors.map { vector ->
+        val termVector = queries[vector.size] ?: return@map 0.0
+        val norm = sqrt(vector.sumOf { it * it }) * sqrt(termVector.sumOf { it * it })
+        if (norm > 0) vector.indices.sumOf { vector[it] * termVector[it] } / norm else 0.0
+    }
+    return documents.indices.filter { matches[it] == words.size || scores[it] > 0 }
+        .sortedWith(compareByDescending<Int> { matches[it] == words.size }.thenByDescending { scores[it] })
+        .map(documents::get)
 }
 
 internal fun Obj.stage(title: String, query: String, writes: JSONArray = JSONArray()) {
-    require(title.isNotBlank() && query.isNotBlank() && title.length <= 120 && writes.length() <= 21)
+    require(title.isNotBlank() && query.isNotBlank() && title.length <= 120 && writes.length() <= eventLimit())
     val queue = list("outbox")
     val body = obj("title" to title.trim(), "query" to query.trim(), "request_id" to requestID())
     if (writes.length() > 0) body.put("writes", writes)
     put("outbox", queue.put(body))
 }
 
-internal fun Obj.editDraft(text: String, base: String) {
+internal fun Obj.editDraft(text: String, revision: String, base: String? = null) {
     require(text.length <= 4096)
-    put("edit", obj("draft" to text, "revision" to base, "request_id" to requestID()))
+    val previous = optJSONObject("edit")
+    if (previous?.optString("revision") == revision && previous.optString("draft") == text &&
+        previous.optString("base_draft", "") == base.orEmpty()) return
+    val edit = obj("draft" to text, "revision" to revision, "request_id" to requestID())
+    (base ?: getString("draft").takeIf { revision == getString("revision") })
+        ?.let { edit.put("base_draft", it) }
+    put("edit", edit)
 }
 
 internal fun Obj.conflict(): Boolean {
     val edit = optJSONObject("edit") ?: return false
-    return edit.getString("revision") != getString("revision") && edit.getString("draft") != getString("draft")
+    val revision = getString("revision")
+    return edit.getString("revision") != revision && edit.getString("draft") != getString("draft") &&
+        (!edit.has("base_draft") || optString("conflict_revision") == revision)
 }
 
 internal class Rejected(val status: Int) : Exception()

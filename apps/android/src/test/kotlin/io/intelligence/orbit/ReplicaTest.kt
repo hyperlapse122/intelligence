@@ -34,12 +34,40 @@ class ReplicaTest {
 
     @Test fun fullTextSearchExpiresEvenWhenAgendaRefreshes() {
         val state = obj("docs" to JSONArray().put(obj("title" to "Atlas", "text" to "기획 회의")), "indexed" to 100)
-        state.applyDelta(delta(true), 200)
+        state.applyDelta(delta(true).put("limits", obj("offline_seconds" to 1)), 200)
         assertEquals(1,state.search("기획 atlas", 230).size)
-        assertTrue(state.search("기획", 100 + LEASE).isEmpty())
+        assertTrue(state.search("기획", 1100).isEmpty())
         assertTrue(state.search("기획", 90).isEmpty())
         state.applyDelta(delta(false,corpusFeatures - "resolve"),250)
         assertFalse(state.has("docs"))
+    }
+
+    @Test fun searchCombinesTermVectorsAndKeepsExactLexicalMatches() {
+        val state = Obj()
+        state.applyDelta(delta(true), 100)
+        val docs = JSONArray(listOf(
+            obj("id" to "a", "title" to "atlas", "source" to "a", "text" to "", "vector" to JSONArray(listOf(1, 0))),
+            obj("id" to "b", "title" to "launch", "source" to "b", "text" to "", "vector" to JSONArray(listOf(0, 1))),
+            obj("id" to "c", "title" to "roadmap", "source" to "c", "text" to "", "vector" to JSONArray(listOf(1, 1))),
+            obj("id" to "d", "title" to "atlas launch", "source" to "d", "text" to "", "vector" to JSONArray()),
+            obj("id" to "e", "title" to "unrelated", "source" to "e", "text" to "", "vector" to JSONArray(listOf(-1, 0))),
+        ))
+        state.applyCorpusDelta(obj("reset" to true, "cursor" to "one", "deleted" to JSONArray(), "upserts" to docs), 101)
+        val ids = state.search("atlas launch", 102).map { it.getString("id") }
+        assertEquals(listOf("d", "c"), ids.take(2))
+        assertEquals(setOf("a", "b", "c", "d"), ids.toSet())
+        assertTrue(state.search("missing", 102).isEmpty())
+    }
+
+    @Test fun goalStagingUsesTheServerEventLimit() {
+        val state = Obj()
+        state.applyDelta(delta(true).put("limits", obj("events" to 1)), 100)
+        val one = JSONArray().put(Obj())
+        state.stage("meeting", "prepare", one)
+        assertThrows(IllegalArgumentException::class.java) {
+            state.stage("meeting", "prepare", JSONArray().put(Obj()).put(Obj()))
+        }
+        assertEquals(1, state.list("outbox").length())
     }
 
     @Test fun replayUsesSavedIdAndConflictKeepsBothVersions() {
@@ -48,6 +76,7 @@ class ReplicaTest {
         state.stage("계획","회의")
         state.editDraft("내 초안","v1")
         val stored = Obj(state.toString())
+        stored.getJSONObject("edit").remove("base_draft")
         stored.applyDelta(delta(false).put("revision","v2").put("draft","서버 초안"),110)
         assertTrue(stored.conflict())
         assertEquals("내 초안",stored.getJSONObject("edit").getString("draft"))

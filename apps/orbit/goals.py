@@ -10,13 +10,11 @@ from uuid import uuid4
 import life_ai
 import life_store
 import life_writes
+import limits
 
 _DEFAULT_LIFETIME = 24 * 60 * 60
 _LEASE_SECONDS = 300
-_MAX_BUDGET = 24
 _DEFAULT_BUDGET = object()
-_RESULT_LIMIT = 16
-_RESULT_BYTES = 512 * 1024
 _RETRY_BASE = 30
 _RETRY_MAX = 3600
 _HISTORY_LIMIT = 20
@@ -77,9 +75,9 @@ def _change(value):
     return json.loads(raw)
 
 
-def _events(app, writes):
-    if not isinstance(writes, list) or not 1 <= len(writes) <= 21:
-        raise ValueError("Expected 1 to 21 events")
+def _events(app, writes, limit):
+    if not isinstance(writes, list) or not 1 <= len(writes) <= limit:
+        raise ValueError("Invalid calendar batch size")
     seen = set()
     for write in writes:
         if not isinstance(write, dict) or set(write) != {"name", "action"}:
@@ -261,14 +259,22 @@ def submit(
         if len(raw) > 16384:
             raise ValueError("External write is too large")
         write = json.loads(raw)
+    policy = limits.get(app.config)
+    if (
+        write is not None
+        and write["action"].get("kind") == "event"
+        and not policy["events"]
+    ):
+        raise ValueError("Calendar events are disabled for this account")
     minimum = 2 if change is not None or write is not None else 1
     if writes is not None:
         app.guard("goals", team)
-        writes = _events(app, writes)
+        writes = _events(app, writes, min(policy["events"], policy["budget"] - 1))
         minimum = 1 + len(writes)
-    if budget is _DEFAULT_BUDGET:
-        budget = max(6, minimum + 2)
-    if type(budget) is not int or not minimum <= budget <= _MAX_BUDGET:
+    default_budget = budget is _DEFAULT_BUDGET
+    if default_budget:
+        budget = min(policy["budget"], max(6, minimum + 2))
+    if type(budget) is not int or not minimum <= budget <= policy["budget"]:
         raise ValueError("Invalid goal budget")
     if expires is not None and (
         type(expires) is not int or not 0 < expires <= 253402300799
@@ -306,7 +312,11 @@ def submit(
         goals = state.setdefault("goals", {})
         goal = goals.get(goal_id)
         now = time.time()
+        prune_results(state, now, policy)
         if goal is not None:
+            if default_budget and goal.get("default_budget"):
+                terms[4] = goal["budget"]
+                fingerprint = hashlib.sha256(_encoded(terms)).hexdigest()
             if goal["fingerprint"] != fingerprint:
                 raise ValueError("Goal ID already has different inputs")
             _refresh(goal, now)
@@ -332,6 +342,7 @@ def submit(
                 proposal_id = proposal_ids[0]
             goal = goals[goal_id] = {
                 "fingerprint": fingerprint,
+                "default_budget": default_budget,
                 "kind": kind,
                 "query": query,
                 "change": change,
@@ -360,7 +371,9 @@ def _metadata(app, goal_id, *, cancel_goal=False):
     app.guard("goals", team)
     with _edit(app, team) as state:
         goal = state["goals"][goal_id]
-        _refresh(goal, time.time())
+        now = time.time()
+        prune_results(state, now, limits.get(app.config))
+        _refresh(goal, now)
         if cancel_goal and goal["state"] not in _TERMINAL:
             _close(goal, "cancelled")
         return _view(goal_id, goal)
@@ -467,16 +480,28 @@ def _execute(app, step, job, results):
         raise _StepFailed from exc
 
 
-def _retain(state, goal, results, now):
+def prune_results(state, now, policy):
+    """Apply account retention limits to scheduler results in the open transaction."""
     retained = []
-    for previous in state["goals"].values():
-        if "result" in previous:
-            _refresh(previous, now)
-            if "result" in previous:
-                retained.append(previous)
-    if len(retained) >= _RESULT_LIMIT:
-        min(retained, key=lambda item: item["result"]["at"]).pop("result")
-    goal["result"] = {"at": now, "until": now + _DEFAULT_LIFETIME, "results": results}
+    for goal in state.get("goals", {}).values():
+        saved = goal.get("result")
+        if saved is None:
+            continue
+        saved["until"] = min(saved["until"], saved["at"] + policy["result_ttl"])
+        if not policy["result_count"] or now >= saved["until"]:
+            del goal["result"]
+            continue
+        if "bytes" not in saved:
+            saved["bytes"] = len(_encoded(saved["results"]))
+        if saved["bytes"] > policy["result_bytes"]:
+            del goal["result"]
+            continue
+        retained.append(goal)
+    excess = len(retained) - policy["result_count"]
+    if excess > 0:
+        oldest = sorted(retained, key=lambda goal: goal["result"]["at"])[:excess]
+        for goal in oldest:
+            del goal["result"]
 
 
 def result(app, goal_id, team=None):
@@ -488,7 +513,9 @@ def result(app, goal_id, team=None):
         goal = state["goals"][_identifier(goal_id)]
         if goal["team"] != team:
             raise PermissionError("Goal scope mismatch")
-        _refresh(goal, time.time())
+        now = time.time()
+        prune_results(state, now, limits.get(app.config))
+        _refresh(goal, now)
         saved = goal.get("result")
     if not saved:
         raise KeyError("Result unavailable")
@@ -503,10 +530,12 @@ def run(app, goal_id, *, _scheduled=False):
     """Attempt a goal now. Fresh read results are returned only upon completion."""
     team = _team(app, _identifier(goal_id))
     app.guard("goals", team)
+    policy = limits.get(app.config)
     token = uuid4().hex
     with _edit(app, team) as state:
         goal = state["goals"][goal_id]
         now = time.time()
+        prune_results(state, now, policy)
         _refresh(goal, now)
         if goal["state"] != "pending":
             return _view(goal_id, goal)
@@ -519,6 +548,7 @@ def run(app, goal_id, *, _scheduled=False):
     error = None
     completed = False
     results = {}
+    result_size = 0
     denied = False
     try:
         steps = job["steps"] or _plan(app, goal_id, job, token)
@@ -538,8 +568,10 @@ def run(app, goal_id, *, _scheduled=False):
             app.guard("goals", team)
             try:
                 app.validate_goal(team, results)
-                if _scheduled and len(_encoded(results)) > _RESULT_BYTES:
-                    raise _StepFailed
+                if _scheduled and policy["result_count"]:
+                    result_size = len(_encoded(results))
+                    if result_size > policy["result_bytes"]:
+                        raise _StepFailed
             except ValueError as exc:
                 raise _StepFailed from exc
             completed = True
@@ -573,8 +605,14 @@ def run(app, goal_id, *, _scheduled=False):
                 if completed:
                     goal["proposal_staged"] = job["proposal_id"] is not None
                     _close(goal, "completed")
-                    if _scheduled:
-                        _retain(state, goal, results, now)
+                    if result_size:
+                        goal["result"] = {
+                            "at": now,
+                            "until": now + policy["result_ttl"],
+                            "bytes": result_size,
+                            "results": results,
+                        }
+                        prune_results(state, now, policy)
                 else:
                     goal["state"] = "pending"
                     goal.pop("lease")
@@ -595,10 +633,9 @@ def run(app, goal_id, *, _scheduled=False):
 
 def tick(app):
     """Try each queued goal once and return only execution metadata."""
+    policy = limits.get(app.config)
     with life_store.edit(app.config) as state:
-        for goal in state.get("goals", {}).values():
-            if "result" in goal:
-                _refresh(goal, time.time())
+        prune_results(state, time.time(), policy)
         goal_ids = [
             goal_id
             for goal_id, goal in state.get("goals", {}).items()
@@ -617,6 +654,7 @@ def tick(app):
     if reports:
         with life_store.edit(app.config) as state:
             now = time.time()
+            prune_results(state, now, policy)
             for report in reports:
                 saved = state["goals"][report["id"]].get("result")
                 report["has_result"] = bool(saved and saved["until"] > now)

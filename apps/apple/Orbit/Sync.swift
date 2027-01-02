@@ -12,9 +12,15 @@ extension Store {
         generation = UUID()
     }
 
+    var eventLimit: Int { Offline.events(snapshot ?? [:]) }
+    var lifetime: Int { Offline.seconds(snapshot ?? [:]) }
+    var deadline: Double? {
+        guard let start = snapshot?["validated"] as? Double, lifetime > 0 else { return nil }
+        return start + Double(lifetime)
+    }
     func expire() {
-        if let checked = searchValidation, !Offline.valid(["validated":checked]) { output = "" }
-        if let snapshot, !Offline.valid(snapshot) {
+        if let checked = searchValidation, checked <= Date().timeIntervalSince1970 { output = "" }
+        if let snapshot, !(online && lifetime == 0), !Offline.valid(snapshot) {
             lockCache()
             teams = []
             message = "오프라인 사용 시간이 지났습니다. 다시 연결해 주세요."
@@ -60,7 +66,13 @@ extension Store {
         if !permissions.contains("goals"), let rows = state["rows"] as? [String:Object] {
             state["rows"] = rows.filter { $0.value["collection"] as? String != "goals" }
         }
-        try s.saveJSON(state,team,"state")
+        if Offline.seconds(state) == 0 {
+            try s.clearCorpus(team)
+            try? FileManager.default.removeItem(at:s.file(team,"state"))
+            output = ""
+        } else {
+            try s.saveJSON(state,team,"state")
+        }
         var view = Offline.display(state)
         view["draft"] = payload["draft"]
         view["pending"] = payload["pending"]
@@ -69,10 +81,10 @@ extension Store {
     }
 
     func corpus(_ s: Session) async throws {
-        guard let snapshot, Offline.readable(snapshot) else { return }
+        guard let snapshot, lifetime > 0, let limits = snapshot["limits"] as? Object, Offline.readable(snapshot) else { return }
         do {
-            try await s.refreshCorpus(team, invalidate: { output = "" }) { stamp, offset in
-                try await call("corpus",["stamp":stamp,"offset":offset])
+            try await s.refreshCorpus(team, limits:limits, invalidate: { output = "" }) { cursor in
+                try await call("corpus_delta",["cursor":cursor])
             }
         } catch Problem.restricted {
             // A corpus denial does not revoke the draft and submission queue.
@@ -105,7 +117,7 @@ extension Store {
         guard authorized else { return false }
         queue = try s.queuedGoals(team)
         defer { if let current = try? s.queuedGoals(team) { queue = current } }
-        let changed = try await s.deliverGoals(team) { item in
+        let changed = try await s.deliverGoals(team,eventLimit:eventLimit) { item in
             try await call("submit",item)
         }
         if try !s.queuedGoals(team).isEmpty {

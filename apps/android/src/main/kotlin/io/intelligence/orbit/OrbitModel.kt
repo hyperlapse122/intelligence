@@ -1,6 +1,8 @@
 package io.intelligence.orbit
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,20 +22,42 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     var ready by mutableStateOf(false)
     var hits by mutableStateOf(emptyList<Obj>())
     private var expiry: Job? = null
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) {
+            viewModelScope.launch {
+                if (scope.lease() == 0L && connectivity.activeNetwork == null) {
+                    scope = Obj()
+                    output = ""
+                }
+            }
+        }
+    }
 
-    private suspend fun read() {
-        val state = orbit.transaction { it }
+    init { connectivity.registerDefaultNetworkCallback(network) }
+
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(network)
+    }
+
+    private fun show(state: Obj, live: Obj? = null) {
+        val liveTeam = team
         person = state.optString("person")
         teams = state.list("teams").strings()
         if (team !in teams) team = ""
         val cached = state.child("scopes").child(team)
         val now = System.currentTimeMillis()
-        scope = if (cached.valid(now)) cached else Obj()
+        scope = when {
+            cached.valid(now) -> cached
+            team == liveTeam && live?.has("validated") == true && live.lease() == 0L &&
+                connectivity.activeNetwork != null -> live
+            else -> Obj()
+        }
         ready = true
         expiry?.cancel()
-        if (scope.has("validated")) expiry = viewModelScope.launch {
-            val until = scope.getLong("validated") + LEASE
-            val searchUntil = scope.optLong("indexed", 0L) + LEASE
+        if (scope.valid(now)) expiry = viewModelScope.launch {
+            val until = scope.getLong("validated") + scope.lease()
+            val searchUntil = scope.indexedAt() + scope.lease()
             if (searchUntil in (now + 1) until until) {
                 delay(searchUntil - now)
                 hits = emptyList()
@@ -46,20 +70,40 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun perform(refresh: Boolean = true, action: Orbit.(Obj, Obj) -> Unit = { _, _ -> }) {
+    private fun perform(
+        refresh: Boolean = true,
+        onlineAccess: Boolean = refresh,
+        onSynced: () -> Unit = {},
+        action: Orbit.(Obj, Obj) -> Unit = { _, _ -> },
+    ) {
         if (busy) return
         busy = true
         output = ""
         hits = emptyList()
         message = ""
+        val activeTeam = team
+        var live: Obj? = null
+        var online = scope.lease() == 0L
         viewModelScope.launch {
             try {
                 orbit.transaction { root ->
-                    val current = root.child("scopes").child(team)
-                    action(root, current)
-                    if (refresh) sync(root, team)
+                    val current = root.child("scopes").child(activeTeam)
+                    online = current.lease() == 0L
+                    val preflight = onlineAccess && online && root.has("token")
+                    try {
+                        if (preflight) delta(root, activeTeam, current)
+                        action(root, current)
+                        if (refresh) sync(root, activeTeam, loadDelta = !preflight)
+                        live = current
+                    } catch (e: Rejected) {
+                        if (e.status == 409) live = current
+                        throw e
+                    }
                 }
-                if (refresh) message = "동기화를 마쳤습니다."
+                if (refresh) {
+                    onSynced()
+                    message = "동기화를 마쳤습니다."
+                }
             } catch (e: Rejected) {
                 message = when (e.status) {
                     403 -> "연결 코드 또는 접근 권한을 확인해 주세요."
@@ -68,11 +112,15 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
                     else -> "서버 오류가 발생했습니다. 다시 동기화해 주세요."
                 }
             } catch (_: IOException) {
-                message = "서버에 연결할 수 없습니다. 저장한 항목은 연결 후 다시 전송합니다."
+                message = if (online) "서버에 연결할 수 없습니다. 연결을 확인하고 다시 시도해 주세요."
+                    else "서버에 연결할 수 없습니다. 저장한 항목은 연결 후 다시 전송합니다."
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { message = "처리하지 못했습니다. 주소와 입력 내용을 확인해 주세요." }
             finally {
-                try { read() } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
+                try {
+                    val state = orbit.transaction { it }
+                    show(state, live.takeIf { activeTeam == team && state.has("token") })
+                } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
                 busy = false
             }
         }
@@ -81,7 +129,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     fun resume() {
         if (busy) return
         viewModelScope.launch {
-            try { read() } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
+            try { show(orbit.transaction { it }) } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
             if (person.isNotEmpty()) perform()
         }
     }
@@ -94,24 +142,50 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         perform()
     }
     fun refresh() = perform()
-    fun queue(title: String, query: String, writes: JSONArray, saved: () -> Unit) = perform { root, state ->
-        check(state.valid(System.currentTimeMillis()) && "goals" in state.list("features").strings())
-        state.stage(title, query, writes)
-        save(root)
-        viewModelScope.launch { saved() }
+    fun queue(title: String, query: String, writes: JSONArray, saved: () -> Unit) {
+        var queued = false
+        perform(onSynced = { if (!queued) saved() }) { root, state ->
+            check((state.valid(System.currentTimeMillis()) || state.lease() == 0L) &&
+                "goals" in state.list("features").strings())
+            state.stage(title, query, writes)
+            if (state.lease() > 0L) {
+                save(root)
+                queued = true
+                viewModelScope.launch { saved() }
+            }
+        }
     }
     fun discard(id: String) = perform(false) { root, state ->
         state.put("outbox", JSONArray(state.list("outbox").objects().filterNot { it.getString("request_id") == id }))
         save(root)
     }
-    fun draft(text: String?, revision: String) = perform { root, state ->
-        check(state.valid(System.currentTimeMillis()))
-        if (text == null) state.remove("edit") else state.editDraft(text, revision)
+    fun draft(text: String?, revision: String, base: String) = perform { root, state ->
+        check(state.valid(System.currentTimeMillis()) || state.lease() == 0L)
+        if (text == null) state.remove("edit") else state.editDraft(text, revision, base)
         save(root)
     }
-    fun request(action: String, args: Obj) = perform(refresh = action !in listOf("search", "result")) { root, _ ->
-        val result = call(root, team, action, args)
-        if (action == "search") {
+    fun request(action: String, args: Obj) = perform(
+        refresh = action !in listOf("search", "hybrid", "result"), onlineAccess = true,
+    ) { root, state ->
+        val result = try {
+            call(root, team, action, args)
+        } catch (e: Rejected) {
+            if (e.status == 403) {
+                if (action == "hybrid") {
+                    state.clearIndex()
+                    save(root)
+                }
+                delta(root, team, state)
+            }
+            throw e
+        }
+        if (action == "hybrid") {
+            val found = result.getJSONArray("items").objects()
+            viewModelScope.launch {
+                hits = found
+                message = if (found.isEmpty()) "서버에서 관련 자료를 찾지 못했습니다." else "검색 결과 ${found.size}건"
+            }
+        } else if (action == "search") {
             val answer = result.getString("text")
             viewModelScope.launch { output = answer }
         } else if (action == "run" || action == "result") {

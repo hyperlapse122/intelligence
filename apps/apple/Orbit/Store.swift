@@ -1,5 +1,6 @@
 import SwiftUI
 import CryptoKit
+import Network
 
 @MainActor @Observable final class Store {
     static let shared = Store()
@@ -25,7 +26,16 @@ import CryptoKit
     var online = false
     var scope: Any { if let team { return team }; return NSNull() }
 
+    private let connectivity = NWPathMonitor()
     init() {
+        connectivity.pathUpdateHandler = { [weak self] path in
+            guard path.status != .satisfied else { return }
+            Task { @MainActor in
+                self?.online = false
+                self?.expire()
+            }
+        }
+        connectivity.start(queue:DispatchQueue(label:"OrbitConnectivity"))
         do { account = try Session.load(); restore() }
         catch { message = "키체인을 열 수 없습니다. 기기 잠금을 해제한 뒤 앱을 다시 열어 주세요." }
     }
@@ -165,7 +175,7 @@ import CryptoKit
             authorized = false
         } else if let item = local ?? saved, item.request != nil, item.text != text {
             local = item
-            if item.conflicts(server) { conflict = server }
+            if item.conflicts(server) && (item.base == nil || conflict != nil) { conflict = server }
             else { conflict = nil; try await sendDraft(item) }
         } else {
             local = server
@@ -193,8 +203,7 @@ import CryptoKit
     func edit(_ text: String) {
         expire()
         guard authorized, let s = account, var d = local else { return }
-        d.text = text
-        d.request = requestID()
+        d.edit(text)
         local = d
         do { try s.write(d,team) }
         catch { message = "초안을 저장하지 못했습니다. 앱을 닫기 전에 내용을 복사해 주세요." }
@@ -202,7 +211,7 @@ import CryptoKit
 
     func resolve(_ mine: Bool) {
         guard let remote = conflict, let s = account, let current = local else { return }
-        let chosen = mine ? Draft(revision:remote.revision,text:current.text,request:requestID()) : remote
+        let chosen = mine ? Draft(revision:remote.revision,text:current.text,request:requestID(),base:remote.text) : remote
         do { try s.write(chosen,team); local = chosen; conflict = nil }
         catch { message = "초안을 저장하지 못했습니다." }
     }
@@ -210,10 +219,8 @@ import CryptoKit
     func sendDraft(_ d: Draft) async throws {
         guard let request = d.request else { return }
         do {
-            let response = try await call("save_draft", ["revision":d.revision,"draft":d.text,"request_id":request])
-            guard let revision = response["revision"] as? String else { throw Problem.invalid }
-            if local?.request == request { local?.request = nil }
-            local?.revision = revision
+            let response = try await call("save_draft", d.payload)
+            if local?.request == request { try local?.accept(response) }
             if let local { try account?.write(local,team) }
         } catch Problem.conflict {
             guard let s = account else { throw Problem.denied }
@@ -231,6 +238,19 @@ import CryptoKit
         expire()
         if action == "submit" {
             await perform {
+                guard authorized, (args["writes"] as? [Object] ?? []).count <= eventLimit,
+                      args["writes"] == nil || team == nil else { throw Problem.invalid }
+                if lifetime == 0 {
+                    guard online else { throw Problem.offline }
+                    var payload = args
+                    let id = requestID()
+                    payload["request_id"] = id
+                    let receipt = try await call("submit",payload)
+                    guard receipt["id"] as? String == id else { throw Problem.invalid }
+                    done?()
+                    try await sync()
+                    return
+                }
                 try enqueue(args)
                 done?()
                 if online { try await sync() }
@@ -239,10 +259,13 @@ import CryptoKit
         }
         if action == "search", let data = snapshot, Offline.readable(data), let query = args["query"] as? String {
             let cache = (try? account?.loadJSON(team,"corpus")) ?? [:]
-            let docs = Offline.valid(cache) ? cache["documents"] as? [Object] ?? [] : []
+            let lifetimeBound = min(lifetime,Offline.seconds(cache))
+            let until = (cache["validated"] as? Double ?? 0) + Double(lifetimeBound)
+            let valid = Offline.valid(cache) && until > Date().timeIntervalSince1970
+            let docs = valid ? Array((cache["byID"] as? [String:Object] ?? [:]).values) : []
             output = Offline.search(docs,query)
             if output.isEmpty { output = "이 기기에 저장된 검색 결과가 없습니다." }
-            else { searchValidation = cache["validated"] as? Double }
+            else { searchValidation = until }
         }
         guard online, action != "decide" || team == nil else { return }
         await perform {

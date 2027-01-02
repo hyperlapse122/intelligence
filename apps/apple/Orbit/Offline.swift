@@ -26,36 +26,28 @@ extension Session {
     }
 
     @MainActor
-    func refreshCorpus(_ team: String?, invalidate: () -> Void,
-                       fetch: (String, Int) async throws -> Object) async throws {
-        var old = try loadJSON(team,"corpus")
-        var pages = Pages(stamp:old["stamp"] as? String ?? "")
-        while true {
-            try Task.checkCancellation()
-            let page: Object
-            do { page = try await fetch(pages.stamp,pages.offset) }
-            catch Problem.restricted {
-                invalidate()
-                try clearCorpus(team)
-                throw Problem.restricted
-            }
-            if pages.offset == 0 {
-                if page["unchanged"] as? Bool == true, !pages.stamp.isEmpty,
-                   page["stamp"] as? String == pages.stamp, old["documents"] is [Object] {
-                    old["validated"] = Date().timeIntervalSince1970
-                    try saveJSON(old,team,"corpus")
-                    return
-                }
-                invalidate()
-                try clearCorpus(team)
-                guard page["unchanged"] as? Bool != true else { throw Problem.conflict }
-            }
-            if try pages.accept(page) {
-                try saveJSON(["stamp":pages.stamp,"documents":pages.docs,
-                              "validated":Date().timeIntervalSince1970],team,"corpus")
-                return
-            }
+    func refreshCorpus(_ team: String?, limits: Object, invalidate: () -> Void,
+                       fetch: (String) async throws -> Object) async throws {
+        let old = try loadJSON(team,"corpus")
+        let payload: Object
+        do { payload = try await fetch(old["cursor"] as? String ?? "") }
+        catch Problem.restricted {
+            invalidate()
+            try clearCorpus(team)
+            throw Problem.restricted
         }
+        guard let reset = payload["reset"] as? Bool, let cursor = payload["cursor"] as? String,
+              let deleted = payload["deleted"] as? [String], let updates = payload["upserts"] as? [Object] else { throw Problem.invalid }
+        var docs: [String:Object] = reset ? [:] : old["byID"] as? [String:Object] ?? [:]
+        for id in deleted { docs[id] = nil }
+        for doc in updates {
+            guard let id = doc["id"] as? String, !id.isEmpty, doc["vector"] is [Double],
+                  doc["source"] is String, doc["title"] is String, doc["text"] is String else { throw Problem.invalid }
+            docs[id] = doc
+        }
+        try saveJSON(["cursor":cursor,"byID":docs,"limits":limits,
+                      "validated":Date().timeIntervalSince1970],team,"corpus")
+        if reset || !updates.isEmpty || !deleted.isEmpty { invalidate() }
     }
 
     func purge(_ team: String?) {
@@ -74,9 +66,15 @@ extension Session {
 }
 
 enum Offline {
+    static func seconds(_ data: Object) -> Int {
+        max(0,min(86400,(data["limits"] as? Object)?["offline_seconds"] as? Int ?? 0))
+    }
+    static func events(_ data: Object) -> Int {
+        max(0,(data["limits"] as? Object)?["events"] as? Int ?? 0)
+    }
     static func valid(_ data: Object, now: Double = Date().timeIntervalSince1970) -> Bool {
         guard let checked = data["validated"] as? Double else { return false }
-        return (0..<86400).contains(now - checked)
+        return (0..<Double(seconds(data))).contains(now - checked)
     }
     static func readable(_ data: Object) -> Bool {
         let grants = Set(data["features"] as? [String] ?? [])
@@ -114,26 +112,31 @@ enum Offline {
     static func search(_ documents: [Object], _ query: String) -> String {
         let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard !terms.isEmpty else { return "" }
-        return documents.compactMap { doc -> String? in
+        var exact = [String]()
+        var sum = [Double]()
+        var candidates = [(String,[Double])]()
+        for doc in documents {
             let body = ["title","source","text"].compactMap { doc[$0] as? String }.joined(separator:"\n")
-            return terms.allSatisfy { body.localizedCaseInsensitiveContains($0) } ? body : nil
-        }.joined(separator:"\n\n")
-    }
-}
-
-struct Pages {
-    var stamp: String
-    var offset = 0
-    var docs = [Object]()
-    mutating func accept(_ page: Object) throws -> Bool {
-        guard let version = page["stamp"] as? String, !version.isEmpty,
-              offset == 0 || stamp == version, let batch = page["documents"] as? [Object] else { throw Problem.conflict }
-        stamp = version
-        docs += batch
-        if page["next"] is NSNull { return true }
-        guard let next = page["next"] as? Int, next > offset else { throw Problem.invalid }
-        offset = next
-        return false
+            let vector = doc["vector"] as? [Double] ?? []
+            let matches = terms.filter { body.localizedCaseInsensitiveContains($0) }.count
+            if matches == terms.count { exact.append(body) }
+            else { candidates.append((body,vector)) }
+            if matches > 0 && !vector.isEmpty {
+                if sum.isEmpty { sum = vector }
+                else if vector.count == sum.count {
+                    for i in sum.indices { sum[i] += vector[i] }
+                }
+            }
+        }
+        let norm = sqrt(sum.reduce(0) { $0 + $1 * $1 })
+        let ranked = candidates.compactMap { body, vector -> (String,Double)? in
+            guard norm > 0, vector.count == sum.count else { return nil }
+            let length = sqrt(vector.reduce(0) { $0 + $1 * $1 })
+            guard length > 0 else { return nil }
+            let score = zip(sum,vector).reduce(0.0) { $0 + $1.0 * $1.1 } / (norm * length)
+            return score > 0 ? (body,score) : nil
+        }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
+        return (exact.sorted() + ranked.map { $0.0 }).joined(separator:"\n\n")
     }
 }
 
@@ -153,12 +156,13 @@ extension Session {
     }
 
     @MainActor
-    func deliverGoals(_ team: String?, submit: (Object) async throws -> Object) async throws -> Bool {
+    func deliverGoals(_ team: String?, eventLimit: Int, submit: (Object) async throws -> Object) async throws -> Bool {
         let original = try queuedGoals(team)
         var delivered = 0
         for (index,item) in original.enumerated() {
             try Task.checkCancellation()
-            guard (team == nil ? item["team"] is NSNull : item["team"] as? String == team),
+            guard (item["writes"] as? [Object] ?? []).count <= eventLimit,
+                  (team == nil ? item["team"] is NSNull : item["team"] as? String == team),
                   team == nil || item["writes"] == nil,
                   let id = item["request_id"] as? String, id.utf8.count == 32,
                   id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { continue }

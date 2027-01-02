@@ -149,10 +149,20 @@ class MainActivity : ComponentActivity() {
 
 @Composable private fun Search(m: OrbitModel) {
     var query by remember { mutableStateOf("") }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),label = { Text("저장된 자료 검색") },
-        trailingIcon = { TextButton({ m.search(query) }, enabled = !m.busy && query.isNotBlank()) { Text("검색") } })
-    if ("ask" in m.scope.list("features").strings()) {
-        TextButton({ m.request("search", obj("query" to query)) }, enabled = !m.busy && query.isNotBlank()) {
+    val features = m.scope.list("features").strings()
+    val documentSearch = features.containsAll(corpusFeatures)
+    val offlineSearch = documentSearch && m.scope.lease() > 0L
+    val canSearch = !m.busy && query.isNotBlank()
+    val searchServer = { m.request("hybrid", obj("query" to query)) }
+    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+        label = { Text(if (documentSearch) "검색어" else "질문") },
+        trailingIcon = {
+            if (offlineSearch) TextButton({ m.search(query) }, enabled = canSearch) { Text("기기에서 검색") }
+            else if (documentSearch) TextButton(searchServer, enabled = canSearch) { Text("서버에서 검색") }
+        })
+    if (offlineSearch) TextButton(searchServer, enabled = canSearch) { Text("서버에서 검색") }
+    if ("ask" in features) {
+        TextButton({ m.request("search", obj("query" to query)) }, enabled = canSearch) {
             Text("서버에서 질문하기")
         }
     }
@@ -172,27 +182,49 @@ class MainActivity : ComponentActivity() {
 @Composable private fun Draft(m: OrbitModel) {
     val s = m.scope
     val revision = s.getString("revision")
-    val base = s.optJSONObject("edit")?.getString("draft") ?: s.getString("draft")
+    val serverDraft = s.getString("draft")
+    val edit = s.optJSONObject("edit")
+    val base = edit?.getString("draft") ?: serverDraft
+    val baseRevision = edit?.getString("revision") ?: revision
+    val baseDraft = edit?.optString("base_draft", serverDraft) ?: serverDraft
     var text by remember { mutableStateOf(base) }
     var original by remember { mutableStateOf(base) }
-    var basedOn by remember { mutableStateOf(revision) }
-    LaunchedEffect(base, revision) {
+    var basedOn by remember { mutableStateOf(baseRevision) }
+    var basedOnDraft by remember { mutableStateOf(baseDraft) }
+    LaunchedEffect(base, baseRevision, baseDraft) {
         if (text == original || text == base) {
             text = base
             original = base
-            basedOn = revision
+            basedOn = baseRevision
+            basedOnDraft = baseDraft
         }
     }
-    val conflict = s.conflict() || basedOn != revision && text != base
+    val conflict = s.conflict()
     Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Heading("공유 초안")
-        OutlinedTextField(text,{ if (it.length <= 4096) text = it },Modifier.fillMaxWidth(),minLines = 5,label = { Text("이 기기의 초안") })
+        OutlinedTextField(text, { if (it.length <= 4096) text = it }, Modifier.fillMaxWidth(),
+            enabled = !m.busy, minLines = 5, label = { Text("이 기기의 초안") })
         if (conflict) {
             Text("다른 기기가 저장한 초안",fontWeight = FontWeight.Bold)
-            Text(s.getString("draft"))
-            OutlinedButton({ text=s.getString("draft"); original=text; basedOn=revision; m.draft(null,revision) },enabled = !m.busy) { Text("서버 초안 사용") }
+            Text(serverDraft)
+            OutlinedButton({
+                text = serverDraft
+                original = serverDraft
+                basedOn = revision
+                basedOnDraft = serverDraft
+                m.draft(null, revision, serverDraft)
+            }, enabled = !m.busy) { Text("서버 초안 사용") }
         }
-        Button({ m.draft(text,if (conflict) revision else basedOn) },enabled = !m.busy) { Text(if (conflict) "내 내용으로 교체" else "저장 후 동기화") }
+        Button({
+            original = text
+            if (conflict) m.draft(text, revision, serverDraft) else m.draft(text, basedOn, basedOnDraft)
+        }, enabled = !m.busy) {
+            Text(when {
+                conflict -> "내 내용으로 교체"
+                s.lease() == 0L -> "서버에 저장"
+                else -> "저장 후 동기화"
+            })
+        }
     }
 }
 
@@ -200,6 +232,7 @@ class MainActivity : ComponentActivity() {
     var title by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     val targets = m.scope.list("targets").strings()
+    val eventLimit = m.scope.eventLimit()
     val events = remember { mutableStateListOf<Obj>() }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -212,10 +245,15 @@ class MainActivity : ComponentActivity() {
                 supportingContent = { Text(event.getString("name") + " · " + Instant.ofEpochSecond(event.getJSONObject("action").getLong("start")).atZone(ZoneId.systemDefault()).toLocalDateTime()) },
                 trailingContent = { TextButton({ events.remove(event) }) { Text("삭제") } })
         }
-        if (targets.isNotEmpty() && events.size < 21) item { AddEvent(targets) { events.add(it) } }
+        if (targets.isNotEmpty() && events.size < eventLimit) item { AddEvent(targets) { events.add(it) } }
         item {
+            if (targets.isNotEmpty() && events.size >= eventLimit) {
+                Text("일정은 최대 ${eventLimit}개까지 추가할 수 있습니다.")
+            }
             Button({ m.queue(title, query, JSONArray(events)) { title=""; query=""; events.clear() } },
-                enabled = !m.busy && title.isNotBlank() && query.isNotBlank()) { Text("저장 후 전송") }
+                enabled = !m.busy && title.isNotBlank() && query.isNotBlank() && events.size <= eventLimit) {
+                Text(if (m.scope.lease() == 0L) "서버에 전송" else "저장 후 전송")
+            }
             if (m.output.isNotEmpty()) Text(m.output)
             Heading("전송 대기 및 실행 기록")
         }

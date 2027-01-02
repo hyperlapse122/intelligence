@@ -6,7 +6,7 @@ Open this folder in Android Studio or run `./gradlew testDebugUnitTest lintDebug
 
 1. Use the [Orbit web app](../orbit/workspace.md) to issue a one-time personal device code. Enter the HTTPS origin and the code in the Android app. The [server proxy](../apple/README.md#pairing-and-transport) must preserve Authorization.
 2. Sync each workspace you want to carry offline. The personal view has this week's agenda, search, goals, a shared draft and approval requests. Team views omit personal life data. The home screen widget opens a destination without displaying private content.
-3. Search matches all entered terms across the locally stored title, body and source. An initial download requires read, ask, graph, index and resolve. Reconnect after 24 hours. A device cannot learn about access changes while disconnected.
+3. Search matches all entered terms across the locally stored title, body and source. An initial download requires read, ask, graph, index and resolve. Reconnect within the configured lease (24 hours by default). A device cannot learn about access changes while disconnected.
 4. Use the draft save button before leaving the editor. If someone else saved first, review both versions. Keep the server version or edit your text and explicitly replace the displayed revision.
 5. Saving a goal records it on the device before sending. The same request ID survives a restart. A queued goal may include up to 21 calendar proposals. Check the schedule in your device time zone. Approval and execution require the server. Stopping retries does not undo a request already received by the server.
 

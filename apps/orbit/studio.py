@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import goals
 import life_ai
+import limits
 
 _DAY = re.compile(r"모레|" + life_ai._DATE, re.IGNORECASE)
 _CLOCK = re.compile(
@@ -245,14 +246,19 @@ _SEPARATOR = re.compile(
 )
 
 
-def _events(query, targets, zone, team, previous, message):
+def _events(query, targets, zone, team, previous, message, limit):
+    limit_reply = (
+        f"일정은 최대 {limit}개까지 제안할 수 있어요. 요청을 나눠 주세요."
+        if limit
+        else "이 계정에서는 일정을 제안할 수 없어요. 조회할 내용만 알려 주세요."
+    )
     prior = previous.get("writes") if previous else None
     if prior is not None:
-        if (
-            not isinstance(prior, list)
-            or not 1 <= len(prior) <= 21
-            or not all(_prior_event({"write": w}, targets, zone) for w in prior)
-        ):
+        if not isinstance(prior, list) or not prior:
+            return [], "일정의 대상과 시간을 확인한 뒤 다시 입력해 주세요."
+        if len(prior) > limit:
+            return [], limit_reply
+        if not all(_prior_event({"write": w}, targets, zone) for w in prior):
             return [], "일정의 대상과 시간을 확인한 뒤 다시 입력해 주세요."
         if _STOP.search(message) and not _STEP_EDIT.search(message):
             return [], "일정 추가를 초안에서 뺐어요."
@@ -270,11 +276,13 @@ def _events(query, targets, zone, team, previous, message):
         # A new request must not replay a previous batch as a single event.
         source = message if prior else query
         write, reply = _calendar(source, targets, zone, team, previous, message)
+        if write and not limit:
+            return [], limit_reply
         if prior and write:
             if write in prior:
                 return prior, "이미 초안에 있는 일정이에요. 각 일정을 확인해 주세요."
-            if len(prior) == 21:
-                return prior, "일정은 최대 21개까지 제안할 수 있어요."
+            if len(prior) == limit:
+                return prior, limit_reply
             return [
                 *prior,
                 write,
@@ -287,8 +295,8 @@ def _events(query, targets, zone, team, previous, message):
     ):
         parts.pop(0)
     writes = list(prior or [])
-    if len(writes) + len(parts) > 21:
-        return [], "일정은 최대 21개까지 제안할 수 있어요. 요청을 나눠 주세요."
+    if len(writes) + len(parts) > limit:
+        return [], limit_reply
     day = None
     for number, part in enumerate(parts, 1):
         if match := _DAY.search(part):
@@ -353,6 +361,7 @@ def draft(app, team, body):
     if len(query) > 4096 or " / 일정 추가: " in query:
         raise ValueError("Invalid studio query")
 
+    policy = limits.get(app.config)
     targets = _targets(app, team)
     writes, reply = _events(
         query,
@@ -361,9 +370,15 @@ def draft(app, team, body):
         team,
         previous,
         message.strip(),
+        min(policy["events"], policy["budget"] - 1),
     )
     config = app.model_config(team)
-    steps = goals._model_steps(config, "plan", query, 3) if config.get("ai") else None
+    step_limit = min(len(goals._FIELDS), policy["budget"] - len(writes))
+    steps = (
+        goals._model_steps(config, "plan", query, step_limit)
+        if config.get("ai")
+        else None
+    )
     if not steps:
         steps = ["reason"]
         if re.search(r"정리|종합|검토|요약|기억", query):
@@ -372,7 +387,7 @@ def draft(app, team, body):
             steps.append("recommend")
     return {
         "query": query,
-        "steps": _revise_steps(previous, message, steps),
+        "steps": _revise_steps(previous, message, steps)[:step_limit],
         "targets": targets,
         "write": writes[0] if len(writes) == 1 else None,
         **({"writes": writes} if len(writes) > 1 else {}),

@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+import continuity
 import life_store
+import limits
 import workspace_api
 from life import Personal, digest, identifier
 
@@ -112,22 +114,35 @@ def _save(app, team, body, key, token):
         _check(state, key, token)
         drafts = state.setdefault("handoff", {})
         current = drafts.get(app.scope(team), {"revision": "0"})
-        intent = digest([key, request_id, body["revision"], draft])
+        base = body.get("base_draft")
+        if base is not None and (not isinstance(base, str) or len(base) > 4096):
+            raise ValueError("Invalid base")
+        intent = digest([key, request_id, body["revision"], draft, base])
         if current.get("intent") == intent:
-            return {"revision": current["revision"]}
-        if (
-            current["revision"] != body["revision"]
-            or current.get("request_id") == request_id
-        ):
-            raise FileExistsError("Draft changed")
+            return {"revision": current["revision"], "draft": current["draft"]}
+        if current.get("request_id") == request_id:
+            raise FileExistsError("Request changed")
+        accepted = current.get("accepted", [])
+        if request_id in accepted:
+            raise FileExistsError("Draft already superseded")
+        history = current.get("history", {})
+        if current["revision"] != body["revision"]:
+            if base is None or history.get(body["revision"]) != digest(base):
+                raise FileExistsError("Unknown draft base")
+            draft = continuity.merge(base, draft, current["draft"])
+        history[current["revision"]] = digest(current.get("draft", ""))
+        if len(history) > 32:
+            del history[next(iter(history))]
         revision = uuid4().hex
         drafts[app.scope(team)] = {
             "revision": revision,
             "draft": draft,
             "request_id": request_id,
             "intent": intent,
+            "history": history,
+            "accepted": [*accepted[-32:], request_id],
         }
-        return {"revision": revision}
+        return {"revision": revision, "draft": draft}
 
 
 def _sync(app, team, *, weekly=False):
@@ -189,6 +204,7 @@ def _sync(app, team, *, weekly=False):
             if "read" in life_policy.enabled(app.config, name)
         ],
         "features": sorted(enabled),
+        "limits": limits.get(app.config),
         "goals": workflows,
         "pending": pending,
         "agenda": agenda,
@@ -331,6 +347,14 @@ def dispatch(server, authorization, body):
     app.guard("read", team)
     if action == "sync":
         result = _sync(app, team)
+    elif action == "corpus_delta":
+        rows = {doc["id"]: doc for doc in continuity.documents(app, team)}
+        with life_store.edit(app.config) as state:
+            result = continuity.changes(
+                _check(state, key, token), app.scope(team), body["cursor"], rows
+            )
+    elif action == "hybrid":
+        result = continuity.search(app, team, body["query"])
     elif action == "corpus":
         result = _corpus(app, team, body)
     elif action == "delta":
