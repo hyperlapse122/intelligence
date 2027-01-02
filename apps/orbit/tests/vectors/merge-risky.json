@@ -1,0 +1,1881 @@
+{
+  "cases": [
+    {
+      "name": "fields",
+      "call": "merge",
+      "input": {"base": "Name: Jo\nAge: 30", "mine": "Name: Mi\nAge: 30", "theirs": "Name: Jo\nAge: 31"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "Name: Mi", "before": "Name: Jo", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "Age: 31", "before": "Age: 30", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "Name: Mi\nAge: 31"
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-fields",
+      "call": "merge",
+      "input": {"base": "장소: 서울\n담당: 민수", "mine": "장소: 대전\n담당: 민수", "theirs": "장소: 서울\n담당: 지수"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "장소: 대전", "before": "장소: 서울", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "담당: 지수", "before": "담당: 민수", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "장소: 대전\n담당: 지수"
+          }
+        }
+      }
+    },
+    {
+      "name": "sentences",
+      "call": "merge",
+      "input": {
+        "base": "Tom arrived. Mia left.",
+        "mine": "Jon arrived. Mia left.",
+        "theirs": "Tom arrived. Ann left."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Tom arrived. Mia left."],
+                  "combined": "Jon arrived. Ann left.",
+                  "mine": ["Jon arrived. Mia left."],
+                  "theirs": ["Tom arrived. Ann left."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sentences/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Tom arrived. Mia left.",
+        "mine": "Jon arrived. Mia left.",
+        "theirs": "Tom arrived. Ann left.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Jon arrived. Mia left."}}
+    },
+    {
+      "name": "sentences/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Tom arrived. Mia left.",
+        "mine": "Jon arrived. Mia left.",
+        "theirs": "Tom arrived. Ann left.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Tom arrived. Ann left."}}
+    },
+    {
+      "name": "sentences/combined",
+      "call": "resolve",
+      "input": {
+        "base": "Tom arrived. Mia left.",
+        "mine": "Jon arrived. Mia left.",
+        "theirs": "Tom arrived. Ann left.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "Jon arrived. Ann left."}}
+    },
+    {
+      "name": "ko-sentences",
+      "call": "merge",
+      "input": {"base": "비가 와요. 밥을 먹어요.", "mine": "눈이 와요. 밥을 먹어요.", "theirs": "비가 와요. 빵을 먹어요."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["비가 와요. 밥을 먹어요."],
+                  "combined": "눈이 와요. 빵을 먹어요.",
+                  "mine": ["눈이 와요. 밥을 먹어요."],
+                  "theirs": ["비가 와요. 빵을 먹어요."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-sentences/mine",
+      "call": "resolve",
+      "input": {
+        "base": "비가 와요. 밥을 먹어요.",
+        "mine": "눈이 와요. 밥을 먹어요.",
+        "theirs": "비가 와요. 빵을 먹어요.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "눈이 와요. 밥을 먹어요."}}
+    },
+    {
+      "name": "ko-sentences/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "비가 와요. 밥을 먹어요.",
+        "mine": "눈이 와요. 밥을 먹어요.",
+        "theirs": "비가 와요. 빵을 먹어요.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "비가 와요. 빵을 먹어요."}}
+    },
+    {
+      "name": "ko-sentences/combined",
+      "call": "resolve",
+      "input": {
+        "base": "비가 와요. 밥을 먹어요.",
+        "mine": "눈이 와요. 밥을 먹어요.",
+        "theirs": "비가 와요. 빵을 먹어요.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "눈이 와요. 빵을 먹어요."}}
+    },
+    {
+      "name": "inline",
+      "call": "merge",
+      "input": {
+        "base": "Call Ann and email Ben.",
+        "mine": "Call May and email Ben.",
+        "theirs": "Call Ann and email Joe."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Call Ann and email Ben."],
+                  "mine": ["Call May and email Ben."],
+                  "theirs": ["Call Ann and email Joe."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "inline/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Call Ann and email Ben.",
+        "mine": "Call May and email Ben.",
+        "theirs": "Call Ann and email Joe.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Call May and email Ben."}}
+    },
+    {
+      "name": "inline/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Call Ann and email Ben.",
+        "mine": "Call May and email Ben.",
+        "theirs": "Call Ann and email Joe.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Call Ann and email Joe."}}
+    },
+    {
+      "name": "ko-inline",
+      "call": "merge",
+      "input": {"base": "사과 두 개와 배 세 개", "mine": "사과 한 개와 배 세 개", "theirs": "사과 두 개와 배 네 개"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["사과 두 개와 배 세 개"], "mine": ["사과 한 개와 배 세 개"], "theirs": ["사과 두 개와 배 네 개"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-inline/mine",
+      "call": "resolve",
+      "input": {
+        "base": "사과 두 개와 배 세 개",
+        "mine": "사과 한 개와 배 세 개",
+        "theirs": "사과 두 개와 배 네 개",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "사과 한 개와 배 세 개"}}
+    },
+    {
+      "name": "ko-inline/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "사과 두 개와 배 세 개",
+        "mine": "사과 한 개와 배 세 개",
+        "theirs": "사과 두 개와 배 네 개",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "사과 두 개와 배 네 개"}}
+    },
+    {
+      "name": "checkbox",
+      "call": "merge",
+      "input": {"base": "- [ ] wash\n- [ ] dry", "mine": "- [x] wash\n- [ ] dry", "theirs": "- [ ] wash\n- [ ] fold"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "- [x] wash",
+                "before": "- [ ] wash",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "- [ ] fold",
+                "before": "- [ ] dry",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "- [x] wash\n- [ ] fold"
+          }
+        }
+      }
+    },
+    {
+      "name": "list-ends",
+      "call": "merge",
+      "input": {"base": "- apple\n- milk", "mine": "- egg\n- apple\n- milk", "theirs": "- apple\n- milk\n- tea"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- egg", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "- tea", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- egg\n- apple\n- milk\n- tea"
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-list",
+      "call": "merge",
+      "input": {"base": "감자\n배추\n파", "mine": "무\n배추\n파", "theirs": "감자\n배추\n마늘"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "무", "before": "감자", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "마늘", "before": "파", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "무\n배추\n마늘"
+          }
+        }
+      }
+    },
+    {
+      "name": "drop-edit",
+      "call": "merge",
+      "input": {"base": "red\ngreen\nblue", "mine": "green\nblue", "theirs": "red\ngreen\ncyan"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "red", "change": "deleted", "line": 0, "lines": 0, "origin": "mine"},
+              {"after": "cyan", "before": "blue", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "green\ncyan"
+          }
+        }
+      }
+    },
+    {
+      "name": "adjacent-delete",
+      "call": "merge",
+      "input": {"base": "red\ngreen\nblue", "mine": "green\nblue", "theirs": "red\nblue"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "red", "change": "deleted", "line": 0, "lines": 0, "origin": "mine"},
+              {"after": "", "before": "green", "change": "deleted", "line": 0, "lines": 0, "origin": "theirs"}
+            ],
+            "text": "blue"
+          }
+        }
+      }
+    },
+    {
+      "name": "heading",
+      "call": "merge",
+      "input": {"base": "## Trip\nBus\nHotel", "mine": "## Vacation\nBus\nHotel", "theirs": "## Trip\nBus\nHostel"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "## Vacation",
+                "before": "## Trip",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {"after": "Hostel", "before": "Hotel", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "## Vacation\nBus\nHostel"
+          }
+        }
+      }
+    },
+    {
+      "name": "two-amounts",
+      "call": "merge",
+      "input": {"base": "Tea $2, coffee $3.", "mine": "Tea $4, coffee $3.", "theirs": "Tea $2, coffee $5."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Tea $2, coffee $3."],
+                  "mine": ["Tea $4, coffee $3."],
+                  "theirs": ["Tea $2, coffee $5."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "two-amounts/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Tea $2, coffee $3.",
+        "mine": "Tea $4, coffee $3.",
+        "theirs": "Tea $2, coffee $5.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Tea $4, coffee $3."}}
+    },
+    {
+      "name": "two-amounts/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Tea $2, coffee $3.",
+        "mine": "Tea $4, coffee $3.",
+        "theirs": "Tea $2, coffee $5.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Tea $2, coffee $5."}}
+    },
+    {
+      "name": "dates",
+      "call": "merge",
+      "input": {
+        "base": "Kim born 1980. Lee born 1990.",
+        "mine": "Kim born 1981. Lee born 1990.",
+        "theirs": "Kim born 1980. Lee born 1992."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Kim born 1980. Lee born 1990."],
+                  "mine": ["Kim born 1981. Lee born 1990."],
+                  "theirs": ["Kim born 1980. Lee born 1992."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "dates/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Kim born 1980. Lee born 1990.",
+        "mine": "Kim born 1981. Lee born 1990.",
+        "theirs": "Kim born 1980. Lee born 1992.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Kim born 1981. Lee born 1990."}}
+    },
+    {
+      "name": "dates/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Kim born 1980. Lee born 1990.",
+        "mine": "Kim born 1981. Lee born 1990.",
+        "theirs": "Kim born 1980. Lee born 1992.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Kim born 1980. Lee born 1992."}}
+    },
+    {
+      "name": "newlines",
+      "call": "merge",
+      "input": {"base": "A\r\nB\r\nC\r\n", "mine": "AA\r\nB\r\nC\r\n", "theirs": "A\r\nB\r\nCC\r\n"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "AA", "before": "A", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "CC", "before": "C", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "AA\r\nB\r\nCC\r\n"
+          }
+        }
+      }
+    },
+    {
+      "name": "emoji",
+      "call": "merge",
+      "input": {"base": "🍏 x 2 | 🍊 x 3", "mine": "🍏 x 4 | 🍊 x 3", "theirs": "🍏 x 2 | 🍊 x 5"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["🍏 x 2 | 🍊 x 3"], "mine": ["🍏 x 4 | 🍊 x 3"], "theirs": ["🍏 x 2 | 🍊 x 5"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "emoji/mine",
+      "call": "resolve",
+      "input": {
+        "base": "🍏 x 2 | 🍊 x 3",
+        "mine": "🍏 x 4 | 🍊 x 3",
+        "theirs": "🍏 x 2 | 🍊 x 5",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "🍏 x 4 | 🍊 x 3"}}
+    },
+    {
+      "name": "emoji/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "🍏 x 2 | 🍊 x 3",
+        "mine": "🍏 x 4 | 🍊 x 3",
+        "theirs": "🍏 x 2 | 🍊 x 5",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "🍏 x 2 | 🍊 x 5"}}
+    },
+    {
+      "name": "punct",
+      "call": "merge",
+      "input": {"base": "Ready? Go!", "mine": "Set? Go!", "theirs": "Ready? Run!"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Ready? Go!"],
+                  "combined": "Set? Run!",
+                  "mine": ["Set? Go!"],
+                  "theirs": ["Ready? Run!"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "punct/mine",
+      "call": "resolve",
+      "input": {"base": "Ready? Go!", "mine": "Set? Go!", "theirs": "Ready? Run!", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "Set? Go!"}}
+    },
+    {
+      "name": "punct/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Ready? Go!",
+        "mine": "Set? Go!",
+        "theirs": "Ready? Run!",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Ready? Run!"}}
+    },
+    {
+      "name": "punct/combined",
+      "call": "resolve",
+      "input": {
+        "base": "Ready? Go!",
+        "mine": "Set? Go!",
+        "theirs": "Ready? Run!",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "Set? Run!"}}
+    },
+    {
+      "name": "same-line",
+      "call": "merge",
+      "input": {"base": "town=Seoul; color=red", "mine": "town=Busan; color=red", "theirs": "town=Seoul; color=blue"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["town=Seoul; color=red"],
+                  "mine": ["town=Busan; color=red"],
+                  "theirs": ["town=Seoul; color=blue"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-line/mine",
+      "call": "resolve",
+      "input": {
+        "base": "town=Seoul; color=red",
+        "mine": "town=Busan; color=red",
+        "theirs": "town=Seoul; color=blue",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "town=Busan; color=red"}}
+    },
+    {
+      "name": "same-line/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "town=Seoul; color=red",
+        "mine": "town=Busan; color=red",
+        "theirs": "town=Seoul; color=blue",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "town=Seoul; color=blue"}}
+    },
+    {
+      "name": "move-edit",
+      "call": "merge",
+      "input": {"base": "a\nb\nc\nd", "mine": "b\nc\nd\na", "theirs": "A\nb\nc\nd"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["a", "b", "c", "d"], "mine": ["b", "c", "d", "a"], "theirs": ["A", "b", "c", "d"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-edit/mine",
+      "call": "resolve",
+      "input": {"base": "a\nb\nc\nd", "mine": "b\nc\nd\na", "theirs": "A\nb\nc\nd", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "b\nc\nd\na"}}
+    },
+    {
+      "name": "move-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "a\nb\nc\nd",
+        "mine": "b\nc\nd\na",
+        "theirs": "A\nb\nc\nd",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "A\nb\nc\nd"}}
+    },
+    {
+      "name": "move-other",
+      "call": "merge",
+      "input": {"base": "a\nb\nc\nd", "mine": "d\na\nb\nc", "theirs": "a\nB\nc\nd"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "d", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "B", "before": "b", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "d", "change": "deleted", "line": 4, "lines": 0, "origin": "mine"}
+            ],
+            "text": "d\na\nB\nc"
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-move",
+      "call": "merge",
+      "input": {"base": "월\n화\n수\n목", "mine": "월\n수\n목\n화", "theirs": "월\n화요일\n수\n목"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["월"]}},
+              {"choice": {"base": ["화", "수", "목"], "mine": ["수", "목", "화"], "theirs": ["화요일", "수", "목"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-move/mine",
+      "call": "resolve",
+      "input": {
+        "base": "월\n화\n수\n목",
+        "mine": "월\n수\n목\n화",
+        "theirs": "월\n화요일\n수\n목",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "월\n수\n목\n화"}}
+    },
+    {
+      "name": "ko-move/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "월\n화\n수\n목",
+        "mine": "월\n수\n목\n화",
+        "theirs": "월\n화요일\n수\n목",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "월\n화요일\n수\n목"}}
+    },
+    {
+      "name": "long-paragraph",
+      "call": "merge",
+      "input": {
+        "base": {"$text": [["Star", 1], ["t. Read i", 800], ["t. End.", 1]]},
+        "mine": {"$text": [["Begin", 1], [". Read it", 800], [". End.", 1]]},
+        "theirs": {"$text": [["Star", 1], ["t. Read i", 800], ["t. Done.", 1]]}
+      },
+      "output": {"error": "too_long"}
+    },
+    {
+      "name": "long-single",
+      "call": "merge",
+      "input": {
+        "base": {"$text": [["first=", 1], ["x", 12000], [" last=1", 1]]},
+        "mine": {"$text": [["head=", 1], ["x", 12000], [" last=1", 1]]},
+        "theirs": {"$text": [["first=", 1], ["x", 12000], [" tail=1", 1]]}
+      },
+      "output": {"error": "too_long"}
+    },
+    {
+      "name": "ko-long",
+      "call": "merge",
+      "input": {
+        "base": {"$text": [["앞", 1], ["\n내용", 2000], ["\n끝", 1]]},
+        "mine": {"$text": [["처음", 1], ["\n내용", 2000], ["\n끝", 1]]},
+        "theirs": {"$text": [["앞", 1], ["\n내용", 2000], ["\n마지막", 1]]}
+      },
+      "output": {"error": "too_long"}
+    },
+    {
+      "name": "range",
+      "call": "merge",
+      "input": {
+        "base": "Start 10:00\nEnd 12:00",
+        "mine": "Start 11:00\nEnd 12:00",
+        "theirs": "Start 10:00\nEnd 10:30"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "Start 11:00",
+                "before": "Start 10:00",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "End 10:30",
+                "before": "End 12:00",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "Start 11:00\nEnd 10:30"
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-range",
+      "call": "merge",
+      "input": {"base": "시작 3월 1일\n종료 3월 9일", "mine": "시작 3월 8일\n종료 3월 9일", "theirs": "시작 3월 1일\n종료 3월 5일"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "시작 3월 8일", "before": "시작 3월 1일", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {
+                "after": "종료 3월 5일",
+                "before": "종료 3월 9일",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "시작 3월 8일\n종료 3월 5일"
+          }
+        }
+      }
+    },
+    {
+      "name": "budget",
+      "call": "merge",
+      "input": {"base": "Limit $100. Cost $60.", "mine": "Limit $70. Cost $60.", "theirs": "Limit $100. Cost $90."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Limit $100. Cost $60."],
+                  "mine": ["Limit $70. Cost $60."],
+                  "theirs": ["Limit $100. Cost $90."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "budget/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Limit $100. Cost $60.",
+        "mine": "Limit $70. Cost $60.",
+        "theirs": "Limit $100. Cost $90.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Limit $70. Cost $60."}}
+    },
+    {
+      "name": "budget/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Limit $100. Cost $60.",
+        "mine": "Limit $70. Cost $60.",
+        "theirs": "Limit $100. Cost $90.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Limit $100. Cost $90."}}
+    },
+    {
+      "name": "ko-budget",
+      "call": "merge",
+      "input": {"base": "잔액 8만 원. 지출 2만 원.", "mine": "잔액 4만 원. 지출 2만 원.", "theirs": "잔액 8만 원. 지출 6만 원."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["잔액 8만 원. 지출 2만 원."],
+                  "combined": "잔액 4만 원. 지출 6만 원.",
+                  "mine": ["잔액 4만 원. 지출 2만 원."],
+                  "theirs": ["잔액 8만 원. 지출 6만 원."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-budget/mine",
+      "call": "resolve",
+      "input": {
+        "base": "잔액 8만 원. 지출 2만 원.",
+        "mine": "잔액 4만 원. 지출 2만 원.",
+        "theirs": "잔액 8만 원. 지출 6만 원.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "잔액 4만 원. 지출 2만 원."}}
+    },
+    {
+      "name": "ko-budget/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "잔액 8만 원. 지출 2만 원.",
+        "mine": "잔액 4만 원. 지출 2만 원.",
+        "theirs": "잔액 8만 원. 지출 6만 원.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "잔액 8만 원. 지출 6만 원."}}
+    },
+    {
+      "name": "ko-budget/combined",
+      "call": "resolve",
+      "input": {
+        "base": "잔액 8만 원. 지출 2만 원.",
+        "mine": "잔액 4만 원. 지출 2만 원.",
+        "theirs": "잔액 8만 원. 지출 6만 원.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "잔액 4만 원. 지출 6만 원."}}
+    },
+    {
+      "name": "seats",
+      "call": "merge",
+      "input": {
+        "base": "Capacity 40\nBooked 10",
+        "mine": "Capacity 20\nBooked 10",
+        "theirs": "Capacity 40\nBooked 30"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "Capacity 20",
+                "before": "Capacity 40",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "Booked 30",
+                "before": "Booked 10",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "Capacity 20\nBooked 30"
+          }
+        }
+      }
+    },
+    {
+      "name": "permission",
+      "call": "merge",
+      "input": {
+        "base": "Publishing permitted: yes\nPublished: no",
+        "mine": "Publishing permitted: no\nPublished: no",
+        "theirs": "Publishing permitted: yes\nPublished: yes"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "Publishing permitted: no",
+                "before": "Publishing permitted: yes",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "Published: yes",
+                "before": "Published: no",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "Publishing permitted: no\nPublished: yes"
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-permission",
+      "call": "merge",
+      "input": {"base": "촬영 가능\n촬영 안 함", "mine": "촬영 금지\n촬영 안 함", "theirs": "촬영 가능\n촬영 완료"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "촬영 금지", "before": "촬영 가능", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "촬영 완료", "before": "촬영 안 함", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "촬영 금지\n촬영 완료"
+          }
+        }
+      }
+    },
+    {
+      "name": "negation",
+      "call": "merge",
+      "input": {
+        "base": "No peanuts allowed. Serve rice.",
+        "mine": "No almonds allowed. Serve rice.",
+        "theirs": "No peanuts allowed. Serve almonds."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["No peanuts allowed. Serve rice."],
+                  "combined": "No almonds allowed. Serve almonds.",
+                  "mine": ["No almonds allowed. Serve rice."],
+                  "theirs": ["No peanuts allowed. Serve almonds."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "negation/mine",
+      "call": "resolve",
+      "input": {
+        "base": "No peanuts allowed. Serve rice.",
+        "mine": "No almonds allowed. Serve rice.",
+        "theirs": "No peanuts allowed. Serve almonds.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "No almonds allowed. Serve rice."}}
+    },
+    {
+      "name": "negation/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "No peanuts allowed. Serve rice.",
+        "mine": "No almonds allowed. Serve rice.",
+        "theirs": "No peanuts allowed. Serve almonds.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "No peanuts allowed. Serve almonds."}}
+    },
+    {
+      "name": "negation/combined",
+      "call": "resolve",
+      "input": {
+        "base": "No peanuts allowed. Serve rice.",
+        "mine": "No almonds allowed. Serve rice.",
+        "theirs": "No peanuts allowed. Serve almonds.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "No almonds allowed. Serve almonds."}}
+    },
+    {
+      "name": "ko-negation",
+      "call": "merge",
+      "input": {"base": "우유는 안 돼요. 물을 주세요.", "mine": "커피는 안 돼요. 물을 주세요.", "theirs": "우유는 안 돼요. 커피를 주세요."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["우유는 안 돼요. 물을 주세요."],
+                  "combined": "커피는 안 돼요. 커피를 주세요.",
+                  "mine": ["커피는 안 돼요. 물을 주세요."],
+                  "theirs": ["우유는 안 돼요. 커피를 주세요."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-negation/mine",
+      "call": "resolve",
+      "input": {
+        "base": "우유는 안 돼요. 물을 주세요.",
+        "mine": "커피는 안 돼요. 물을 주세요.",
+        "theirs": "우유는 안 돼요. 커피를 주세요.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "커피는 안 돼요. 물을 주세요."}}
+    },
+    {
+      "name": "ko-negation/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "우유는 안 돼요. 물을 주세요.",
+        "mine": "커피는 안 돼요. 물을 주세요.",
+        "theirs": "우유는 안 돼요. 커피를 주세요.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "우유는 안 돼요. 커피를 주세요."}}
+    },
+    {
+      "name": "ko-negation/combined",
+      "call": "resolve",
+      "input": {
+        "base": "우유는 안 돼요. 물을 주세요.",
+        "mine": "커피는 안 돼요. 물을 주세요.",
+        "theirs": "우유는 안 돼요. 커피를 주세요.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "커피는 안 돼요. 커피를 주세요."}}
+    },
+    {
+      "name": "deadline",
+      "call": "merge",
+      "input": {
+        "base": "Due June 30. Submit June 10.",
+        "mine": "Due June 15. Submit June 10.",
+        "theirs": "Due June 30. Submit June 20."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Due June 30. Submit June 10."],
+                  "mine": ["Due June 15. Submit June 10."],
+                  "theirs": ["Due June 30. Submit June 20."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "deadline/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Due June 30. Submit June 10.",
+        "mine": "Due June 15. Submit June 10.",
+        "theirs": "Due June 30. Submit June 20.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Due June 15. Submit June 10."}}
+    },
+    {
+      "name": "deadline/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Due June 30. Submit June 10.",
+        "mine": "Due June 15. Submit June 10.",
+        "theirs": "Due June 30. Submit June 20.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Due June 30. Submit June 20."}}
+    },
+    {
+      "name": "stock",
+      "call": "merge",
+      "input": {
+        "base": "On hand: 40\n\n- ship 10\n- reserve 5",
+        "mine": "On hand: 20\n\n- ship 10\n- reserve 5",
+        "theirs": "On hand: 40\n\n- ship 25\n- reserve 5"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "On hand: 20",
+                "before": "On hand: 40",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "- ship 25",
+                "before": "- ship 10",
+                "change": "edited",
+                "line": 2,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "On hand: 20\n\n- ship 25\n- reserve 5"
+          }
+        }
+      }
+    },
+    {
+      "name": "choice",
+      "call": "merge",
+      "input": {
+        "base": "Choose exactly one\n[x] a\n[ ] b\n[ ] c",
+        "mine": "Choose exactly one\n[ ] a\n[x] b\n[ ] c",
+        "theirs": "Choose exactly one\n[ ] a\n[ ] b\n[x] c"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "[ ] a", "before": "[x] a", "change": "edited", "line": 1, "lines": 1, "origin": "both"},
+              {"after": "[x] b", "before": "[ ] b", "change": "edited", "line": 2, "lines": 1, "origin": "mine"},
+              {"after": "[x] c", "before": "[ ] c", "change": "edited", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "Choose exactly one\n[ ] a\n[x] b\n[x] c"
+          }
+        }
+      }
+    },
+    {
+      "name": "long-risk",
+      "call": "merge",
+      "input": {
+        "base": {"$text": [["Minimum 2", 1], ["\nnote", 900], ["\nMaximum 10", 1]]},
+        "mine": {"$text": [["Minimum 8", 1], ["\nnote", 900], ["\nMaximum 10", 1]]},
+        "theirs": {"$text": [["Minimum 2", 1], ["\nnote", 900], ["\nMaximum 6", 1]]}
+      },
+      "output": {"error": "too_long"}
+    },
+    {
+      "name": "date-parts",
+      "call": "merge",
+      "input": {"base": "Due 2026-01-28", "mine": "Due 2026-02-28", "theirs": "Due 2026-01-31"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["Due 2026-01-28"], "mine": ["Due 2026-02-28"], "theirs": ["Due 2026-01-31"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "date-parts/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Due 2026-01-28",
+        "mine": "Due 2026-02-28",
+        "theirs": "Due 2026-01-31",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Due 2026-02-28"}}
+    },
+    {
+      "name": "date-parts/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Due 2026-01-28",
+        "mine": "Due 2026-02-28",
+        "theirs": "Due 2026-01-31",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Due 2026-01-31"}}
+    },
+    {
+      "name": "amount-parts",
+      "call": "merge",
+      "input": {"base": "Pay $125.50 now.", "mine": "Pay $140.50 now.", "theirs": "Pay $125.75 now."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["Pay $125.50 now."], "mine": ["Pay $140.50 now."], "theirs": ["Pay $125.75 now."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "amount-parts/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Pay $125.50 now.",
+        "mine": "Pay $140.50 now.",
+        "theirs": "Pay $125.75 now.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Pay $140.50 now."}}
+    },
+    {
+      "name": "amount-parts/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Pay $125.50 now.",
+        "mine": "Pay $140.50 now.",
+        "theirs": "Pay $125.75 now.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Pay $125.75 now."}}
+    },
+    {
+      "name": "same-word",
+      "call": "merge",
+      "input": {"base": "Approve request", "mine": "Reject request", "theirs": "Defer request"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["Approve request"], "mine": ["Reject request"], "theirs": ["Defer request"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-word/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Approve request",
+        "mine": "Reject request",
+        "theirs": "Defer request",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Reject request"}}
+    },
+    {
+      "name": "same-word/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Approve request",
+        "mine": "Reject request",
+        "theirs": "Defer request",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Defer request"}}
+    },
+    {
+      "name": "ko-word",
+      "call": "merge",
+      "input": {"base": "금요일에 만나요", "mine": "월요일에 만나요", "theirs": "화요일에 만나요"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["금요일에 만나요"], "mine": ["월요일에 만나요"], "theirs": ["화요일에 만나요"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-word/mine",
+      "call": "resolve",
+      "input": {"base": "금요일에 만나요", "mine": "월요일에 만나요", "theirs": "화요일에 만나요", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "월요일에 만나요"}}
+    },
+    {
+      "name": "ko-word/theirs",
+      "call": "resolve",
+      "input": {"base": "금요일에 만나요", "mine": "월요일에 만나요", "theirs": "화요일에 만나요", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "화요일에 만나요"}}
+    },
+    {
+      "name": "negate-edit",
+      "call": "merge",
+      "input": {"base": "Send $100 today.", "mine": "Do not send $100 today.", "theirs": "Send $500 today."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Send $100 today."],
+                  "mine": ["Do not send $100 today."],
+                  "theirs": ["Send $500 today."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "negate-edit/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Send $100 today.",
+        "mine": "Do not send $100 today.",
+        "theirs": "Send $500 today.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Do not send $100 today."}}
+    },
+    {
+      "name": "negate-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Send $100 today.",
+        "mine": "Do not send $100 today.",
+        "theirs": "Send $500 today.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Send $500 today."}}
+    },
+    {
+      "name": "ko-cancel",
+      "call": "merge",
+      "input": {"base": "내일 송금해요.", "mine": "내일 송금하지 마세요.", "theirs": "오늘 송금해요."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["내일 송금해요."], "mine": ["내일 송금하지 마세요."], "theirs": ["오늘 송금해요."]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-cancel/mine",
+      "call": "resolve",
+      "input": {"base": "내일 송금해요.", "mine": "내일 송금하지 마세요.", "theirs": "오늘 송금해요.", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "내일 송금하지 마세요."}}
+    },
+    {
+      "name": "ko-cancel/theirs",
+      "call": "resolve",
+      "input": {"base": "내일 송금해요.", "mine": "내일 송금하지 마세요.", "theirs": "오늘 송금해요.", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "오늘 송금해요."}}
+    },
+    {
+      "name": "move-delete",
+      "call": "merge",
+      "input": {"base": "a\nb\nc\nd", "mine": "b\nc\nd\na", "theirs": "b\nc\nd"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["a", "b", "c", "d"], "mine": ["b", "c", "d", "a"], "theirs": ["b", "c", "d"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-delete/mine",
+      "call": "resolve",
+      "input": {"base": "a\nb\nc\nd", "mine": "b\nc\nd\na", "theirs": "b\nc\nd", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "b\nc\nd\na"}}
+    },
+    {
+      "name": "move-delete/theirs",
+      "call": "resolve",
+      "input": {"base": "a\nb\nc\nd", "mine": "b\nc\nd\na", "theirs": "b\nc\nd", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "b\nc\nd"}}
+    },
+    {
+      "name": "move-twice",
+      "call": "merge",
+      "input": {"base": "a\nb\nc\nd\ne", "mine": "c\na\nb\nd\ne", "theirs": "a\nb\nd\ne\nc"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["a", "b", "c", "d", "e"],
+                  "mine": ["c", "a", "b", "d", "e"],
+                  "theirs": ["a", "b", "d", "e", "c"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-twice/mine",
+      "call": "resolve",
+      "input": {
+        "base": "a\nb\nc\nd\ne",
+        "mine": "c\na\nb\nd\ne",
+        "theirs": "a\nb\nd\ne\nc",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "c\na\nb\nd\ne"}}
+    },
+    {
+      "name": "move-twice/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "a\nb\nc\nd\ne",
+        "mine": "c\na\nb\nd\ne",
+        "theirs": "a\nb\nd\ne\nc",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "a\nb\nd\ne\nc"}}
+    },
+    {
+      "name": "competing-list",
+      "call": "merge",
+      "input": {"base": "a\nb", "mine": "a\nx\nb", "theirs": "a\ny\nb"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["a"]}},
+              {"choice": {"base": [], "mine": ["x"], "theirs": ["y"]}},
+              {"agreed": {"lines": ["b"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "competing-list/mine",
+      "call": "resolve",
+      "input": {"base": "a\nb", "mine": "a\nx\nb", "theirs": "a\ny\nb", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "a\nx\nb"}}
+    },
+    {
+      "name": "competing-list/theirs",
+      "call": "resolve",
+      "input": {"base": "a\nb", "mine": "a\nx\nb", "theirs": "a\ny\nb", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "a\ny\nb"}}
+    },
+    {
+      "name": "remove-edit",
+      "call": "merge",
+      "input": {"base": "a\nb\nc", "mine": "a\nc", "theirs": "a\nB\nc"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["a"]}},
+              {"choice": {"base": ["b"], "mine": [], "theirs": ["B"]}},
+              {"agreed": {"lines": ["c"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "remove-edit/mine",
+      "call": "resolve",
+      "input": {"base": "a\nb\nc", "mine": "a\nc", "theirs": "a\nB\nc", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "a\nc"}}
+    },
+    {
+      "name": "remove-edit/theirs",
+      "call": "resolve",
+      "input": {"base": "a\nb\nc", "mine": "a\nc", "theirs": "a\nB\nc", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "a\nB\nc"}}
+    },
+    {
+      "name": "empty",
+      "call": "merge",
+      "input": {"base": "", "mine": "Buy tea", "theirs": "Buy coffee"},
+      "output": {
+        "ok": {
+          "conflicted": {"segments": [{"choice": {"base": [""], "mine": ["Buy tea"], "theirs": ["Buy coffee"]}}]}
+        }
+      }
+    },
+    {
+      "name": "empty/mine",
+      "call": "resolve",
+      "input": {"base": "", "mine": "Buy tea", "theirs": "Buy coffee", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "Buy tea"}}
+    },
+    {
+      "name": "empty/theirs",
+      "call": "resolve",
+      "input": {"base": "", "mine": "Buy tea", "theirs": "Buy coffee", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "Buy coffee"}}
+    },
+    {
+      "name": "different-total",
+      "call": "merge",
+      "input": {"base": "Total 50", "mine": "Total 55", "theirs": "Total 60"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["Total 50"], "mine": ["Total 55"], "theirs": ["Total 60"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "different-total/mine",
+      "call": "resolve",
+      "input": {"base": "Total 50", "mine": "Total 55", "theirs": "Total 60", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "Total 55"}}
+    },
+    {
+      "name": "different-total/theirs",
+      "call": "resolve",
+      "input": {"base": "Total 50", "mine": "Total 55", "theirs": "Total 60", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "Total 60"}}
+    },
+    {
+      "name": "overlap",
+      "call": "merge",
+      "input": {"base": "Keep\nA\nB\nC\nEnd", "mine": "Keep\nC\nEnd", "theirs": "Keep\nA\nEnd"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "A", "change": "deleted", "line": 1, "lines": 0, "origin": "mine"},
+              {"after": "", "before": "B", "change": "deleted", "line": 1, "lines": 0, "origin": "both"},
+              {"after": "", "before": "C", "change": "deleted", "line": 1, "lines": 0, "origin": "theirs"}
+            ],
+            "text": "Keep\nEnd"
+          }
+        }
+      }
+    },
+    {
+      "name": "ko-overlap",
+      "call": "merge",
+      "input": {"base": "목록\n쌀\n콩\n물", "mine": "목록\n물", "theirs": "목록\n쌀"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "쌀", "change": "deleted", "line": 1, "lines": 0, "origin": "mine"},
+              {"after": "", "before": "콩", "change": "deleted", "line": 1, "lines": 0, "origin": "both"},
+              {"after": "", "before": "물", "change": "deleted", "line": 1, "lines": 0, "origin": "theirs"}
+            ],
+            "text": "목록"
+          }
+        }
+      }
+    },
+    {
+      "name": "sentence-overlap",
+      "call": "merge",
+      "input": {"base": "One. Two. Three. Four. Five.", "mine": "One. Four. Five.", "theirs": "One. Two. Five."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["One. Two. Three. Four. Five."],
+                  "mine": ["One. Four. Five."],
+                  "theirs": ["One. Two. Five."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sentence-overlap/mine",
+      "call": "resolve",
+      "input": {
+        "base": "One. Two. Three. Four. Five.",
+        "mine": "One. Four. Five.",
+        "theirs": "One. Two. Five.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "One. Four. Five."}}
+    },
+    {
+      "name": "sentence-overlap/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "One. Two. Three. Four. Five.",
+        "mine": "One. Four. Five.",
+        "theirs": "One. Two. Five.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "One. Two. Five."}}
+    },
+    {
+      "name": "mixed",
+      "call": "merge",
+      "input": {
+        "base": "Name Jo\nTime 9\nPlace A",
+        "mine": "Name Mo\nTime 8\nPlace A",
+        "theirs": "Name Jo\nTime 7\nPlace B"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "agreed": {
+                  "lines": ["Name Mo"],
+                  "notices": [
+                    {
+                      "after": "Name Mo",
+                      "before": "Name Jo",
+                      "change": "edited",
+                      "line": 0,
+                      "lines": 1,
+                      "origin": "mine"
+                    }
+                  ]
+                }
+              },
+              {"choice": {"base": ["Time 9"], "mine": ["Time 8"], "theirs": ["Time 7"]}},
+              {
+                "agreed": {
+                  "lines": ["Place B"],
+                  "notices": [
+                    {
+                      "after": "Place B",
+                      "before": "Place A",
+                      "change": "edited",
+                      "line": 0,
+                      "lines": 1,
+                      "origin": "theirs"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "mixed/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Name Jo\nTime 9\nPlace A",
+        "mine": "Name Mo\nTime 8\nPlace A",
+        "theirs": "Name Jo\nTime 7\nPlace B",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {"after": "Name Mo", "before": "Name Jo", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+            {"after": "Place B", "before": "Place A", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+          ],
+          "text": "Name Mo\nTime 8\nPlace B"
+        }
+      }
+    },
+    {
+      "name": "mixed/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Name Jo\nTime 9\nPlace A",
+        "mine": "Name Mo\nTime 8\nPlace A",
+        "theirs": "Name Jo\nTime 7\nPlace B",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {"after": "Name Mo", "before": "Name Jo", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+            {"after": "Place B", "before": "Place A", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+          ],
+          "text": "Name Mo\nTime 7\nPlace B"
+        }
+      }
+    },
+    {
+      "name": "mixed-delete",
+      "call": "merge",
+      "input": {"base": "head\nA\nB\ntail", "mine": "head\nB\nend", "theirs": "head\nA\nB\nfin"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "agreed": {
+                  "lines": ["head", "B"],
+                  "notices": [
+                    {"after": "", "before": "A", "change": "deleted", "line": 1, "lines": 0, "origin": "mine"}
+                  ]
+                }
+              },
+              {"choice": {"base": ["tail"], "mine": ["end"], "theirs": ["fin"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "mixed-delete/mine",
+      "call": "resolve",
+      "input": {
+        "base": "head\nA\nB\ntail",
+        "mine": "head\nB\nend",
+        "theirs": "head\nA\nB\nfin",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [{"after": "", "before": "A", "change": "deleted", "line": 1, "lines": 0, "origin": "mine"}],
+          "text": "head\nB\nend"
+        }
+      }
+    },
+    {
+      "name": "mixed-delete/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "head\nA\nB\ntail",
+        "mine": "head\nB\nend",
+        "theirs": "head\nA\nB\nfin",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [{"after": "", "before": "A", "change": "deleted", "line": 1, "lines": 0, "origin": "mine"}],
+          "text": "head\nB\nfin"
+        }
+      }
+    },
+    {
+      "name": "mixed-korean",
+      "call": "merge",
+      "input": {"base": "가\n나\n다", "mine": "갑\n나\n라", "theirs": "을\n나\n다섯"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["가"], "mine": ["갑"], "theirs": ["을"]}},
+              {"agreed": {"lines": ["나"]}},
+              {"choice": {"base": ["다"], "mine": ["라"], "theirs": ["다섯"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "mixed-korean/mine",
+      "call": "resolve",
+      "input": {"base": "가\n나\n다", "mine": "갑\n나\n라", "theirs": "을\n나\n다섯", "resolution": {"picks": ["mine", "mine"]}},
+      "output": {"ok": {"text": "갑\n나\n라"}}
+    },
+    {
+      "name": "mixed-korean/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "가\n나\n다",
+        "mine": "갑\n나\n라",
+        "theirs": "을\n나\n다섯",
+        "resolution": {"picks": ["theirs", "theirs"]}
+      },
+      "output": {"ok": {"text": "을\n나\n다섯"}}
+    },
+    {
+      "name": "mixed-korean/mine-theirs",
+      "call": "resolve",
+      "input": {
+        "base": "가\n나\n다",
+        "mine": "갑\n나\n라",
+        "theirs": "을\n나\n다섯",
+        "resolution": {"picks": ["mine", "theirs"]}
+      },
+      "output": {"ok": {"text": "갑\n나\n다섯"}}
+    },
+    {
+      "name": "long-ko/mine",
+      "call": "resolve",
+      "input": {
+        "base": {"$text": [["A", 1], ["\n가", 2046], ["\nB", 1]]},
+        "mine": {"$text": [["AA", 1], ["\n가", 2046], ["\nB", 1]]},
+        "theirs": {"$text": [["A", 1], ["\n가", 2046], ["\nBB", 1]]},
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": {"$text": [["AA", 1], ["\n가", 2046], ["\nB", 1]]}}}
+    },
+    {
+      "name": "long-ko/theirs",
+      "call": "resolve",
+      "input": {
+        "base": {"$text": [["A", 1], ["\n가", 2046], ["\nB", 1]]},
+        "mine": {"$text": [["AA", 1], ["\n가", 2046], ["\nB", 1]]},
+        "theirs": {"$text": [["A", 1], ["\n가", 2046], ["\nBB", 1]]},
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": {"$text": [["A", 1], ["\n가", 2046], ["\nBB", 1]]}}}
+    },
+    {
+      "name": "long-ko-fits",
+      "call": "merge",
+      "input": {
+        "base": {"$text": [["A", 1], ["\n가", 2046], ["\nB", 1]]},
+        "mine": {"$text": [["X", 1], ["\n가", 2046], ["\nB", 1]]},
+        "theirs": {"$text": [["A", 1], ["\n가", 2046], ["\nY", 1]]}
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "X", "before": "A", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "Y", "before": "B", "change": "edited", "line": 2047, "lines": 1, "origin": "theirs"}
+            ],
+            "text": {"$text": [["X", 1], ["\n가", 2046], ["\nY", 1]]}
+          }
+        }
+      }
+    },
+    {
+      "name": "long-en/mine",
+      "call": "resolve",
+      "input": {
+        "base": {"$text": [["A", 1], ["\nab", 1364], ["\nB", 1]]},
+        "mine": {"$text": [["AA", 1], ["\nab", 1364], ["\nB", 1]]},
+        "theirs": {"$text": [["A", 1], ["\nab", 1364], ["\nBB", 1]]},
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": {"$text": [["AA", 1], ["\nab", 1364], ["\nB", 1]]}}}
+    },
+    {
+      "name": "long-en/theirs",
+      "call": "resolve",
+      "input": {
+        "base": {"$text": [["A", 1], ["\nab", 1364], ["\nB", 1]]},
+        "mine": {"$text": [["AA", 1], ["\nab", 1364], ["\nB", 1]]},
+        "theirs": {"$text": [["A", 1], ["\nab", 1364], ["\nBB", 1]]},
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": {"$text": [["A", 1], ["\nab", 1364], ["\nBB", 1]]}}}
+    },
+    {
+      "name": "long-en-fits",
+      "call": "merge",
+      "input": {
+        "base": {"$text": [["A", 1], ["\nab", 1364], ["\nB", 1]]},
+        "mine": {"$text": [["X", 1], ["\nab", 1364], ["\nB", 1]]},
+        "theirs": {"$text": [["A", 1], ["\nab", 1364], ["\nY", 1]]}
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "X", "before": "A", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "Y", "before": "B", "change": "edited", "line": 1365, "lines": 1, "origin": "theirs"}
+            ],
+            "text": {"$text": [["X", 1], ["\nab", 1364], ["\nY", 1]]}
+          }
+        }
+      }
+    },
+    {
+      "name": "same-final",
+      "call": "merge",
+      "input": {"base": "A\nB", "mine": "X\nB", "theirs": "X\nY"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "X", "before": "A", "change": "edited", "line": 0, "lines": 1, "origin": "both"},
+              {"after": "Y", "before": "B", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "X\nY"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1517 @@
+{
+  "define": {
+    "limits": {"events": 21, "budget": 24, "offline_seconds": 60},
+    "page": {
+      "cursor": "c1",
+      "reset": true,
+      "person": "p1",
+      "teams": ["t1"],
+      "features": ["goals", "read"],
+      "limits": {"$use": "limits"},
+      "evidence": "e1",
+      "draft": {"revision": "d1", "text": "가\n나\n다"}
+    },
+    "saved_rows": {
+      "validated": 1000,
+      "cursor": "c1",
+      "rows": {},
+      "teams": [],
+      "features": ["goals", "read"],
+      "limits": {"$use": "limits"},
+      "evidence": "e1",
+      "draft": {"revision": "d1", "text": ""},
+      "zone": null,
+      "targets": {},
+      "agenda_incomplete": false,
+      "last_merge": null
+    }
+  },
+  "cases": [
+    {
+      "name": "start",
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-goal-is-sent-and-removed",
+      "rows": ["SWI-032", "AND-018"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": " 장보기 ", "query": "우유를 사요\n"}},
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {
+                      "goals": [
+                        {
+                          "request_id": "00000000000000000000000000000030",
+                          "title": "장보기",
+                          "query": "우유를 사요",
+                          "refused": null
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000030"}}
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": []}}}}}}
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "upserts": [{"key": "g1", "collection": "goals", "value": "v"}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": {"rows": {"$only": true, "g1": {}}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-goal-without-an-answer-is-sent-again-with-its-id",
+      "rows": ["SWI-032", "AND-018"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"goals": [{"request_id": "00000000000000000000000000000030"}]}}}
+              }
+            }
+          }
+        },
+        {
+          "at": 70,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000030"}}
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "three-goals-are-sent",
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "하나", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 31,
+          "event": {"queue_goal": {"space": "personal", "title": "둘", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}]
+        },
+        {
+          "at": 32,
+          "event": {"queue_goal": {"space": "personal", "title": "셋", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 3, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "하나",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-refused-goal-stays-and-does-not-block-the-next",
+      "rows": ["SWI-032", "SWI-033", "AND-050", "AND-020"],
+      "from": "three-goals-are-sent",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 3,
+                    "unsent": {"goals": [{"refused": "invalid"}, {"refused": null}, {"refused": null}]}
+                  }
+                }
+              }
+            },
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000031",
+                  "title": "둘",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000032",
+                  "title": "셋",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000032"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {"goals": [{"request_id": "00000000000000000000000000000030", "refused": "invalid"}]}
+                  }
+                }
+              }
+            }
+          },
+          "reads": [{"call": "readable", "space": "personal", "output": true}]
+        },
+        {
+          "at": 100,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}]
+        },
+        {
+          "at": 110,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c4", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "하나",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "only-the-answer-with-its-id-removes-a-goal",
+      "rows": ["SWI-033", "AND-050"],
+      "from": "three-goals-are-sent",
+      "steps": [
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000031",
+                  "title": "둘",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030"},
+                        {"request_id": "00000000000000000000000000000031"},
+                        {"request_id": "00000000000000000000000000000032"}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000032",
+                  "title": "셋",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030"},
+                        {"request_id": "00000000000000000000000000000032"}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000032"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": true}}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-temporary-fault-ends-the-round",
+      "rows": ["AND-022"],
+      "from": "three-goals-are-sent",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "unavailable"}}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": [{"refused": null}, {}, {}]}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-goal-that-is-being-sent-cannot-be-changed",
+      "rows": ["SWI-028"],
+      "from": "three-goals-are-sent",
+      "steps": [
+        {
+          "at": 60,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "고침",
+              "query": "우유를 사요",
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": "busy"}}]
+        },
+        {
+          "at": 61,
+          "event": {"discard_goal": {"space": "personal", "id": "00000000000000000000000000000030"}},
+          "effects": [{"refused": {"space": "personal", "reason": "busy"}}]
+        },
+        {
+          "at": 62,
+          "event": {"discard_goal": {"space": "personal", "id": "00000000000000000000000000000031"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030"},
+                        {"request_id": "00000000000000000000000000000032"}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 63,
+          "event": {"discard_goal": {"space": "personal", "id": "00000000000000000000000000000031"}},
+          "effects": [{"refused": {"space": "personal", "reason": "gone"}}]
+        }
+      ]
+    },
+    {
+      "name": "a-correction-takes-the-place-and-gets-a-new-id",
+      "rows": ["SWI-028", "AND-034"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "하나", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 31,
+          "event": {"queue_goal": {"space": "personal", "title": "둘", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}]
+        },
+        {
+          "at": 32,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "하나 고침",
+              "query": "우유를 사요",
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000032", "title": "하나 고침", "refused": null},
+                        {"request_id": "00000000000000000000000000000031"}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 33,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "다시",
+              "query": "우유를 사요",
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": "gone"}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000032"},
+                        {"request_id": "00000000000000000000000000000031"}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-goal-goes-out-although-the-draft-waits-for-a-choice",
+      "rows": ["AND-004"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "내 것\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 31,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "남의 것\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000031",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {"goals": []}}}}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "남의 것\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {"personal": {"unsent": {"open": {"draft": {"merge": {"conflicted": {}}}, "goals": []}}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "events-are-checked-before-a-goal-is-queued",
+      "rows": ["SWI-030", "AND-032", "SWI-031"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [
+                {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+                {"target": "work", "title": "회의", "start": 1000, "end": 4600}
+              ]
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "duplicate_event"}}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": []}}}}}}
+        },
+        {
+          "at": 31,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [
+                {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+                {"target": "업무", "title": "회의", "start": 1000, "end": 4600}
+              ]
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "duplicate_event"}}}]
+        },
+        {
+          "at": 32,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [{"target": "work", "title": {"$text": [["가", 2800]]}, "start": 1000, "end": 4600}]
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "event"}}}]
+        },
+        {
+          "at": 33,
+          "event": {"queue_goal": {"space": "personal", "title": " ", "query": "우유를 사요"}},
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "title"}}}]
+        },
+        {
+          "at": 34,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "계획:"}},
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "query"}}}]
+        },
+        {
+          "at": 35,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [
+                {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+                {"target": "home", "title": "회의", "start": 1000, "end": 4600}
+              ]
+            }
+          },
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"goals": [{"events": [{"target": "work"}, {"target": "home"}]}]}}}
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the-event-limit-comes-from-the-latest-rows",
+      "rows": ["SWI-031", "AND-047", "SWI-013", "AND-035"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 40,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"},
+                  "limits": {"budget": 2}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [
+                {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+                {"target": "home", "title": "회의", "start": 1000, "end": 4600}
+              ]
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "too_many_events"}}}]
+        },
+        {
+          "at": 51,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [{"target": "work", "title": "회의", "start": 1000, "end": 4600}]
+            }
+          },
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        }
+      ]
+    },
+    {
+      "name": "a-goal-for-a-removed-calendar-can-only-lose-its-events",
+      "rows": ["AND-033"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [{"target": "work", "title": "회의", "start": 1000, "end": 4600}]
+            }
+          },
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false, "targets": {"home": "cal-2"}}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요",
+                  "events": [{"target": "work", "title": "회의", "start": 1000, "end": 4600}]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "고침",
+              "query": "우유를 사요",
+              "events": [{"target": "work", "title": "회의", "start": 1000, "end": 4600}],
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": {"goal": "unknown_target"}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"goals": [{"request_id": "00000000000000000000000000000030"}]}}}
+              }
+            }
+          }
+        },
+        {
+          "at": 71,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "고침",
+              "query": "우유를 사요",
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "goals": [{"request_id": "00000000000000000000000000000071", "title": "고침", "events": null}]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-team-has-no-calendars",
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"sync": {"space": "team:t1"}},
+          "effects": [{"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": null}}}]
+        },
+        {
+          "at": 40,
+          "event": {
+            "reply": {
+              "space": "team:t1",
+              "epoch": 1,
+              "reply": {"delta": {"$use": "page", "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "team:t1", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "team:t1", "retry": false}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "queue_goal": {
+              "space": "team:t1",
+              "title": "장보기",
+              "query": "우유를 사요",
+              "events": [{"target": "work", "title": "회의", "start": 1000, "end": 4600}]
+            }
+          },
+          "effects": [{"refused": {"space": "team:t1", "reason": "events_in_team"}}]
+        }
+      ]
+    },
+    {
+      "name": "a-queue-of-one-mebibyte-is-accepted",
+      "rows": ["SWI-029"],
+      "steps": [
+        {
+          "at": 2000,
+          "event": {
+            "signed_in": {
+              "person": "p1",
+              "saved": {
+                "person": "p1",
+                "spaces": {
+                  "personal": {
+                    "rows": {"$use": "saved_rows"},
+                    "unsent": {
+                      "open": {
+                        "draft": null,
+                        "goals": [
+                          {
+                            "request_id": "00000000000000000000000000000007",
+                            "title": "가",
+                            "query": {"$text": [["a", 1048392]]},
+                            "refused": null
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "effects": [],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"goals": [{"request_id": "00000000000000000000000000000007"}]}}}
+              }
+            }
+          }
+        },
+        {
+          "at": 2001,
+          "event": {"queue_goal": {"space": "personal", "title": "나", "query": "다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}]
+        }
+      ]
+    },
+    {
+      "name": "a-larger-queue-refuses-the-new-goal",
+      "rows": ["SWI-029"],
+      "steps": [
+        {
+          "at": 2000,
+          "event": {
+            "signed_in": {
+              "person": "p1",
+              "saved": {
+                "person": "p1",
+                "spaces": {
+                  "personal": {
+                    "rows": {"$use": "saved_rows"},
+                    "unsent": {
+                      "open": {
+                        "draft": null,
+                        "goals": [
+                          {
+                            "request_id": "00000000000000000000000000000007",
+                            "title": "가",
+                            "query": {"$text": [["a", 1048393]]},
+                            "refused": null
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "effects": [],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"goals": [{"request_id": "00000000000000000000000000000007"}]}}}
+              }
+            }
+          }
+        },
+        {
+          "at": 2001,
+          "event": {"queue_goal": {"space": "personal", "title": "나", "query": "다"}},
+          "effects": [{"refused": {"space": "personal", "reason": "queue_full"}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"goals": [{"request_id": "00000000000000000000000000000007"}]}}}
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "other-spaces-go-on-when-one-is-refused",
+      "rows": ["AND-021", "AND-022"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"sync": {"space": "team:t1"}},
+          "effects": [{"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": null}}}]
+        },
+        {
+          "at": 40,
+          "event": {"reply": {"space": "team:t1", "epoch": 1, "reply": {"delta": {"$use": "page"}}}},
+          "effects": [
+            {"store": {"space": "team:t1", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "team:t1", "retry": false}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 51,
+          "event": {"queue_goal": {"space": "team:t1", "title": "팀 일", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "team:t1", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 60,
+          "event": {"sync": {"space": null}},
+          "effects": [
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}},
+            {"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000050",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 71,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "unavailable"}}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": [{}]}}}}}}
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "team:t1",
+              "epoch": 1,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "team:t1", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 1,
+                "command": {
+                  "space": "team:t1",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000051",
+                  "title": "팀 일",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 81,
+          "event": {
+            "reply": {
+              "space": "team:t1",
+              "epoch": 1,
+              "reply": {"submitted": {"id": "00000000000000000000000000000051"}}
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"unsent": "team:t1"}, "lost_edits": 0}},
+            {"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": "c2"}}}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-denied-goal-reads-the-rights-again",
+      "rows": ["AND-020", "AND-021"],
+      "from": "three-goals-are-sent",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "denied"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 3, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000031",
+                  "title": "둘",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000032",
+                  "title": "셋",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"submitted": {"id": "00000000000000000000000000000032"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false, "features": ["read"]}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 1}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": []}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "without-an-offline-period-a-denial-hides-the-screen",
+      "rows": ["AND-020"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}]
+        },
+        {
+          "at": 21,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}, "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "denied"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"hide_answers": {"space": "personal"}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": null, "answer": null}}}},
+          "reads": [{"call": "readable", "space": "personal", "output": false}]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}, "cursor": "c3"}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}],
+          "reads": [{"call": "readable", "space": "personal", "output": true}]
+        }
+      ]
+    },
+    {
+      "name": "without-an-offline-period-an-invalid-goal-keeps-the-screen",
+      "rows": ["AND-020"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}]
+        },
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}, "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "reads": [{"call": "readable", "space": "personal", "output": true}]
+        }
+      ]
+    }
+  ]
+}

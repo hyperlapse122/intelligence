@@ -1,0 +1,1578 @@
+{
+  "define": {
+    "limits": {"events": 21, "budget": 24, "offline_seconds": 60},
+    "page": {
+      "cursor": "c1",
+      "reset": true,
+      "person": "p1",
+      "teams": ["t1"],
+      "features": ["goals", "read"],
+      "limits": {"$use": "limits"},
+      "evidence": "e1",
+      "draft": {"revision": "d1", "text": "가\n나\n다"}
+    },
+    "saved_rows": {
+      "validated": 1000,
+      "cursor": "c1",
+      "rows": {},
+      "teams": [],
+      "features": ["goals", "read"],
+      "limits": {"$use": "limits"},
+      "evidence": "e1",
+      "draft": {"revision": "d2", "text": "남의 것\n나\n다"},
+      "zone": null,
+      "targets": {},
+      "agenda_incomplete": false,
+      "last_merge": null
+    },
+    "conflict": {
+      "base": {"revision": "d1", "text": "가\n나\n다"},
+      "text": "내 것\n나\n다",
+      "onto": {"revision": "d2", "text": "남의 것\n나\n다"},
+      "request_id": "00000000000000000000000000000007",
+      "sent": null,
+      "refused": null,
+      "merge": {
+        "conflicted": {
+          "segments": [
+            {"choice": {"base": ["가"], "mine": ["내 것"], "theirs": ["남의 것"]}},
+            {"agreed": {"lines": ["나", "다"]}}
+          ]
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "start",
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+        },
+        {
+          "at": 20,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"delta": {"$use": "page"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an-edit-is-stored-and-then-saved",
+      "rows": ["SWI-009"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다"}},
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {
+                      "draft": {
+                        "request_id": "00000000000000000000000000000030",
+                        "text": "가!\n나\n다",
+                        "base": {"revision": "d1", "text": "가\n나\n다"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {"open": {"draft": {"sent": {"request_id": "00000000000000000000000000000030"}}}}
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d2", "text": "가!\n나\n다"}}}
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {"rows": {"draft": {"revision": "d2", "text": "가!\n나\n다"}, "last_merge": null}}
+              }
+            },
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-edit-does-not-start-a-sync-and-can-be-taken-back",
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "x"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"edit_draft": {"space": "personal", "text": "가\n나\n다"}},
+          "effects": [{"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        },
+        {
+          "at": 50,
+          "event": {"edit_draft": {"space": "personal", "text": "y"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 60,
+          "event": {"discard_draft": {"space": "personal"}},
+          "effects": [{"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        },
+        {"at": 70, "event": {"discard_draft": {"space": "personal"}}, "effects": []}
+      ]
+    },
+    {
+      "name": "changes-on-different-lines-are-merged-and-listed",
+      "rows": ["NAT-083", "AND-023"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "가\n나\n다?"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000050",
+                  "expected": "d2",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {
+                        "text": "가!\n나\n다",
+                        "base": {"revision": "d1", "text": "가\n나\n다"},
+                        "onto": {"revision": "d2", "text": "가\n나\n다?"},
+                        "merge": {
+                          "merged": {
+                            "text": "가!\n나\n다?",
+                            "notices": [
+                              {
+                                "origin": "mine",
+                                "change": "edited",
+                                "line": 0,
+                                "lines": 1,
+                                "before": "가",
+                                "after": "가!"
+                              },
+                              {
+                                "origin": "theirs",
+                                "change": "edited",
+                                "line": 2,
+                                "lines": 1,
+                                "before": "다",
+                                "after": "다?"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d3", "text": "가!\n나\n다?"}}}
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "rows": {
+                    "draft": {"revision": "d3", "text": "가!\n나\n다?"},
+                    "last_merge": {"mine": "가!\n나\n다", "theirs": "가\n나\n다?", "notices": [{}, {}]}
+                  }
+                }
+              }
+            },
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        },
+        {
+          "at": 70,
+          "event": {"merge_seen": {"space": "personal"}},
+          "effects": [{"store": {"space": "personal", "part": {"rows": {"last_merge": null}}}}],
+          "state": {"account": {"spaces": {"personal": {"rows": {"last_merge": null}}}}}
+        },
+        {"at": 80, "event": {"merge_seen": {"space": "personal"}}, "effects": []}
+      ]
+    },
+    {
+      "name": "an-earlier-version-can-be-restored-after-a-merge",
+      "from": "changes-on-different-lines-are-merged-and-listed",
+      "steps": [
+        {
+          "at": 90,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다"}},
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"draft": {"base": {"revision": "d3", "text": "가!\n나\n다?"}, "text": "가!\n나\n다"}}
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 100,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 110,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d3", "text": "가!\n나\n다?"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000090",
+                  "expected": "d3",
+                  "base": "d3",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the-same-line-asks-and-sends-nothing",
+      "rows": ["NAT-083", "AND-023"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "내 것\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "남의 것\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {
+                        "text": "내 것\n나\n다",
+                        "onto": {"revision": "d2", "text": "남의 것\n나\n다"},
+                        "sent": null,
+                        "merge": {
+                          "conflicted": {
+                            "segments": [
+                              {"choice": {"base": ["가"], "mine": ["내 것"], "theirs": ["남의 것"], "combined": null}},
+                              {"agreed": {"lines": ["나", "다"]}}
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-choice-is-sent-with-the-head-that-was-on-screen",
+      "rows": ["NAT-083"],
+      "from": "the-same-line-asks-and-sends-nothing",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": ["mine"]}}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {"open": {"draft": {"merge": {"resolved": {"merged": {"text": "내 것\n나\n다"}}}}}}
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 70,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "남의 것\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000060",
+                  "expected": "d2",
+                  "base": "d1",
+                  "text": "내 것\n나\n다",
+                  "resolution": {"picks": ["mine"]}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d3", "text": "내 것\n나\n다"}}}
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {"rows": {"last_merge": {"mine": "내 것\n나\n다", "theirs": "남의 것\n나\n다", "notices": []}}}
+              }
+            },
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "the-other-version-needs-no-save",
+      "rows": ["AND-023"],
+      "from": "the-same-line-asks-and-sends-nothing",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": ["theirs"]}}},
+          "effects": [{"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-complete-version-or-a-new-text-settles-the-conflict",
+      "from": "the-same-line-asks-and-sends-nothing",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"text": "함께 쓴 글"}}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {
+                        "merge": {"resolved": {"resolution": {"text": "함께 쓴 글"}, "merged": {"text": "함께 쓴 글"}}}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "my-complete-version",
+      "from": "the-same-line-asks-and-sends-nothing",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": "mine"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {"merge": {"resolved": {"resolution": "mine", "merged": {"text": "내 것\n나\n다"}}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-wrong-choice-changes-nothing",
+      "from": "the-same-line-asks-and-sends-nothing",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"resolve_draft": {"space": "personal", "head": "d1", "resolution": {"picks": ["mine"]}}},
+          "effects": [{"refused": {"space": "personal", "reason": "no_conflict"}}]
+        },
+        {
+          "at": 61,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": []}}},
+          "effects": [{"refused": {"space": "personal", "reason": {"merge": "pick_count"}}}]
+        },
+        {
+          "at": 61,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": ["mine", "mine"]}}},
+          "effects": [{"refused": {"space": "personal", "reason": {"merge": "pick_count"}}}]
+        },
+        {
+          "at": 62,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": ["combined"]}}},
+          "effects": [{"refused": {"space": "personal", "reason": {"merge": "nothing_combined"}}}],
+          "state": {
+            "account": {"spaces": {"personal": {"unsent": {"open": {"draft": {"merge": {"conflicted": {}}}}}}}}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-choice-for-an-older-head-is-asked-again",
+      "rows": ["NAT-083"],
+      "from": "the-same-line-asks-and-sends-nothing",
+      "steps": [
+        {
+          "at": 60,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d3", "text": "또 다른 것\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {"onto": {"revision": "d3", "text": "또 다른 것\n나\n다"}, "merge": {"conflicted": {}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 80,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": ["mine"]}}},
+          "effects": [{"refused": {"space": "personal", "reason": "no_conflict"}}],
+          "state": {
+            "account": {"spaces": {"personal": {"unsent": {"open": {"draft": {"merge": {"conflicted": {}}}}}}}}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-conflict-survives-a-restart",
+      "rows": ["AND-048"],
+      "steps": [
+        {
+          "at": 2000,
+          "event": {
+            "signed_in": {
+              "person": "p1",
+              "saved": {
+                "person": "p1",
+                "spaces": {
+                  "personal": {
+                    "unsent": {"open": {"draft": {"$use": "conflict"}, "goals": []}},
+                    "rows": {"$use": "saved_rows"}
+                  }
+                }
+              }
+            }
+          },
+          "effects": [],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {
+                        "request_id": "00000000000000000000000000000007",
+                        "text": "내 것\n나\n다",
+                        "onto": {"revision": "d2", "text": "남의 것\n나\n다"},
+                        "merge": {"conflicted": {}}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 2010,
+          "event": {"resolve_draft": {"space": "personal", "head": "d2", "resolution": {"picks": ["mine"]}}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        }
+      ]
+    },
+    {
+      "name": "the-same-text-on-the-server-is-no-conflict",
+      "rows": ["SWI-009"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "같은 글"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {"$use": "page", "cursor": "c2", "reset": false, "draft": {"revision": "d2", "text": "같은 글"}}
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "repeated-edits-keep-the-first-base",
+      "rows": ["SWI-015"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "가1\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 31,
+          "event": {"edit_draft": {"space": "personal", "text": "가12\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {
+                        "base": {"revision": "d1", "text": "가\n나\n다"},
+                        "text": "가12\n나\n다",
+                        "request_id": "00000000000000000000000000000031"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 32,
+          "event": {"edit_draft": {"space": "personal", "text": "가12\n나\n다"}},
+          "effects": [],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"draft": {"request_id": "00000000000000000000000000000031"}}}}
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an-edit-of-merged-text-builds-on-it",
+      "rows": ["SWI-015"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "가\n나\n다?"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000050",
+                  "expected": "d2",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "unavailable"}}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}]
+        },
+        {
+          "at": 70,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다?\n라"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {
+                      "draft": {
+                        "base": {"revision": "d2", "text": "가\n나\n다?"},
+                        "text": "가!\n나\n다?\n라",
+                        "merge": "not_needed",
+                        "sent": {"request_id": "00000000000000000000000000000050"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-save-without-an-answer-is-repeated-unchanged",
+      "rows": ["SWI-009"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}]
+        },
+        {
+          "at": 65,
+          "event": {"edit_draft": {"space": "personal", "text": "가!!\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 70,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "가!\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d2", "text": "가!\n나\n다"}}}
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000065",
+                  "expected": "d2",
+                  "base": "d2",
+                  "text": "가!!\n나\n다"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"draft": {"base": {"revision": "d2", "text": "가!\n나\n다"}}}}}
+              }
+            }
+          }
+        },
+        {
+          "at": 100,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d3", "text": "가!!\n나\n다"}}}
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {"draft": {"revision": "d3", "text": "가!!\n나\n다"}}}}},
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "text-typed-while-saving-is-kept",
+      "rows": ["SWI-015"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "하나"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "하나"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 55,
+          "event": {"edit_draft": {"space": "personal", "text": "하나 둘"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d2", "text": "하나"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000055",
+                  "expected": "d2",
+                  "base": "d2",
+                  "text": "하나 둘"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {"open": {"draft": {"text": "하나 둘", "base": {"revision": "d2", "text": "하나"}}}}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "another-device-saved-first",
+      "rows": ["NAT-083"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "가!\n나\n다"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "conflict"}}}},
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {"unsent": {"edits": 1, "unsent": {"draft": {"sent": null, "refused": null}}}}
+              }
+            },
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "가\n나\n다?"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000070",
+                  "expected": "d2",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 80,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "conflict"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c4",
+                  "reset": false,
+                  "draft": {"revision": "d3", "text": "가\n나!\n다?"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000090",
+                  "expected": "d3",
+                  "base": "d1",
+                  "text": "가!\n나\n다"
+                }
+              }
+            }
+          ],
+          "state": {
+            "account": {
+              "spaces": {"personal": {"unsent": {"open": {"draft": {"merge": {"merged": {"text": "가!\n나!\n다?"}}}}}}}
+            }
+          }
+        },
+        {
+          "at": 100,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "conflict"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c4"}}}
+          ]
+        },
+        {
+          "at": 110,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c5",
+                  "reset": false,
+                  "draft": {"revision": "d4", "text": "가\n나!\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"sync_ended": {"space": "personal", "retry": true}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": {"sent": null}}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-long-draft-is-kept-and-not-sent",
+      "rows": ["SWI-014", "AND-030"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": {"$text": [["👩🏽", 2049]]}}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"unsent": {"open": {"draft": {"text": {"$text": [["👩🏽", 2049]]}, "sent": null}}}}
+              }
+            }
+          }
+        },
+        {
+          "at": 60,
+          "event": {"edit_draft": {"space": "personal", "text": {"$text": [["👩🏽", 2048]]}}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 70,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000060",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": {"$text": [["👩🏽", 2048]]}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-long-draft-is-merged-when-it-fits-again",
+      "rows": ["SWI-014"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": {"$text": [["가\n나\n다\n", 1], ["라", 4096]]}}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "가!\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {
+                    "open": {"draft": {"merge": "not_needed", "base": {"revision": "d1", "text": "가\n나\n다"}}}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 60,
+          "event": {"edit_draft": {"space": "personal", "text": "가\n나\n다\n라"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {
+            "account": {
+              "spaces": {"personal": {"unsent": {"open": {"draft": {"merge": {"merged": {"text": "가!\n나\n다\n라"}}}}}}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-refused-save-stays-with-its-reason",
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "x"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "x"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {"unsent": {"edits": 1, "unsent": {"draft": {"refused": "invalid", "sent": null}}}}
+              }
+            },
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {"spaces": {"personal": {"unsent": {"open": {"draft": {"refused": "invalid", "text": "x"}}}}}}
+          }
+        },
+        {
+          "at": 70,
+          "event": {"edit_draft": {"space": "personal", "text": "xy"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": {"refused": null}}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-draft-discarded-while-saving-is-read-again",
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "x"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000030",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "x"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 55,
+          "event": {"discard_draft": {"space": "personal"}},
+          "effects": [{"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}}]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"saved": {"revision": "d2", "text": "x"}}}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {"$use": "page", "cursor": "c3", "reset": false, "draft": {"revision": "d2", "text": "x"}}
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {"draft": {"revision": "d2", "text": "x"}}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null}}}}}}
+        }
+      ]
+    },
+    {
+      "name": "losing-goals-deletes-the-draft-and-the-queue",
+      "rows": ["AND-020", "AND-049"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"edit_draft": {"space": "personal", "text": "x"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 31,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "reply": {
+                "delta": {
+                  "$use": "page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "features": ["read"],
+                  "upserts": [
+                    {"key": "g", "collection": "goals", "value": "v"},
+                    {"key": "a", "collection": "agenda", "value": "v"}
+                  ]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {"rows": {"$only": true, "a": {}}}}}},
+            {"erase": {"target": {"unsent": "personal"}, "lost_edits": 2}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"draft": null, "goals": []}}}}}}
+        },
+        {
+          "at": 60,
+          "event": {"edit_draft": {"space": "personal", "text": "y"}},
+          "effects": [{"refused": {"space": "personal", "reason": "not_allowed"}}]
+        },
+        {
+          "at": 61,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"refused": {"space": "personal", "reason": "not_allowed"}}]
+        }
+      ]
+    }
+  ]
+}
