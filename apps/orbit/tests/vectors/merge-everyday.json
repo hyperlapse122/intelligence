@@ -4887,6 +4887,27 @@
       "call": "resolve",
       "input": {"base": "👍\n우유\n빵", "mine": "우유\n빵\n👍", "theirs": "👍👍\n우유\n빵", "resolution": {"picks": ["theirs"]}},
       "output": {"ok": {"text": "👍👍\n우유\n빵"}}
+    },
+    {
+      "name": "carriage-return-at-the-end-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "A", "mine": "B\r", "theirs": "C"},
+      "output": {
+        "ok": {"conflicted": {"segments": [{"choice": {"base": ["A"], "mine": ["B\r\r"], "theirs": ["C"]}}]}}
+      }
+    },
+    {
+      "name": "carriage-return-at-the-end-vs-edit/mine",
+      "call": "resolve",
+      "input": {"base": "A", "mine": "B\r", "theirs": "C", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "B\r"}}
+    },
+    {
+      "name": "carriage-return-at-the-end-vs-edit/theirs",
+      "call": "resolve",
+      "input": {"base": "A", "mine": "B\r", "theirs": "C", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "C"}}
     }
   ]
 }

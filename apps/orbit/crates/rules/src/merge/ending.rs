@@ -36,9 +36,11 @@ pub fn split(draft: &str) -> Vec<Line> {
     let mut before = false;
     let lines = draft.split('\n').enumerate().map(|(at, line)| {
         let is_last = at + 1 == count;
-        before = line.ends_with('\r') || (is_last && before);
+        // No line feed follows the last line, so a carriage return at its end is text.
+        let text = if is_last { line } else { text(line) };
+        before = text != line || (is_last && before);
         Line {
-            text: text(line).to_owned(),
+            text: text.to_owned(),
             is_crlf: before,
             is_last,
         }
@@ -65,8 +67,11 @@ pub fn text(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
 
+/// A text that ends with a carriage return always gets another one, so that [`join`] can tell the
+/// text from the ending.
 fn with_ending(text: &str, is_crlf: bool) -> String {
-    format!("{text}{}", if is_crlf { "\r" } else { "" })
+    let has_return = is_crlf || text.ends_with('\r');
+    format!("{text}{}", if has_return { "\r" } else { "" })
 }
 
 impl Line {

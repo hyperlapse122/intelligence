@@ -299,6 +299,21 @@ proptest! {
         prop_assert_eq!(found, lines(base));
     }
 
+    /// A choice between the complete drafts gives one of them, to the last character. Line endings
+    /// are merged on their own, so a draft with other endings can change those.
+    #[test]
+    fn a_complete_version_stays_as_it_was_written(drafts in drafts()) {
+        let result = run(&drafts);
+        let Merge::Conflicted(conflict) = &result else {
+            return Ok(());
+        };
+        let has_endings = drafts.iter().any(|draft| draft.contains("\r\n"));
+        if conflict.segments.len() == 1 && !has_endings {
+            prop_assert_eq!(&picked(&result, &drafts, Pick::Mine).text, &drafts[1]);
+            prop_assert_eq!(&picked(&result, &drafts, Pick::Theirs).text, &drafts[2]);
+        }
+    }
+
     #[test]
     fn a_line_that_nobody_touched_stays(drafts in drafts()) {
         let [base, mine, theirs] = drafts.clone().map(|text| visible_lines(&text));
