@@ -9,7 +9,10 @@ const MAX_QUEUE_BYTES: usize = 1024 * 1024;
 pub struct QueuedGoal {
     #[serde(flatten)]
     pub goal: SubmitGoal,
-    /// Why the server refused it last time. It stays queued until the person changes it.
+    /// The server may have accepted it, so it can only be sent again as it is.
+    pub is_sent: bool,
+    /// Why the server refused it last time. It stays queued until the person changes it, and an
+    /// invalid goal is not sent again before that.
     pub refused: Option<ErrorCode>,
 }
 
@@ -47,11 +50,15 @@ pub(crate) fn queue(
             query: new.query.trim().to_owned(),
             events: new.events,
         },
+        is_sent: false,
         refused: None,
     };
     let mut changed = goals.clone();
     match new.replaces {
-        Some(id) => *find(&mut changed, &id).ok_or(RefusedEvent::Gone)? = item,
+        Some(id) => {
+            let at = settled(&changed, &id)?;
+            changed[at] = item;
+        }
         None => changed.push(item),
     }
     let size = serde_json::to_vec(&changed).map_or(usize::MAX, |bytes| bytes.len());
@@ -60,6 +67,21 @@ pub(crate) fn queue(
     }
     *goals = changed;
     Ok(())
+}
+
+pub(crate) fn discard(goals: &mut Vec<QueuedGoal>, id: &RequestId) -> Result<(), RefusedEvent> {
+    goals.remove(settled(goals, id)?);
+    Ok(())
+}
+
+/// The place of a goal that the server certainly did not accept.
+fn settled(goals: &[QueuedGoal], id: &RequestId) -> Result<usize, RefusedEvent> {
+    let at = goals.iter().position(|item| item.goal.request_id == *id);
+    let at = at.ok_or(RefusedEvent::Gone)?;
+    if goals[at].is_sent {
+        return Err(RefusedEvent::Busy);
+    }
+    Ok(at)
 }
 
 pub(crate) fn find<'a>(goals: &'a mut [QueuedGoal], id: &RequestId) -> Option<&'a mut QueuedGoal> {

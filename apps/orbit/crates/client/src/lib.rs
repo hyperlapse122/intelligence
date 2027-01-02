@@ -15,10 +15,10 @@ mod state;
 mod sync;
 
 pub use address::{InvalidAddress, command_url};
-pub use draft::{DraftEdit, MergeState};
+pub use draft::{DraftEdit, MergeState, SentDraft};
 pub use message::*;
 pub use outbox::QueuedGoal;
 pub use reduce::reduce;
 pub use reply::{Failure, Reply, read_reply};
 pub use state::*;
-pub use sync::{Call, Round, Staged};
+pub use sync::{Call, OpenCall, Round, Staged};

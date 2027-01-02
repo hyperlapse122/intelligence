@@ -1038,7 +1038,7 @@
       "name": "event/split-surrogate-in-a-draft",
       "rows": ["AND-030", "AND-031"],
       "call": "read_event",
-      "input": "{\"edit_draft\":{\"space\":\"personal\",\"text\":\"\\ud83d\"}}",
+      "input": "{\"edit_draft\":{\"space\":\"personal\",\"shown\":{\"revision\":\"d1\",\"text\":\"\"},\"text\":\"\\ud83d\"}}",
       "output": {"error": "invalid"}
     },
     {
@@ -1052,8 +1052,8 @@
       "name": "event/whole-surrogate-pair",
       "rows": ["AND-030", "AND-031"],
       "call": "read_event",
-      "input": "{\"edit_draft\":{\"space\":\"personal\",\"text\":\"\\ud83d\\ude00\"}}",
-      "output": {"ok": {"edit_draft": {"space": "personal", "text": "😀"}}}
+      "input": "{\"edit_draft\":{\"space\":\"personal\",\"shown\":{\"revision\":\"d1\",\"text\":\"\"},\"text\":\"\\ud83d\\ude00\"}}",
+      "output": {"ok": {"edit_draft": {"space": "personal", "shown": {"revision": "d1", "text": ""}, "text": "😀"}}}
     },
     {"name": "terms/particles", "call": "terms", "input": "회의에서는 예산을 보고", "output": ["회의", "예산", "보고"]},
     {"name": "terms/short-words-stay", "call": "terms", "input": "나는 물을", "output": ["나는", "물을"]},

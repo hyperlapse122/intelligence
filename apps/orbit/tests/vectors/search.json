@@ -22,8 +22,7 @@
       "draft": {"revision": "d1", "text": ""},
       "zone": null,
       "targets": {},
-      "agenda_incomplete": false,
-      "last_merge": null
+      "agenda_incomplete": false
     },
     "search_page": {"$use": "page", "features": ["ask", "goals", "graph", "index", "read", "resolve"]},
     "index_page": {"cursor": "i1", "reset": true}
@@ -36,14 +35,24 @@
         {
           "at": 10,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 20,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"delta": {"$use": "search_page"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 0, "reply": {"delta": {"$use": "search_page"}}}
+          },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": null}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 1,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
           ]
         },
         {
@@ -52,6 +61,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -96,7 +106,9 @@
         {
           "at": 10,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 20,
@@ -104,6 +116,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 0,
               "reply": {"delta": {"$use": "search_page", "features": ["ask", "goals", "read", "reason"]}}
             }
           },
@@ -127,7 +140,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -135,12 +150,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -149,6 +171,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -189,7 +212,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -197,12 +222,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -211,6 +243,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -243,7 +276,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -251,12 +286,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -265,6 +307,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false, "deleted": ["a"]}}
             }
           },
@@ -285,7 +328,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -293,12 +338,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -307,6 +359,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -334,7 +387,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -342,12 +397,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -356,6 +418,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -368,7 +431,13 @@
             }
           },
           "effects": [
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
           ],
           "reads": [
             {
@@ -385,6 +454,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"index_delta": {"$use": "index_page", "cursor": "i3", "reset": false, "deleted": ["a"]}}
             }
           },
@@ -412,7 +482,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -420,24 +492,33 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
           "at": 70,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "lost"}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": "lost"}}},
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
           "state": {"account": {"spaces": {"personal": {"index": {"cursor": "i1", "updated": 30}}}}}
         },
         {
           "at": 80,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
         },
         {
           "at": 90,
@@ -445,12 +526,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -459,6 +547,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
             }
           },
@@ -486,7 +575,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -494,17 +585,24 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
           "at": 70,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "unreadable"}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": "unreadable"}}},
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
           "state": {
             "account": {
@@ -529,7 +627,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -537,17 +637,24 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
           "at": 70,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "denied"}}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": {"refused": "denied"}}}},
           "effects": [
             {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
             {"hide_answers": {"space": "personal"}},
@@ -569,7 +676,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -577,12 +686,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -591,6 +707,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false, "partial": true}}
             }
           },
@@ -610,7 +727,9 @@
         {
           "at": 80,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
         },
         {
           "at": 90,
@@ -618,12 +737,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
           ]
         },
         {
@@ -632,6 +758,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {"index_delta": {"$use": "index_page", "cursor": "i3", "reset": false}}
             }
           },
@@ -658,7 +785,9 @@
         {
           "at": 40000,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 40010,
@@ -666,6 +795,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {
                 "delta": {"$use": "search_page", "cursor": "c2", "reset": false, "limits": {"offline_seconds": 86400}}
               }
@@ -673,7 +803,13 @@
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ],
           "reads": [
             {
@@ -688,7 +824,7 @@
         },
         {
           "at": 40020,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "lost"}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": "lost"}}},
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
           "reads": [
             {"call": "next_deadline", "output": 60030},
@@ -708,7 +844,9 @@
         {
           "at": 60040,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
         },
         {
           "at": 60050,
@@ -716,6 +854,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {
                 "delta": {"$use": "search_page", "cursor": "c3", "reset": false, "limits": {"offline_seconds": 86400}}
               }
@@ -723,7 +862,13 @@
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": null}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
           ],
           "reads": [{"call": "search", "space": "personal", "query": "예산", "output": null}]
         },
@@ -733,6 +878,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -765,7 +911,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -773,6 +921,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {
                 "delta": {"$use": "search_page", "cursor": "c2", "reset": false, "limits": {"offline_seconds": 10}}
               }
@@ -780,7 +929,13 @@
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ],
           "reads": [
             {
@@ -801,7 +956,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -809,6 +966,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {
                 "delta": {
                   "$use": "search_page",
@@ -837,7 +995,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -845,6 +1005,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {
                 "delta": {
                   "$use": "search_page",
@@ -873,7 +1034,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -881,6 +1044,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "agenda_incomplete": true}}
             }
           },
@@ -888,7 +1052,13 @@
             {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
             {"hide_answers": {"space": "personal"}},
             {"store": {"space": "personal", "part": {"rows": {"agenda_incomplete": true}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": null}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
           ],
           "state": {"account": {"spaces": {"personal": {"index": null}}}}
         }
@@ -905,6 +1075,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -922,7 +1093,9 @@
         {
           "at": 80,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
         },
         {
           "at": 90,
@@ -930,12 +1103,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false, "agenda_incomplete": true}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ],
           "state": {"account": {"spaces": {"personal": {"index": {"updated": 70}}}}},
           "reads": [
@@ -949,13 +1129,15 @@
         },
         {
           "at": 100,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "lost"}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 5, "reply": {"failed": "lost"}}},
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}]
         },
         {
           "at": 110,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 6, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ]
         },
         {
           "at": 120,
@@ -963,6 +1145,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 6,
               "reply": {
                 "delta": {
                   "$use": "search_page",
@@ -978,7 +1161,13 @@
             {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
             {"hide_answers": {"space": "personal"}},
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": null}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 7,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
           ],
           "state": {"account": {"spaces": {"personal": {"index": null}}}}
         }
@@ -991,13 +1180,17 @@
       "steps": [
         {
           "at": 40,
-          "event": {"edit_draft": {"space": "personal", "text": "내 것\n나\n다"}},
+          "event": {
+            "edit_draft": {"space": "personal", "shown": {"revision": "d1", "text": "가\n나\n다"}, "text": "내 것\n나\n다"}
+          },
           "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
         },
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -1005,6 +1198,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
@@ -1014,6 +1208,7 @@
             {
               "send": {
                 "epoch": 0,
+                "call": 3,
                 "command": {
                   "space": "personal",
                   "action": "save_draft",
@@ -1028,10 +1223,12 @@
         },
         {
           "at": 70,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "conflict"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": {"refused": "conflict"}}}
+          },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
           ]
         },
         {
@@ -1040,6 +1237,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {
                 "delta": {
                   "$use": "search_page",
@@ -1053,7 +1251,13 @@
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ]
         },
         {
@@ -1062,6 +1266,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {
                 "index_delta": {
                   "$use": "index_page",
@@ -1106,7 +1311,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -1114,12 +1321,19 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ],
           "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1"}}}}}
         },
@@ -1144,7 +1358,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -1152,13 +1368,20 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "evidence": "e2"}}
             }
           },
           "effects": [
             {"hide_answers": {"space": "personal"}},
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ],
           "state": {"account": {"spaces": {"personal": {"answer": null}}}}
         }
@@ -1177,7 +1400,9 @@
         {
           "at": 50,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 60,
@@ -1185,6 +1410,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {
                 "delta": {"$use": "search_page", "cursor": "c2", "reset": false, "features": ["ask", "goals", "read"]}
               }
@@ -1214,14 +1440,14 @@
           "event": {"evidence_seen": {"space": "personal", "epoch": 0, "evidence": "e2"}},
           "effects": [
             {"hide_answers": {"space": "personal"}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
           ],
           "state": {"account": {"spaces": {"personal": {"answer": null}}}}
         }
       ]
     },
     {
-      "name": "an-answer-newer-than-the-rows-is-shown-and-the-rows-follow",
+      "name": "an-answer-newer-than-the-rows-waits-for-them",
       "rows": ["SWI-011"],
       "from": "index",
       "steps": [
@@ -1229,9 +1455,10 @@
           "at": 40,
           "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e2"}},
           "effects": [
-            {"show_answer": {"space": "personal"}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
-          ]
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": false}}}}}
         },
         {
           "at": 50,
@@ -1239,14 +1466,22 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "evidence": "e2"}}
             }
           },
           "effects": [
+            {"show_answer": {"space": "personal"}},
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}}}
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
           ],
-          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2"}}}}}
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": true}}}}}
         }
       ]
     },
@@ -1287,6 +1522,719 @@
             {"erase": {"target": {"rows": "personal"}, "lost_edits": 0}}
           ],
           "state": {"account": {"spaces": {"personal": {"answer": null, "index": null, "rows": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-held-answer-is-dropped-when-the-rows-say-otherwise",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e0"}},
+          "effects": [
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e0", "is_shown": false}}}}}
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-held-answer-stays-hidden-when-nothing-confirms-it",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e0"}},
+          "effects": [
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e0", "is_shown": false}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-newer-answer-takes-the-place-of-the-one-on-screen",
+      "rows": ["SWI-011"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": false}}}}}
+        }
+      ]
+    },
+    {
+      "name": "after-the-poll-reported-other-evidence-an-answer-waits",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"evidence_seen": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"is_evidence_open": true}}}}
+        },
+        {
+          "at": 45,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"hold_answer": {"space": "personal"}}],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1", "is_shown": false}}}}}
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1", "is_shown": false}}}}}
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null, "is_evidence_open": false}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-delta-from-before-the-answer-does-not-drop-it",
+      "rows": ["SWI-011"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 45,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [{"hold_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": false}}}}}
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"show_answer": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": true}}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-answer-asked-before-a-feature-ended-is-dropped",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"epoch": 1}}}}
+        },
+        {"at": 60, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []},
+        {
+          "at": 70,
+          "event": {"answered": {"space": "personal", "epoch": 1, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        }
+      ]
+    },
+    {
+      "name": "an-answer-asked-before-a-team-ended-is-dropped",
+      "rows": ["SWI-011", "SWI-034"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 35,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "teams": []}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 1,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"epoch": 1, "answer": null}}}}
+        },
+        {"at": 60, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []}
+      ]
+    },
+    {
+      "name": "incomplete-index-pages-leave-after-the-offline-period",
+      "rows": ["AND-019"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c1"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 1,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
+          ]
+        },
+        {
+          "at": 30,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i1", "more": true, "reset": true}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 2,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 40,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"staged_index": {"cursor": "i1"}}}}}
+        },
+        {
+          "at": 1000,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 1010,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 1020,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "more": true, "reset": false}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "reads": [{"call": "next_deadline", "output": 60030}]
+        },
+        {
+          "at": 60030,
+          "event": "tick",
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"staged_index": null, "rows": {"cursor": "c2"}}}}},
+          "reads": [{"call": "next_deadline", "output": 61010}]
+        }
+      ]
+    },
+    {
+      "name": "incomplete-index-pages-leave-with-the-index",
+      "rows": ["AND-019"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false, "more": true}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 60030,
+          "event": "tick",
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"staged_index": null}}}}
+        },
+        {
+          "at": 60040,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"index": null, "staged_index": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "no-answer-is-shown-without-readable-rows",
+      "rows": ["SWI-011", "AND-020"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {"at": 15, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []},
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c1", "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}]
+        },
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false, "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {"unsent": {"edits": 1, "unsent": {"goals": [{"is_sent": true}]}}}
+              }
+            },
+            {
+              "send": {
+                "epoch": 0,
+                "call": 2,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "denied"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 1, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": null, "epoch": 1}}}}
+        },
+        {
+          "at": 70,
+          "event": {"answered": {"space": "personal", "epoch": 1, "evidence": "e1"}},
+          "effects": [],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "without-an-offline-period-no-index-is-read",
+      "rows": ["AND-016"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c1", "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}]
+        }
+      ]
+    },
+    {
+      "name": "a-restart-restores-the-index",
+      "rows": ["SWI-031", "AND-048"],
+      "steps": [
+        {
+          "at": 2000,
+          "event": {
+            "signed_in": {
+              "person": "p1",
+              "saved": {
+                "person": "p1",
+                "spaces": {
+                  "personal": {
+                    "rows": {"$use": "saved_rows"},
+                    "index": {
+                      "updated": 1500,
+                      "offline_seconds": 60,
+                      "revision": 3,
+                      "cursor": "i1",
+                      "partial": true,
+                      "documents": {
+                        "a": {"id": "a", "source": "notes", "title": "예산 회의", "text": "", "updated": 0, "vector": []}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "effects": [],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": true, "until": 61000}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an-index-request-that-the-server-finds-invalid-keeps-the-index",
+      "rows": ["AND-022"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": {"refused": "invalid"}}}
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"index": {"cursor": "i1"}}}}}
         }
       ]
     }

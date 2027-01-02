@@ -22,8 +22,7 @@
       "draft": {"revision": "d1", "text": ""},
       "zone": null,
       "targets": {},
-      "agenda_incomplete": false,
-      "last_merge": null
+      "agenda_incomplete": false
     }
   },
   "cases": [
@@ -34,7 +33,9 @@
         {
           "at": 10,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 20,
@@ -42,6 +43,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 0,
               "reply": {"delta": {"$use": "page", "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}}}
             }
           },
@@ -86,7 +88,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -94,6 +98,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {
                 "delta": {
                   "$use": "page",
@@ -107,8 +112,20 @@
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000030", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -126,12 +143,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"submitted": {"id": "00000000000000000000000000000030"}}
             }
           },
           "effects": [
             {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
           ],
           "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": []}}}}}}
         },
@@ -141,6 +159,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "delta": {
                   "$use": "page",
@@ -172,7 +191,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -180,14 +201,27 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000030", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -201,7 +235,7 @@
         },
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": "lost"}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": "lost"}}},
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
           "state": {
             "account": {
@@ -214,7 +248,9 @@
         {
           "at": 70,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
         },
         {
           "at": 80,
@@ -222,6 +258,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
             }
           },
@@ -230,6 +267,7 @@
             {
               "send": {
                 "epoch": 0,
+                "call": 4,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -247,12 +285,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"submitted": {"id": "00000000000000000000000000000030"}}
             }
           },
           "effects": [
             {"erase": {"target": {"unsent": "personal"}, "lost_edits": 0}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+            {"send": {"epoch": 0, "call": 5, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
           ]
         }
       ]
@@ -279,7 +318,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -287,14 +328,33 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 3,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": true},
+                        {"request_id": "00000000000000000000000000000031", "is_sent": false},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": false}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -315,7 +375,9 @@
       "steps": [
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "invalid"}}}
+          },
           "effects": [
             {
               "store": {
@@ -329,8 +391,26 @@
               }
             },
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 3,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": false},
+                        {"request_id": "00000000000000000000000000000031", "is_sent": true},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": false}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 3,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -348,14 +428,32 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 2,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": false},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": true}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 4,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -373,12 +471,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"submitted": {"id": "00000000000000000000000000000032"}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 0, "call": 5, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
           ]
         },
         {
@@ -387,6 +486,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
             }
           },
@@ -410,7 +510,9 @@
         {
           "at": 100,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 6, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ]
         },
         {
           "at": 110,
@@ -418,23 +520,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 6,
               "reply": {"delta": {"$use": "page", "cursor": "c4", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
-            {
-              "send": {
-                "epoch": 0,
-                "command": {
-                  "space": "personal",
-                  "action": "submit_goal",
-                  "request_id": "00000000000000000000000000000030",
-                  "title": "하나",
-                  "query": "우유를 사요"
-                }
-              }
-            }
+            {"sync_ended": {"space": "personal", "retry": false}}
           ]
         }
       ]
@@ -450,13 +542,32 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
             }
           },
           "effects": [
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 3,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": true},
+                        {"request_id": "00000000000000000000000000000031", "is_sent": true},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": false}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 3,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -491,14 +602,32 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
             }
           },
           "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 2,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": true},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": false}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
             {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
             {
               "send": {
                 "epoch": 0,
+                "call": 4,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -532,12 +661,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"submitted": {"id": "00000000000000000000000000000032"}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 0, "call": 5, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
           ]
         },
         {
@@ -546,6 +676,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
             }
           },
@@ -563,7 +694,9 @@
       "steps": [
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "unavailable"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "unavailable"}}}
+          },
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
           "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": [{"refused": null}, {}, {}]}}}}}}
         }
@@ -699,7 +832,9 @@
       "steps": [
         {
           "at": 30,
-          "event": {"edit_draft": {"space": "personal", "text": "내 것\n나\n다"}},
+          "event": {
+            "edit_draft": {"space": "personal", "shown": {"revision": "d1", "text": "가\n나\n다"}, "text": "내 것\n나\n다"}
+          },
           "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
         },
         {
@@ -710,7 +845,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -718,6 +855,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {
                 "delta": {
                   "$use": "page",
@@ -732,8 +870,20 @@
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 2,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000031", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -751,12 +901,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 2,
               "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {"goals": []}}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
           ]
         },
         {
@@ -765,6 +916,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {
                 "delta": {
                   "$use": "page",
@@ -877,7 +1029,9 @@
         {
           "at": 30,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 40,
@@ -885,6 +1039,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {
                 "delta": {
                   "$use": "page",
@@ -950,7 +1105,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -958,14 +1115,27 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false, "targets": {"home": "cal-2"}}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000030", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -980,7 +1150,9 @@
         },
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "invalid"}}}
+          },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
             {"sync_ended": {"space": "personal", "retry": false}}
@@ -1040,7 +1212,9 @@
         {
           "at": 30,
           "event": {"sync": {"space": "team:t1"}},
-          "effects": [{"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 1, "call": 0, "command": {"space": "team:t1", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 40,
@@ -1048,6 +1222,7 @@
             "reply": {
               "space": "team:t1",
               "epoch": 1,
+              "call": 0,
               "reply": {"delta": {"$use": "page", "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}}}
             }
           },
@@ -1091,8 +1266,9 @@
                           {
                             "request_id": "00000000000000000000000000000007",
                             "title": "가",
-                            "query": {"$text": [["a", 1048392]]},
-                            "refused": null
+                            "query": {"$text": [["a", 1048360]]},
+                            "refused": null,
+                            "is_sent": false
                           }
                         ]
                       }
@@ -1139,8 +1315,9 @@
                           {
                             "request_id": "00000000000000000000000000000007",
                             "title": "가",
-                            "query": {"$text": [["a", 1048393]]},
-                            "refused": null
+                            "query": {"$text": [["a", 1048361]]},
+                            "refused": null,
+                            "is_sent": false
                           }
                         ]
                       }
@@ -1181,11 +1358,13 @@
         {
           "at": 30,
           "event": {"sync": {"space": "team:t1"}},
-          "effects": [{"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 1, "call": 0, "command": {"space": "team:t1", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 40,
-          "event": {"reply": {"space": "team:t1", "epoch": 1, "reply": {"delta": {"$use": "page"}}}},
+          "event": {"reply": {"space": "team:t1", "epoch": 1, "call": 0, "reply": {"delta": {"$use": "page"}}}},
           "effects": [
             {"store": {"space": "team:t1", "part": {"rows": {}}}},
             {"sync_ended": {"space": "team:t1", "retry": false}}
@@ -1205,8 +1384,8 @@
           "at": 60,
           "event": {"sync": {"space": null}},
           "effects": [
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}},
-            {"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": "c1"}}}
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}},
+            {"send": {"epoch": 1, "call": 1, "command": {"space": "team:t1", "action": "delta", "cursor": "c1"}}}
           ]
         },
         {
@@ -1215,14 +1394,27 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"rows": {}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000050", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -1236,7 +1428,9 @@
         },
         {
           "at": 71,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "unavailable"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "unavailable"}}}
+          },
           "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
           "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": [{}]}}}}}}
         },
@@ -1246,14 +1440,27 @@
             "reply": {
               "space": "team:t1",
               "epoch": 1,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {"store": {"space": "team:t1", "part": {"rows": {}}}},
             {
+              "store": {
+                "space": "team:t1",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000051", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 1,
+                "call": 2,
                 "command": {
                   "space": "team:t1",
                   "action": "submit_goal",
@@ -1271,12 +1478,13 @@
             "reply": {
               "space": "team:t1",
               "epoch": 1,
+              "call": 2,
               "reply": {"submitted": {"id": "00000000000000000000000000000051"}}
             }
           },
           "effects": [
             {"erase": {"target": {"unsent": "team:t1"}, "lost_edits": 0}},
-            {"send": {"epoch": 1, "command": {"space": "team:t1", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 1, "call": 3, "command": {"space": "team:t1", "action": "delta", "cursor": "c2"}}}
           ]
         }
       ]
@@ -1288,12 +1496,30 @@
       "steps": [
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "denied"}}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "denied"}}}},
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 3, "unsent": {}}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 3,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": false},
+                        {"request_id": "00000000000000000000000000000031", "is_sent": true},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": false}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 3,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -1311,14 +1537,32 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 3,
               "reply": {"submitted": {"id": "00000000000000000000000000000031"}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 2, "unsent": {}}}}},
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 2,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": false},
+                        {"request_id": "00000000000000000000000000000032", "is_sent": true}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 4,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -1336,12 +1580,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 4,
               "reply": {"submitted": {"id": "00000000000000000000000000000032"}}
             }
           },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+            {"send": {"epoch": 0, "call": 5, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
           ]
         },
         {
@@ -1350,12 +1595,13 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 5,
               "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false, "features": ["read"]}}
             }
           },
           "effects": [
-            {"store": {"space": "personal", "part": {"rows": {}}}},
             {"erase": {"target": {"unsent": "personal"}, "lost_edits": 1}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
             {"sync_ended": {"space": "personal", "retry": false}}
           ],
           "state": {"account": {"spaces": {"personal": {"unsent": {"open": {"goals": []}}}}}}
@@ -1370,7 +1616,9 @@
         {
           "at": 10,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 20,
@@ -1378,6 +1626,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 0,
               "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}}}
             }
           },
@@ -1396,7 +1645,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -1404,13 +1655,26 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}, "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000030", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -1424,11 +1688,11 @@
         },
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "denied"}}}},
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "denied"}}}},
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
             {"hide_answers": {"space": "personal"}},
-            {"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+            {"send": {"epoch": 1, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": null}}}
           ],
           "state": {"account": {"spaces": {"personal": {"rows": null, "answer": null}}}},
           "reads": [{"call": "readable", "space": "personal", "output": false}]
@@ -1438,13 +1702,15 @@
           "event": {
             "reply": {
               "space": "personal",
-              "epoch": 0,
+              "epoch": 1,
+              "call": 3,
               "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}, "cursor": "c3"}}
             }
           },
           "effects": [{"sync_ended": {"space": "personal", "retry": false}}],
           "reads": [{"call": "readable", "space": "personal", "output": true}]
-        }
+        },
+        {"at": 80, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []}
       ]
     },
     {
@@ -1455,7 +1721,9 @@
         {
           "at": 10,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
         },
         {
           "at": 20,
@@ -1463,6 +1731,7 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 0,
               "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}}}
             }
           },
@@ -1476,7 +1745,9 @@
         {
           "at": 40,
           "event": {"sync": {"space": "personal"}},
-          "effects": [{"send": {"epoch": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}]
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
         },
         {
           "at": 50,
@@ -1484,13 +1755,26 @@
             "reply": {
               "space": "personal",
               "epoch": 0,
+              "call": 1,
               "reply": {"delta": {"$use": "page", "limits": {"offline_seconds": 0}, "cursor": "c2", "reset": false}}
             }
           },
           "effects": [
             {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000030", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
               "send": {
                 "epoch": 0,
+                "call": 2,
                 "command": {
                   "space": "personal",
                   "action": "submit_goal",
@@ -1504,12 +1788,314 @@
         },
         {
           "at": 60,
-          "event": {"reply": {"space": "personal", "epoch": 0, "reply": {"failed": {"refused": "invalid"}}}},
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "invalid"}}}
+          },
           "effects": [
             {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
             {"sync_ended": {"space": "personal", "retry": false}}
           ],
           "reads": [{"call": "readable", "space": "personal", "output": true}]
+        }
+      ]
+    },
+    {
+      "name": "a-goal-without-an-answer-cannot-be-changed",
+      "rows": ["SWI-028", "SWI-032"],
+      "from": "start",
+      "steps": [
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000030", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
+              "send": {
+                "epoch": 0,
+                "call": 2,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}]
+        },
+        {
+          "at": 70,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "고침",
+              "query": "우유를 사요",
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [{"refused": {"space": "personal", "reason": "busy"}}]
+        },
+        {
+          "at": 71,
+          "event": {"discard_goal": {"space": "personal", "id": "00000000000000000000000000000030"}},
+          "effects": [{"refused": {"space": "personal", "reason": "busy"}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "unsent": {"open": {"goals": [{"request_id": "00000000000000000000000000000030", "title": "장보기"}]}}
+                }
+              }
+            }
+          }
+        },
+        {
+          "at": 80,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"delta": {"$use": "page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 100,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 4, "reply": {"failed": {"refused": "invalid"}}}
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {
+                      "goals": [
+                        {"request_id": "00000000000000000000000000000030", "is_sent": false, "refused": "invalid"}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ]
+        },
+        {
+          "at": 110,
+          "event": {
+            "queue_goal": {
+              "space": "personal",
+              "title": "고침",
+              "query": "우유를 사요",
+              "replaces": "00000000000000000000000000000030"
+            }
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {
+                      "goals": [
+                        {
+                          "request_id": "00000000000000000000000000000110",
+                          "title": "고침",
+                          "is_sent": false,
+                          "refused": null
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 120,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 5, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ]
+        },
+        {
+          "at": 130,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 5,
+              "reply": {"delta": {"$use": "page", "cursor": "c4", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "store": {
+                "space": "personal",
+                "part": {
+                  "unsent": {
+                    "edits": 1,
+                    "unsent": {"goals": [{"request_id": "00000000000000000000000000000110", "is_sent": true}]}
+                  }
+                }
+              }
+            },
+            {
+              "send": {
+                "epoch": 0,
+                "call": 6,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000110",
+                  "title": "고침",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-goal-that-was-sent-stays-locked-after-a-restart",
+      "rows": ["SWI-028", "SWI-032"],
+      "steps": [
+        {
+          "at": 2000,
+          "event": {
+            "signed_in": {
+              "person": "p1",
+              "saved": {
+                "person": "p1",
+                "spaces": {
+                  "personal": {
+                    "rows": {"$use": "saved_rows"},
+                    "unsent": {
+                      "open": {
+                        "draft": null,
+                        "goals": [
+                          {
+                            "request_id": "00000000000000000000000000000007",
+                            "title": "장보기",
+                            "query": "우유를 사요",
+                            "is_sent": true,
+                            "refused": null
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "effects": []
+        },
+        {
+          "at": 2001,
+          "event": {"discard_goal": {"space": "personal", "id": "00000000000000000000000000000007"}},
+          "effects": [{"refused": {"space": "personal", "reason": "busy"}}]
+        },
+        {
+          "at": 2010,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 1, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 2020,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 1,
+              "call": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 1,
+                "call": 1,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000007",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
         }
       ]
     }

@@ -1,6 +1,6 @@
 use crate::{
     message::*,
-    outbox::NewGoal,
+    outbox::{self, NewGoal},
     replica::{Context, Outcome},
     state::*,
 };
@@ -28,7 +28,11 @@ fn sign_in(client: &mut Client, person: PersonId, saved: Option<Saved>, effects:
     erase_account(client, effects);
     let mut account = Account {
         person,
-        spaces: [(Space::Personal, Replica::new(take_epoch(client)))].into(),
+        spaces: [(
+            Space::Personal,
+            Replica::new(take_epoch(&mut client.next_epoch)),
+        )]
+        .into(),
     };
     match saved {
         Some(saved) if saved.person == account.person => {
@@ -37,7 +41,7 @@ fn sign_in(client: &mut Client, person: PersonId, saved: Option<Saved>, effects:
                     rows: saved.rows,
                     index: saved.index,
                     unsent: saved.unsent,
-                    ..Replica::new(take_epoch(client))
+                    ..Replica::new(take_epoch(&mut client.next_epoch))
                 };
                 account.spaces.insert(space, restored);
             }
@@ -53,6 +57,9 @@ fn sign_in(client: &mut Client, person: PersonId, saved: Option<Saved>, effects:
 
 fn erase_account(client: &mut Client, effects: &mut Vec<Effect>) {
     if let Some(account) = client.account.take() {
+        for (space, replica) in &account.spaces {
+            hide_answer(space, replica, effects);
+        }
         effects.push(Effect::Erase {
             target: EraseTarget::Account,
             lost_edits: account.spaces.values().map(|r| r.unsent.edits()).sum(),
@@ -60,28 +67,26 @@ fn erase_account(client: &mut Client, effects: &mut Vec<Effect>) {
     }
 }
 
-fn expire(client: &mut Client, env: &Env, effects: &mut Vec<Effect>) {
-    let Some(account) = &mut client.account else {
-        return;
-    };
-    for (space, replica) in &mut account.spaces {
-        let mut context = Context {
-            space,
-            person: &account.person,
-            env,
-            effects,
-        };
-        if replica.expire(&mut context) {
-            replica.epoch = client.next_epoch;
-            client.next_epoch += 1;
-        }
+fn hide_answer(space: &Space, replica: &Replica, effects: &mut Vec<Effect>) {
+    if replica.answer.is_some() {
+        effects.push(Effect::HideAnswers {
+            space: space.clone(),
+        });
     }
+}
+
+fn expire(client: &mut Client, env: &Env, effects: &mut Vec<Effect>) {
+    for_each(client, env, effects, Replica::expire);
 }
 
 fn route(client: &mut Client, event: Event, env: &Env, effects: &mut Vec<Effect>) {
     let (space, epoch) = match &event {
         Event::SignedIn { .. } | Event::SignedOut | Event::Tick => return,
-        Event::ConnectionLost => return for_each(client, env, effects, Replica::go_offline),
+        Event::ConnectionLost => {
+            return for_each(client, env, effects, |replica, context| {
+                replica.go_offline(true, context);
+            });
+        }
         Event::Sync { space: None } => return for_each(client, env, effects, Replica::sync),
         Event::Sync { space: Some(space) } => (space.clone(), None),
         Event::Reply { space, epoch, .. }
@@ -91,39 +96,37 @@ fn route(client: &mut Client, event: Event, env: &Env, effects: &mut Vec<Effect>
         Event::EditDraft { space, .. }
         | Event::ResolveDraft { space, .. }
         | Event::DiscardDraft { space }
-        | Event::MergeSeen { space }
+        | Event::MergeSeen { space, .. }
         | Event::QueueGoal { space, .. }
         | Event::DiscardGoal { space, .. } => (space.clone(), None),
     };
     let is_sync = matches!(event, Event::Sync { .. });
-    let new_epoch = client.next_epoch;
-    let Some(account) = &mut client.account else {
-        return;
+    let Client {
+        account: Some(account),
+        next_epoch,
+    } = client
+    else {
+        return refuse_unknown(space, epoch, effects);
     };
     if is_sync && !account.spaces.contains_key(&space) {
-        client.next_epoch += 1;
-        account
-            .spaces
-            .insert(space.clone(), Replica::new(new_epoch));
+        let replica = Replica::new(take_epoch(next_epoch));
+        account.spaces.insert(space.clone(), replica);
     }
     let mut context = Context {
+        next_epoch,
         space: &space,
         person: &account.person,
         env,
         effects,
     };
     let Some(replica) = account.spaces.get_mut(&space) else {
-        // Answers to a space that is gone are dropped without a word.
-        if epoch.is_none() {
-            context.refuse(RefusedEvent::NotReadable);
-        }
-        return;
+        return refuse_unknown(space, epoch, effects);
     };
     if epoch.is_some_and(|epoch| epoch != replica.epoch) {
         return;
     }
     let outcome = match event {
-        Event::Reply { reply, .. } => replica.receive(reply, &mut context),
+        Event::Reply { call, reply, .. } => replica.receive(call, reply, &mut context),
         event => {
             replica.handle(event, &mut context);
             Outcome::Continue
@@ -137,17 +140,32 @@ fn route(client: &mut Client, event: Event, env: &Env, effects: &mut Vec<Effect>
     }
 }
 
+/// Answers to a space that is gone are dropped without a word, but the person hears about theirs.
+fn refuse_unknown(space: Space, epoch: Option<u64>, effects: &mut Vec<Effect>) {
+    if epoch.is_none() {
+        effects.push(Effect::Refused {
+            space,
+            reason: RefusedEvent::NotReadable,
+        });
+    }
+}
+
 fn for_each(
     client: &mut Client,
     env: &Env,
     effects: &mut Vec<Effect>,
     action: impl Fn(&mut Replica, &mut Context),
 ) {
-    let Some(account) = &mut client.account else {
+    let Client {
+        account: Some(account),
+        next_epoch,
+    } = client
+    else {
         return;
     };
     for (space, replica) in &mut account.spaces {
         let mut context = Context {
+            next_epoch,
             space,
             person: &account.person,
             env,
@@ -171,6 +189,7 @@ fn keep_teams(account: &mut Account, teams: &BTreeSet<TeamId>, effects: &mut Vec
 
 fn erase_space(account: &mut Account, space: &Space, effects: &mut Vec<Effect>) {
     if let Some(replica) = account.spaces.remove(space) {
+        hide_answer(space, &replica, effects);
         effects.push(Effect::Erase {
             target: EraseTarget::Space(space.clone()),
             lost_edits: replica.unsent.edits(),
@@ -178,9 +197,9 @@ fn erase_space(account: &mut Account, space: &Space, effects: &mut Vec<Effect>) 
     }
 }
 
-fn take_epoch(client: &mut Client) -> u64 {
-    client.next_epoch += 1;
-    client.next_epoch - 1
+pub(crate) fn take_epoch(next_epoch: &mut u64) -> u64 {
+    *next_epoch += 1;
+    *next_epoch - 1
 }
 
 impl Replica {
@@ -195,41 +214,57 @@ impl Replica {
                 Ok(())
             }
             Event::Answered { evidence, .. } => {
-                self.show_answer(evidence, context);
+                self.take_answer(evidence, context);
                 Ok(())
             }
             Event::EvidenceSeen { evidence, .. } => {
                 self.see_evidence(&evidence, context);
                 Ok(())
             }
-            Event::EditDraft { text, .. } => self.edit_draft(text, context),
+            Event::EditDraft { shown, text, .. } => {
+                self.change_unsent(context, |rows, unsent, env| {
+                    unsent.edit_draft(&rows.draft, shown, text, env.id.clone());
+                    Ok(())
+                })
+            }
             Event::ResolveDraft {
                 head, resolution, ..
-            } => self.resolve_draft(&head, resolution, context),
+            } => self.change_unsent(context, |_, unsent, env| {
+                match unsent.resolve_draft(&head, resolution, env.id.clone()) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(RefusedEvent::NoConflict),
+                    Err(error) => Err(RefusedEvent::Merge(error)),
+                }
+            }),
             Event::DiscardDraft { .. } => self.change_unsent(context, |_, unsent, _| {
                 unsent.draft = None;
                 Ok(())
             }),
-            Event::MergeSeen { .. } => {
-                self.forget_merge(context);
+            Event::MergeSeen { last, .. } => self.change_unsent(context, |_, unsent, _| {
+                unsent.forget_merges(&last);
                 Ok(())
-            }
+            }),
             Event::QueueGoal {
                 title,
                 query,
                 events,
                 replaces,
                 ..
-            } => self.queue_goal(
-                NewGoal {
+            } => {
+                let new = NewGoal {
                     title,
                     query,
                     events,
                     replaces,
-                },
-                context,
-            ),
-            Event::DiscardGoal { id, .. } => self.discard_goal(&id, context),
+                };
+                let space = context.space;
+                self.change_unsent(context, |rows, unsent, env| {
+                    outbox::queue(&mut unsent.goals, new, env.id.clone(), space, rows)
+                })
+            }
+            Event::DiscardGoal { id, .. } => self.change_unsent(context, |_, unsent, _| {
+                outbox::discard(&mut unsent.goals, &id)
+            }),
             Event::SignedIn { .. }
             | Event::SignedOut
             | Event::Tick

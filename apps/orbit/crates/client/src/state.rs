@@ -5,8 +5,8 @@ use crate::{
 };
 use orbit_rules::{limit::MAX_OFFLINE_SECONDS, merge::Notice, search};
 use orbit_types::{
-    Cursor, Document, DocumentId, DraftHead, Feature, Limits, PersonId, Revision, Row, RowKey,
-    Space, TeamId,
+    Cursor, Document, DocumentId, DraftHead, Feature, Limits, PersonId, RequestId, Revision, Row,
+    RowKey, Space, TeamId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,10 +34,16 @@ pub struct Replica {
     pub rows: Option<Rows>,
     pub index: Option<Index>,
     pub unsent: Held,
+    /// The server reported other evidence than the rows have. Until a delta says what is true,
+    /// no answer is shown.
+    pub is_evidence_open: bool,
     pub answer: Option<Answer>,
     pub staged_rows: Option<Staged<RowKey, Row>>,
     pub staged_index: Option<Staged<DocumentId, Document>>,
     pub round: Option<Round>,
+    /// The number of the next request. Numbers are never used twice, so a repeated or late answer
+    /// finds no request.
+    pub next_call: u64,
 }
 
 /// Downloaded data. It is unreadable and erased when the lease ends.
@@ -55,13 +61,13 @@ pub struct Rows {
     pub zone: Option<String>,
     pub targets: BTreeMap<String, String>,
     pub agenda_incomplete: bool,
-    pub last_merge: Option<LastMerge>,
 }
 
-/// The newest merge that the server accepted, until the person has seen it. Saving `mine` or
-/// `theirs` again restores that version.
+/// A merge or a decision that the editor has left behind. Saving `mine` or `theirs` again
+/// restores that version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LastMerge {
+pub struct PastMerge {
+    pub id: RequestId,
     pub mine: String,
     pub theirs: String,
     pub notices: Vec<Notice>,
@@ -86,6 +92,9 @@ pub struct Index {
 pub struct Unsent {
     pub draft: Option<DraftEdit>,
     pub goals: Vec<QueuedGoal>,
+    /// Oldest first. Only [`crate::Event::MergeSeen`] removes them. They are not edits, but they
+    /// hold both versions and share the key and the end of the edits.
+    pub merges: Vec<PastMerge>,
 }
 
 /// Unsent edits outlive the lease of the downloaded rows, but only as a number.
@@ -96,11 +105,12 @@ pub enum Held {
     Sealed { edits: usize },
 }
 
-/// An answer on screen, with what it was based on.
+/// The newest answer of the server and what it was based on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
     pub evidence: Revision,
-    pub features: BTreeSet<Feature>,
+    /// Otherwise it is held until a delta confirms its evidence.
+    pub is_shown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +132,10 @@ impl Unsent {
     pub fn edits(&self) -> usize {
         self.goals.len() + usize::from(self.draft.is_some())
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.edits() == 0 && self.merges.is_empty()
+    }
 }
 
 impl Held {
@@ -131,9 +145,13 @@ impl Held {
             Self::Sealed { edits } => *edits,
         }
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, Self::Open(unsent) if unsent.is_empty())
+    }
 }
 
-fn period(seconds: u32) -> i64 {
+pub(crate) fn period(seconds: u32) -> i64 {
     i64::from(seconds.min(MAX_OFFLINE_SECONDS)) * 1000
 }
 
@@ -162,11 +180,29 @@ impl Replica {
             rows: None,
             index: None,
             unsent: Held::default(),
+            is_evidence_open: false,
             answer: None,
             staged_rows: None,
             staged_index: None,
             round: None,
+            next_call: 0,
         }
+    }
+
+    /// The text for the editor and the head it contains, if it was merged. Every
+    /// [`crate::Event::EditDraft`] says which of these texts the person changed.
+    pub fn draft(&self, now: i64) -> Option<DraftHead> {
+        let rows = self.readable(now)?;
+        let Held::Open(unsent) = &self.unsent else {
+            return None;
+        };
+        Some(match &unsent.draft {
+            Some(draft) => DraftHead {
+                revision: draft.onto.revision.clone(),
+                text: draft.content().to_owned(),
+            },
+            None => rows.draft.clone(),
+        })
     }
 
     /// The rows, unless their lease ended or the clock is before it began.
@@ -242,7 +278,12 @@ impl Client {
         spaces
             .flat_map(|replica| {
                 let rows = replica.rows.as_ref().filter(|rows| rows.period() > 0);
-                [rows.map(Rows::deadline), replica.index_deadline()]
+                [
+                    rows.map(Rows::deadline),
+                    replica.index_deadline(),
+                    replica.staged_rows.as_ref().and_then(Staged::deadline),
+                    replica.staged_index.as_ref().and_then(Staged::deadline),
+                ]
             })
             .flatten()
             .min()

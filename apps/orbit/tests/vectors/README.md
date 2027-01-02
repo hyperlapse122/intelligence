@@ -25,7 +25,7 @@ the earlier case `from` in the same file. Each step has:
 - `effects`: every effect, in order.
 - `state`: fields of the client after the event.
 - `reads`: questions to the client, such as `{"call": "search", "space", "query", "output"}`. `at`
-  asks for another time. The calls are `readable`, `search`, `answer_deadline`, `teams` and
+  asks for another time. The calls are `readable`, `draft`, `search`, `answer_deadline`, `teams` and
   `next_deadline`.
 
 In `effects`, `state` and `reads`, an expected object names only the fields that matter.

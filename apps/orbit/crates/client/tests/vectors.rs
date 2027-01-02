@@ -166,6 +166,7 @@ fn look(client: &Client, read: &Read, at: i64) -> Outcome<Value> {
     match read.call.as_str() {
         "teams" => write(&client.teams(now)),
         "next_deadline" => write(&client.next_deadline()),
+        "draft" => write(&replica()?.and_then(|r| r.draft(now))),
         "readable" => write(&replica()?.is_some_and(|r| r.readable(now).is_some())),
         "answer_deadline" => write(&replica()?.and_then(|r| r.answer_deadline(now))),
         "search" => {

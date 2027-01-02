@@ -1,8 +1,15 @@
+use crate::state::period;
 use orbit_types::{Cursor, RequestId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The request that waits for an answer. A space has at most one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenCall {
+    pub id: u64,
+    pub call: Call,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Call {
@@ -15,7 +22,7 @@ pub enum Call {
 /// One exchange with the server: rows, the draft, each goal once, then the index.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Round {
-    pub call: Option<Call>,
+    pub open: Option<OpenCall>,
     pub rows_due: bool,
     /// The server accepted or refused something, so the rows are read once more at the end.
     pub rows_stale: bool,
@@ -41,7 +48,7 @@ impl Round {
 
     pub(crate) fn only_unsent() -> Self {
         Self {
-            call: None,
+            open: None,
             rows_due: false,
             rows_stale: false,
             index_due: false,
@@ -53,14 +60,18 @@ impl Round {
     }
 }
 
-/// Pages that arrived so far. They become visible together, and a lost connection does not
-/// discard them.
+/// Pages that arrived so far. They become visible together. With an offline period a lost
+/// connection does not discard them, but they have their own deadline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Staged<K: Ord, V> {
     pub reset: bool,
     pub cursor: Cursor,
     pub upserts: BTreeMap<K, V>,
     pub deleted: BTreeSet<K>,
+    /// When the first page arrived, in Unix milliseconds.
+    pub since: i64,
+    /// The shortest period of the pages.
+    pub offline_seconds: u32,
 }
 
 pub(crate) struct Page<K, V> {
@@ -69,6 +80,8 @@ pub(crate) struct Page<K, V> {
     pub more: bool,
     pub upserts: Vec<(K, V)>,
     pub deleted: Vec<K>,
+    pub received: i64,
+    pub offline_seconds: u32,
 }
 
 pub(crate) enum Progress<K: Ord, V> {
@@ -94,12 +107,15 @@ pub(crate) fn stage<K: Ord + Clone, V>(
             cursor: page.cursor.clone(),
             upserts: BTreeMap::new(),
             deleted: BTreeSet::new(),
+            since: page.received,
+            offline_seconds: page.offline_seconds,
         },
     };
     if stands_still {
         return Progress::Invalid;
     }
     next.cursor = page.cursor;
+    next.offline_seconds = next.offline_seconds.min(page.offline_seconds);
     for key in page.deleted {
         next.upserts.remove(&key);
         next.deleted.insert(key);
@@ -117,6 +133,12 @@ pub(crate) fn stage<K: Ord + Clone, V>(
 }
 
 impl<K: Ord, V> Staged<K, V> {
+    /// Without a period, the pages leave with the first failed request instead.
+    pub(crate) fn deadline(&self) -> Option<i64> {
+        let period = period(self.offline_seconds);
+        (period > 0).then_some(self.since + period)
+    }
+
     /// Returns whether an existing entry was replaced or removed.
     pub(crate) fn apply(self, rows: &mut BTreeMap<K, V>) -> bool {
         let mut replaced = self.reset;

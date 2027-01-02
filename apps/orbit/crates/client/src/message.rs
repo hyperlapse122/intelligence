@@ -1,6 +1,8 @@
 use crate::{reply::Reply, state::*};
 use orbit_rules::{goal::GoalError, merge::MergeError};
-use orbit_types::{Command, EventDraft, PersonId, RequestId, Resolution, Revision, Space};
+use orbit_types::{
+    Command, DraftHead, EventDraft, PersonId, RequestId, Resolution, Revision, Space,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -30,9 +32,11 @@ pub enum Event {
     Sync {
         space: Option<Space>,
     },
+    /// `epoch` and `call` are those of the [`Effect::Send`] that this answers.
     Reply {
         space: Space,
         epoch: u64,
+        call: u64,
         reply: Reply,
     },
     /// The answer to [`Effect::Unseal`].
@@ -42,6 +46,7 @@ pub enum Event {
         unsent: Box<Unsent>,
     },
     /// An answer or a search result of the server arrived. `epoch` is from when it was asked.
+    /// Without [`Effect::ShowAnswer`] or [`Effect::HoldAnswer`] it is thrown away.
     Answered {
         space: Space,
         epoch: u64,
@@ -55,6 +60,9 @@ pub enum Event {
     },
     EditDraft {
         space: Space,
+        /// What the editor held before this change: the text, and the revision that
+        /// [`crate::Replica::draft`] gave with the text that the person started from.
+        shown: DraftHead,
         text: String,
     },
     /// `head` is the other version that was on screen.
@@ -66,9 +74,10 @@ pub enum Event {
     DiscardDraft {
         space: Space,
     },
-    /// The person has seen the list of automatic changes.
+    /// The person has seen the list of past merges up to the one with the id `last`.
     MergeSeen {
         space: Space,
+        last: RequestId,
     },
     QueueGoal {
         space: Space,
@@ -105,9 +114,10 @@ pub struct SavedSpace {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
-    /// Answer with [`Event::Reply`] and the same space and epoch.
+    /// Answer with [`Event::Reply`] and the same space, epoch and call.
     Send {
         epoch: u64,
+        call: u64,
         command: Command,
     },
     /// Encrypt and replace the stored part. Unsent edits have their own key.
@@ -118,7 +128,7 @@ pub enum Effect {
     /// Delete the key first, then the data. An interrupted deletion continues at the next start.
     Erase {
         target: EraseTarget,
-        /// Edits that were never sent and are now gone.
+        /// Edits that the server never confirmed and that are now gone.
         lost_edits: usize,
     },
     /// Close the key of the unsent edits. They stay stored.
@@ -132,10 +142,15 @@ pub enum Effect {
         space: Space,
         epoch: u64,
     },
+    /// Show the newest answer.
     ShowAnswer {
         space: Space,
     },
-    /// Remove answers and search results from the screen.
+    /// Keep the newest answer off the screen until [`Effect::ShowAnswer`].
+    HoldAnswer {
+        space: Space,
+    },
+    /// Remove answers and search results from the screen, and throw away an answer that is held.
     HideAnswers {
         space: Space,
     },
@@ -187,7 +202,8 @@ pub enum RefusedEvent {
     QueueFull,
     /// The goal was sent or removed.
     Gone,
-    /// The goal is being sent.
+    /// The goal was sent and it is not known whether the server accepted it. It is sent again
+    /// unchanged until the server says so.
     Busy,
     /// There is no open conflict with this head.
     NoConflict,

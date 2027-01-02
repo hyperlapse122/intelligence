@@ -1,15 +1,15 @@
 use crate::{
-    draft::{DraftEdit, MergeState},
     message::*,
-    outbox::{self, NewGoal},
+    outbox,
+    reduce::take_epoch,
     reply::{Failure, Reply},
     state::*,
-    sync::{Call, Page, Progress, Round, stage},
+    sync::{Call, OpenCall, Page, Progress, Round, Staged, stage},
 };
 use orbit_rules::feature::allows_offline_search;
 use orbit_types::{
     Action, Collection, Command, DeltaPage, DraftHead, ErrorCode, Feature, IndexPage, PersonId,
-    RequestId, Resolution, Revision, Space, Submitted, TeamId,
+    RequestId, Revision, Row, Space, SubmitGoal, Submitted, TeamId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +19,7 @@ pub(crate) struct Context<'a> {
     pub person: &'a PersonId,
     pub env: &'a Env,
     pub effects: &'a mut Vec<Effect>,
+    pub next_epoch: &'a mut u64,
 }
 
 impl Context<'_> {
@@ -43,6 +44,12 @@ impl Context<'_> {
         });
     }
 
+    fn show_answer(&mut self) {
+        self.effects.push(Effect::ShowAnswer {
+            space: self.space.clone(),
+        });
+    }
+
     fn hide_answers(&mut self) {
         self.effects.push(Effect::HideAnswers {
             space: self.space.clone(),
@@ -62,51 +69,68 @@ pub(crate) enum Outcome {
 impl Replica {
     // ---- Leases ----
 
-    /// Closes what may no longer be read. Returns whether the rows ended, so that answers to
-    /// earlier requests are dropped.
-    pub(crate) fn expire(&mut self, context: &mut Context) -> bool {
+    /// Closes what may no longer be read.
+    pub(crate) fn expire(&mut self, context: &mut Context) {
         let now = context.env.now;
         let is_over = |rows: &Rows| rows.period() > 0 && now >= rows.deadline();
         if self.rows.as_ref().is_some_and(is_over) {
             self.close(context);
             context.erase(EraseTarget::Rows, 0);
-            if self.round.take().is_some() {
-                self.end_round(true, context);
-            }
-            return true;
+            return self.end_round(true, context);
         }
         if self.index_deadline().is_some_and(|end| now >= end) {
             self.clear_index(context);
+        }
+        let is_late = |end: Option<i64>| end.is_some_and(|end| now >= end);
+        if is_late(self.staged_rows.as_ref().and_then(Staged::deadline)) {
+            self.staged_rows = None;
+            self.stop_call(&Call::Delta, context);
+        }
+        if is_late(self.staged_index.as_ref().and_then(Staged::deadline)) {
+            self.staged_index = None;
+            self.stop_call(&Call::IndexDelta, context);
         }
         // A start without readable rows has nothing that could confirm the unsent edits.
         if self.rows.is_none() && !self.online {
             self.seal(context);
         }
-        false
     }
 
-    /// Without an offline period, data is only shown while the server answers.
-    pub(crate) fn go_offline(&mut self, context: &mut Context) {
-        self.online = false;
-        if self.rows.as_ref().is_some_and(|rows| rows.period() == 0) {
-            self.close(context);
+    /// The next page would continue pages that are gone. Its answer will find no request, so it
+    /// counts as lost now.
+    fn stop_call(&mut self, call: &Call, context: &mut Context) {
+        let open = self.round.as_ref().and_then(|round| round.open.as_ref());
+        if open.is_some_and(|open| open.call == *call) {
+            self.go_offline(true, context);
+            self.end_round(true, context);
         }
     }
 
-    /// Forgets the downloaded data and hides the unsent edits.
+    /// The server did not answer. Without an offline period, data is only shown while it does.
+    pub(crate) fn go_offline(&mut self, retry: bool, context: &mut Context) {
+        self.online = false;
+        let staged = self.staged_rows.as_ref();
+        if self.rows.as_ref().is_some_and(|rows| rows.period() == 0)
+            || staged.is_some_and(|staged| staged.deadline().is_none())
+        {
+            self.close(context);
+            self.end_round(retry, context);
+        }
+    }
+
+    /// Forgets the downloaded data and hides the unsent edits. What was asked before is dropped.
     fn close(&mut self, context: &mut Context) {
         self.rows = None;
         self.staged_rows = None;
         self.clear_index(context);
-        if self.answer.take().is_some() {
-            context.hide_answers();
-        }
+        self.drop_answer(context);
         self.seal(context);
+        self.epoch = take_epoch(context.next_epoch);
     }
 
     fn seal(&mut self, context: &mut Context) {
         if let Held::Open(unsent) = &self.unsent
-            && unsent.edits() > 0
+            && !unsent.is_empty()
         {
             let edits = unsent.edits();
             self.unsent = Held::Sealed { edits };
@@ -138,40 +162,64 @@ impl Replica {
         }
     }
 
-    // ---- Answers on screen ----
+    // ---- Answers ----
 
-    pub(crate) fn show_answer(&mut self, evidence: Revision, context: &mut Context) {
+    fn drop_answer(&mut self, context: &mut Context) {
+        if self.answer.take().is_some() {
+            context.hide_answers();
+        }
+    }
+
+    /// Revisions have no order, so an answer with other evidence than the rows can be newer or
+    /// older. Only a delta can tell.
+    pub(crate) fn take_answer(&mut self, evidence: Revision, context: &mut Context) {
         let Some(rows) = self.readable(context.env.now) else {
             return;
         };
-        let is_newer = rows.evidence != evidence;
-        self.answer = Some(Answer {
-            features: rows.features.clone(),
-            evidence,
-        });
-        context.effects.push(Effect::ShowAnswer {
-            space: context.space.clone(),
-        });
-        if is_newer {
+        let is_shown = rows.evidence == evidence && !self.is_evidence_open;
+        if is_shown {
+            self.answer = Some(Answer { evidence, is_shown });
+            context.show_answer();
+        } else {
+            self.drop_answer(context);
+            self.answer = Some(Answer { evidence, is_shown });
+            context.effects.push(Effect::HoldAnswer {
+                space: context.space.clone(),
+            });
             self.sync(context);
         }
     }
 
     pub(crate) fn see_evidence(&mut self, evidence: &Revision, context: &mut Context) {
-        if self
-            .answer
-            .as_ref()
-            .is_some_and(|a| a.evidence != *evidence)
-        {
-            self.answer = None;
-            context.hide_answers();
+        let is_old = |answer: &Answer| answer.is_shown && answer.evidence != *evidence;
+        if self.answer.as_ref().is_some_and(is_old) {
+            self.drop_answer(context);
         }
-        if self
-            .rows
-            .as_ref()
-            .is_none_or(|rows| rows.evidence != *evidence)
-        {
+        let rows = self.rows.as_ref();
+        if rows.is_none_or(|rows| rows.evidence != *evidence) {
+            self.is_evidence_open = true;
             self.sync(context);
+        }
+    }
+
+    /// The rows are new. Shows or drops the answer that waited for them.
+    fn check_answer(&mut self, context: &mut Context) {
+        // Somebody asked for another delta while this one was on its way, so it may be too old
+        // to say anything about newer evidence.
+        let is_latest = self.round.as_ref().is_none_or(|round| !round.again);
+        if is_latest {
+            self.is_evidence_open = false;
+        }
+        let (Some(rows), Some(answer)) = (&self.rows, &mut self.answer) else {
+            return;
+        };
+        if answer.evidence != rows.evidence {
+            if answer.is_shown || is_latest {
+                self.drop_answer(context);
+            }
+        } else if !answer.is_shown && !self.is_evidence_open {
+            answer.is_shown = true;
+            context.show_answer();
         }
     }
 
@@ -207,112 +255,32 @@ impl Replica {
 
     fn store_unsent(&self, context: &mut Context) {
         if let Held::Open(unsent) = &self.unsent {
-            match unsent.edits() {
-                0 => context.erase(EraseTarget::Unsent, 0),
-                edits => context.store(StoredPart::Unsent {
-                    edits,
+            if unsent.is_empty() {
+                context.erase(EraseTarget::Unsent, 0);
+            } else {
+                context.store(StoredPart::Unsent {
+                    edits: unsent.edits(),
                     unsent: unsent.clone(),
-                }),
+                });
             }
         }
     }
 
-    pub(crate) fn edit_draft(
-        &mut self,
-        text: String,
-        context: &mut Context,
-    ) -> Result<(), RefusedEvent> {
-        self.change_unsent(context, |rows, unsent, env| {
-            match &mut unsent.draft {
-                Some(draft) if draft.content() == text => {}
-                Some(draft) => draft.edit(text, env.id.clone()),
-                None => unsent.draft = Some(DraftEdit::new(&rows.draft, text, env.id.clone())),
-            }
-            drop_settled(unsent);
-            Ok(())
-        })
-    }
-
-    pub(crate) fn resolve_draft(
-        &mut self,
-        head: &Revision,
-        resolution: Resolution,
-        context: &mut Context,
-    ) -> Result<(), RefusedEvent> {
-        self.change_unsent(context, |_, unsent, env| {
-            let draft = unsent
-                .draft
-                .as_mut()
-                .filter(|draft| {
-                    draft.onto.revision == *head && matches!(draft.merge, MergeState::Conflicted(_))
-                })
-                .ok_or(RefusedEvent::NoConflict)?;
-            draft
-                .resolve(resolution, env.id.clone())
-                .map_err(RefusedEvent::Merge)?;
-            drop_settled(unsent);
-            Ok(())
-        })
-    }
-
-    pub(crate) fn forget_merge(&mut self, context: &mut Context) {
-        if let Some(rows) = &mut self.rows
-            && rows.last_merge.take().is_some()
-        {
-            self.store_rows(context);
-        }
-    }
-
-    pub(crate) fn queue_goal(
-        &mut self,
-        new: NewGoal,
-        context: &mut Context,
-    ) -> Result<(), RefusedEvent> {
-        if let Some(id) = &new.replaces {
-            self.is_free(id)?;
-        }
-        let space = context.space;
-        self.change_unsent(context, |rows, unsent, env| {
-            outbox::queue(&mut unsent.goals, new, env.id.clone(), space, rows)
-        })
-    }
-
-    pub(crate) fn discard_goal(
-        &mut self,
-        id: &RequestId,
-        context: &mut Context,
-    ) -> Result<(), RefusedEvent> {
-        self.is_free(id)?;
-        self.change_unsent(context, |_, unsent, _| {
-            let before = unsent.goals.len();
-            unsent.goals.retain(|item| item.goal.request_id != *id);
-            if unsent.goals.len() == before {
-                return Err(RefusedEvent::Gone);
-            }
-            Ok(())
-        })
-    }
-
-    /// The server may accept a goal at any moment while it is being sent.
-    fn is_free(&self, id: &RequestId) -> Result<(), RefusedEvent> {
-        match self.round.as_ref().and_then(|round| round.call.as_ref()) {
-            Some(Call::SubmitGoal(sending)) if sending == id => Err(RefusedEvent::Busy),
-            _ => Ok(()),
+    /// Applies a change that no event of the person caused, and stores it.
+    fn update_unsent(&mut self, context: &mut Context, change: impl FnOnce(&Rows, &mut Unsent)) {
+        let (Some(rows), Held::Open(unsent)) = (&self.rows, &mut self.unsent) else {
+            return;
+        };
+        let before = unsent.clone();
+        change(rows, unsent);
+        if *unsent != before {
+            self.store_unsent(context);
         }
     }
 
     fn rebase_draft(&mut self, context: &mut Context) {
-        let (Some(rows), Held::Open(unsent)) = (&self.rows, &mut self.unsent) else {
-            return;
-        };
-        let before = unsent.draft.clone();
-        if let Some(draft) = &mut unsent.draft {
-            draft.rebase(&rows.draft, context.env.id.clone());
-        }
-        drop_settled(unsent);
-        if unsent.draft != before {
-            self.store_unsent(context);
-        }
+        let id = &context.env.id;
+        self.update_unsent(context, |rows, unsent| unsent.rebase_draft(&rows.draft, id));
     }
 
     // ---- Exchange with the server ----
@@ -330,19 +298,23 @@ impl Replica {
     /// Sends the next request of the round, or ends it.
     fn advance(&mut self, context: &mut Context) {
         let Some((call, action)) = self.next_request(context) else {
-            let Some(round) = self.round.take() else {
+            let Some(Round { again, retry, .. }) = self.round else {
                 return;
             };
-            if round.again && !round.retry {
+            if again && !retry {
+                self.round = None;
                 return self.sync(context);
             }
-            return self.end_round(round.retry, context);
+            return self.end_round(retry, context);
         };
+        let id = self.next_call;
+        self.next_call += 1;
         if let Some(round) = &mut self.round {
-            round.call = Some(call);
+            round.open = Some(OpenCall { id, call });
         }
         context.effects.push(Effect::Send {
             epoch: self.epoch,
+            call: id,
             command: Command {
                 space: context.space.clone(),
                 action,
@@ -351,11 +323,12 @@ impl Replica {
     }
 
     fn end_round(&mut self, retry: bool, context: &mut Context) {
-        self.round = None;
-        context.effects.push(Effect::SyncEnded {
-            space: context.space.clone(),
-            retry,
-        });
+        if self.round.take().is_some() {
+            context.effects.push(Effect::SyncEnded {
+                space: context.space.clone(),
+                retry,
+            });
+        }
     }
 
     fn next_request(&mut self, context: &mut Context) -> Option<(Call, Action)> {
@@ -370,17 +343,11 @@ impl Replica {
         if let Some(save) = self.next_save(context) {
             return Some((Call::SaveDraft, Action::SaveDraft(save)));
         }
-        let round = self.round.as_mut()?;
-        if let Held::Open(unsent) = &self.unsent
-            && let Some(item) = unsent
-                .goals
-                .iter()
-                .find(|item| !round.tried.contains(&item.goal.request_id))
-        {
-            let id = item.goal.request_id.clone();
-            round.tried.insert(id.clone());
-            return Some((Call::SubmitGoal(id), Action::SubmitGoal(item.goal.clone())));
+        if let Some(goal) = self.next_goal(context) {
+            let call = Call::SubmitGoal(goal.request_id.clone());
+            return Some((call, Action::SubmitGoal(goal)));
         }
+        let round = self.round.as_mut()?;
         if round.rows_stale {
             round.rows_stale = false;
             round.rows_due = true;
@@ -402,24 +369,40 @@ impl Replica {
         let Held::Open(unsent) = &mut self.unsent else {
             return None;
         };
-        let draft = unsent.draft.as_mut()?;
         if round.saves_left == 0 {
             return None;
         }
-        let save = draft.next_save()?;
+        let (save, is_new) = unsent.send_draft()?;
         round.saves_left -= 1;
-        if draft.sent.is_none() {
-            draft.sent = Some(save.clone());
+        if is_new {
             self.store_unsent(context);
         }
         Some(save)
     }
 
-    pub(crate) fn receive(&mut self, reply: Reply, context: &mut Context) -> Outcome {
-        let Some(call) = self.round.as_mut().and_then(|round| round.call.take()) else {
+    fn next_goal(&mut self, context: &mut Context) -> Option<SubmitGoal> {
+        let round = self.round.as_mut()?;
+        let Held::Open(unsent) = &mut self.unsent else {
+            return None;
+        };
+        let item = unsent.goals.iter_mut().find(|item| {
+            item.refused != Some(ErrorCode::Invalid) && !round.tried.contains(&item.goal.request_id)
+        })?;
+        round.tried.insert(item.goal.request_id.clone());
+        let goal = item.goal.clone();
+        if !std::mem::replace(&mut item.is_sent, true) {
+            self.store_unsent(context);
+        }
+        Some(goal)
+    }
+
+    pub(crate) fn receive(&mut self, id: u64, reply: Reply, context: &mut Context) -> Outcome {
+        let open = self.round.as_mut().map(|round| &mut round.open);
+        let open = open.and_then(|open| open.take_if(|open| open.id == id));
+        let Some(OpenCall { call, .. }) = open else {
             return Outcome::Continue;
         };
-        self.online = reply != Reply::Failed(Failure::Lost);
+        self.online = true;
         let outcome = match (call, reply) {
             (Call::Delta, Reply::Delta(page)) => match self.receive_rows(*page, context) {
                 Ok(outcome) => outcome,
@@ -458,6 +441,8 @@ impl Replica {
         if matches!(context.space, Space::Team(team) if !page.teams.contains(team)) {
             return Ok(Outcome::Revoked);
         }
+        let was_stored = self.rows.as_ref().is_some_and(|rows| rows.period() > 0);
+        let has_less = self.end_rights(&page, context);
         let changes = Page {
             reset: page.reset,
             cursor: page.cursor.clone(),
@@ -465,12 +450,22 @@ impl Replica {
             upserts: page
                 .upserts
                 .iter()
+                .filter(|row| is_allowed(row, &page.features))
                 .map(|row| (row.key.clone(), row.clone()))
                 .collect(),
             deleted: page.deleted.clone(),
+            received: context.env.now,
+            offline_seconds: page.limits.offline_seconds,
         };
         let staged = match stage(&mut self.staged_rows, changes, self.rows.is_some()) {
-            Progress::More => return Ok(Outcome::Continue),
+            Progress::More => {
+                if has_less {
+                    self.store_rows(was_stored, context);
+                    // A shorter offline period can be over already.
+                    self.expire(context);
+                }
+                return Ok(Outcome::Members(page.teams));
+            }
             Progress::Invalid => return Err(Failure::Unreadable),
             Progress::Complete(staged) => staged,
         };
@@ -478,23 +473,12 @@ impl Replica {
             round.rows_due = false;
         }
         let before = self.rows.take();
-        let was_stored = before.as_ref().is_some_and(|rows| rows.period() > 0);
         let index_survives = !page.agenda_incomplete
-            || before.as_ref().is_some_and(|before| {
-                before.agenda_incomplete
-                    && before.evidence == page.evidence
-                    && page.features.is_superset(&before.features)
-            });
-        let (mut rows, last_merge) =
-            before.map_or_else(Default::default, |before| (before.rows, before.last_merge));
+            || before
+                .as_ref()
+                .is_some_and(|before| before.agenda_incomplete && before.evidence == page.evidence);
+        let mut rows = before.map_or_else(BTreeMap::new, |before| before.rows);
         staged.apply(&mut rows);
-        let has_goals = page.features.contains(&Feature::Goals);
-        if !page.features.contains(&Feature::Read) {
-            rows.clear();
-        }
-        if !has_goals {
-            rows.retain(|_, row| row.collection != Collection::Goals);
-        }
         let rows = Rows {
             validated: context.env.now,
             cursor: page.cursor,
@@ -507,33 +491,14 @@ impl Replica {
             zone: page.zone,
             targets: page.targets,
             agenda_incomplete: page.agenda_incomplete,
-            last_merge: last_merge.filter(|_| has_goals),
         };
-        if self.answer.as_ref().is_some_and(|answer| {
-            answer.evidence != rows.evidence
-                || !has_goals
-                || !rows.features.contains(&Feature::Read)
-                || !rows.features.is_superset(&answer.features)
-        }) {
-            self.answer = None;
-            context.hide_answers();
-        }
-        let is_kept = rows.period() > 0;
-        if !is_kept || !index_survives || !allows_offline_search(&rows.features) {
+        if !index_survives {
             self.clear_index(context);
         }
         self.rows = Some(rows);
-        if is_kept {
-            self.store_rows(context);
-        } else if was_stored {
-            context.erase(EraseTarget::Rows, 0);
-        }
-        if !has_goals {
-            let lost = std::mem::take(&mut self.unsent).edits();
-            if lost > 0 {
-                context.erase(EraseTarget::Unsent, lost);
-            }
-        } else if matches!(self.unsent, Held::Sealed { .. }) {
+        self.check_answer(context);
+        self.store_rows(was_stored, context);
+        if matches!(self.unsent, Held::Sealed { .. }) {
             context.effects.push(Effect::Unseal {
                 space: context.space.clone(),
                 epoch: self.epoch,
@@ -544,13 +509,59 @@ impl Replica {
         Ok(Outcome::Members(page.teams))
     }
 
-    fn store_rows(&self, context: &mut Context) {
-        if let Some(rows) = self.rows.as_ref().filter(|rows| rows.period() > 0) {
-            context.store(StoredPart::Rows(Box::new(rows.clone())));
+    /// Applies what a page takes away, also when more pages follow. What it grants comes with the
+    /// complete rows. Returns whether the rows lost something.
+    fn end_rights(&mut self, page: &DeltaPage, context: &mut Context) -> bool {
+        let (mut has_fewer_features, mut has_less) = (false, false);
+        if let Some(rows) = &mut self.rows {
+            has_fewer_features = !page.features.is_superset(&rows.features);
+            let has_fewer_teams = !page.teams.is_superset(&rows.teams);
+            let is_shorter = page.limits.offline_seconds < rows.limits.offline_seconds;
+            has_less = has_fewer_features || has_fewer_teams || is_shorter;
+            rows.features
+                .retain(|feature| page.features.contains(feature));
+            rows.teams = page.teams.clone();
+            let period = &mut rows.limits.offline_seconds;
+            *period = page.limits.offline_seconds.min(*period);
+            rows.rows.retain(|_, row| is_allowed(row, &page.features));
+            if has_fewer_features || has_fewer_teams {
+                self.drop_answer(context);
+                self.epoch = take_epoch(context.next_epoch);
+            }
+        }
+        if let Some(staged) = &mut self.staged_rows {
+            let upserts = &mut staged.upserts;
+            upserts.retain(|_, row| is_allowed(row, &page.features));
+        }
+        if page.limits.offline_seconds == 0
+            || !allows_offline_search(&page.features)
+            || (has_fewer_features && page.agenda_incomplete)
+        {
+            self.clear_index(context);
+        }
+        if !page.features.contains(&Feature::Goals) && !self.unsent.is_empty() {
+            let lost = std::mem::take(&mut self.unsent).edits();
+            context.erase(EraseTarget::Unsent, lost);
+        }
+        has_less
+    }
+
+    /// Without an offline period nothing stays on the device.
+    fn store_rows(&self, was_stored: bool, context: &mut Context) {
+        match self.rows.as_ref() {
+            Some(rows) if rows.period() > 0 => {
+                context.store(StoredPart::Rows(Box::new(rows.clone())));
+            }
+            _ if was_stored => context.erase(EraseTarget::Rows, 0),
+            _ => {}
         }
     }
 
     fn receive_index(&mut self, page: IndexPage, context: &mut Context) -> Result<(), Failure> {
+        let Some(rows) = &self.rows else {
+            return Ok(());
+        };
+        let offline_seconds = rows.limits.offline_seconds;
         let partial = page.partial;
         let changes = Page {
             reset: page.reset,
@@ -562,6 +573,8 @@ impl Replica {
                 .map(|document| (document.id.clone(), document))
                 .collect(),
             deleted: page.deleted,
+            received: context.env.now,
+            offline_seconds,
         };
         let staged = match stage(&mut self.staged_index, changes, self.index.is_some()) {
             Progress::More => return Ok(()),
@@ -571,10 +584,6 @@ impl Replica {
         if let Some(round) = &mut self.round {
             round.index_due = false;
         }
-        let Some(rows) = &self.rows else {
-            return Ok(());
-        };
-        let offline_seconds = rows.limits.offline_seconds;
         let (mut documents, revision, had_index) = match self.index.take() {
             Some(index) => (index.documents, index.revision, true),
             None => (BTreeMap::new(), 0, false),
@@ -599,48 +608,23 @@ impl Replica {
     }
 
     fn saved(&mut self, head: DraftHead, context: &mut Context) {
-        let Some(rows) = &mut self.rows else {
+        let (Some(rows), Held::Open(unsent)) = (&mut self.rows, &self.unsent) else {
             return;
         };
-        let draft = match &mut self.unsent {
-            Held::Open(unsent) => &mut unsent.draft,
-            Held::Sealed { .. } => return,
-        };
-        let Some((edit, sent)) = draft
-            .as_mut()
-            .and_then(|edit| edit.sent.take().map(|sent| (edit, sent)))
-        else {
-            // The person discarded the edit while it was being sent.
-            if let Some(round) = &mut self.round {
-                round.rows_stale = true;
-            }
-            return;
-        };
-        if rows.draft.revision == sent.expected {
+        let sent = unsent.draft.as_ref().and_then(|draft| draft.sent.as_ref());
+        // Without `sent` the person discarded the edit while it was on its way.
+        if sent.is_some_and(|sent| sent.save.expected == rows.draft.revision) {
             rows.draft = head.clone();
-        } else if rows.draft.revision != head.revision
+            self.store_rows(false, context);
+        } else if sent.is_none()
             && let Some(round) = &mut self.round
         {
             round.rows_stale = true;
         }
-        if edit.request_id == sent.request_id {
-            if let MergeState::Merged(merged) | MergeState::Resolved { merged, .. } = &edit.merge {
-                rows.last_merge = Some(LastMerge {
-                    mine: edit.text.clone(),
-                    theirs: edit.onto.text.clone(),
-                    notices: merged.notices.clone(),
-                });
-            }
-            *draft = None;
-        } else {
-            edit.continue_from(head);
-            edit.rebase(&rows.draft, context.env.id.clone());
-        }
-        if let Held::Open(unsent) = &mut self.unsent {
-            drop_settled(unsent);
-        }
-        self.store_rows(context);
-        self.store_unsent(context);
+        let id = &context.env.id;
+        self.update_unsent(context, |rows, unsent| {
+            unsent.draft_saved(head, &rows.draft, id);
+        });
     }
 
     fn submitted(&mut self, id: &RequestId, context: &mut Context) {
@@ -655,16 +639,18 @@ impl Replica {
 
     fn fail(&mut self, call: Call, failure: Failure, context: &mut Context) -> Outcome {
         use ErrorCode::{Conflict, Denied, Invalid, RateLimited, SignInRequired, Unavailable};
+        let needs_sign_in = failure == Failure::Refused(SignInRequired);
+        if needs_sign_in {
+            context.effects.push(Effect::SignInRequired);
+        }
+        if !matches!(failure, Failure::Refused(Denied | Conflict | Invalid)) {
+            self.go_offline(!needs_sign_in, context);
+        }
         match failure {
-            Failure::Lost => {
-                self.go_offline(context);
+            Failure::Lost | Failure::Refused(Unavailable | RateLimited) => {
                 self.end_round(true, context);
             }
-            Failure::Refused(Unavailable | RateLimited) => self.end_round(true, context),
-            Failure::Refused(SignInRequired) => {
-                context.effects.push(Effect::SignInRequired);
-                self.end_round(false, context);
-            }
+            Failure::Refused(SignInRequired) => self.end_round(false, context),
             Failure::Unreadable => self.skip(call),
             Failure::Refused(code @ (Denied | Conflict | Invalid)) => match call {
                 Call::Delta if code == Denied => return Outcome::Revoked,
@@ -720,24 +706,20 @@ impl Replica {
             round.saves_left = 0;
             round.rows_stale |= code == ErrorCode::Denied;
         }
-        if let Held::Open(unsent) = &mut self.unsent
-            && let Some(draft) = &mut unsent.draft
-        {
-            draft.sent = None;
-            draft.refused = (code != ErrorCode::Conflict).then_some(code);
-            self.store_unsent(context);
-        }
+        let id = &context.env.id;
+        self.update_unsent(context, |rows, unsent| {
+            unsent.draft_refused(code, &rows.draft, id);
+        });
         self.hide_if_denied(code, context);
     }
 
     fn goal_refused(&mut self, id: &RequestId, code: ErrorCode, context: &mut Context) {
-        if let Held::Open(unsent) = &mut self.unsent
-            && let Some(item) = outbox::find(&mut unsent.goals, id)
-            && item.refused != Some(code)
-        {
-            item.refused = Some(code);
-            self.store_unsent(context);
-        }
+        self.update_unsent(context, |_, unsent| {
+            if let Some(item) = outbox::find(&mut unsent.goals, id) {
+                item.is_sent = false;
+                item.refused = Some(code);
+            }
+        });
         if code == ErrorCode::Denied
             && let Some(round) = &mut self.round
         {
@@ -751,15 +733,15 @@ impl Replica {
     fn hide_if_denied(&mut self, code: ErrorCode, context: &mut Context) {
         if code == ErrorCode::Denied && self.rows.as_ref().is_some_and(|rows| rows.period() == 0) {
             self.rows = None;
-            if self.answer.take().is_some() {
-                context.hide_answers();
-            }
+            self.drop_answer(context);
+            // Without these rows nothing could tell which rights an earlier question had.
+            self.epoch = take_epoch(context.next_epoch);
         }
     }
 }
 
-fn drop_settled(unsent: &mut Unsent) {
-    if unsent.draft.as_ref().is_some_and(DraftEdit::is_settled) {
-        unsent.draft = None;
-    }
+/// Goals need their own feature, and nothing stays without the right to read.
+fn is_allowed(row: &Row, features: &BTreeSet<Feature>) -> bool {
+    features.contains(&Feature::Read)
+        && (row.collection != Collection::Goals || features.contains(&Feature::Goals))
 }
