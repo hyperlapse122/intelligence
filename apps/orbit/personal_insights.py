@@ -8,7 +8,7 @@ from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from health_import import preview_records
+from health_import import measurement_time, preview_records
 from life import digest, identifier
 
 
@@ -84,7 +84,8 @@ RECORD_FIELDS = {
     "habit": _fields({"name": _text}),
     "habit_log": _fields({"habit_id": identifier, "date": _date}),
     "health": _fields(
-        {"date": _date, "metric": _text, "value": _number, "unit": _text}
+        {"date": _date, "metric": _text, "value": _number, "unit": _text},
+        measured_at=measurement_time,
     ),
     "exercise": _fields({"date": _date, "activity": _text, "minutes": _minutes}),
     "expense": _fields(
@@ -128,6 +129,8 @@ def _record(raw):
     for name, parse in (required | optional).items():
         if name in raw:
             record[name] = parse(raw[name])
+    if "measured_at" in record and record["date"] != record["measured_at"][:10]:
+        raise ValueError("Measurement date does not match time")
     return record
 
 
@@ -228,7 +231,14 @@ def _summary(records, plans, day, home_zone):
         return sorted(records.get(kind, {}).values(), key=lambda item: item["id"])
 
     health = {}
-    for item in sorted(entries("health"), key=lambda item: item["date"]):
+
+    def measured(item):
+        stamp = item.get("measured_at")
+        return item["date"], datetime.fromisoformat(
+            stamp
+        ).timestamp() if stamp else float("-inf")
+
+    for item in sorted(entries("health"), key=measured):
         if item["date"] <= day_text:
             health[(item["metric"], item["unit"])] = item
     exercise = [

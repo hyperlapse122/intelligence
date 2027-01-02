@@ -117,6 +117,7 @@ async function personal_insights() {
       for (const [k, v] of Object.entries(values))
         if (v.trim())
           record[k] = ["minutes", "value"].includes(k) ? Number(v) : v.trim();
+      if (item.measured_at && record.date === item.date) record.measured_at = item.measured_at;
       await request("save", { record });
       await refresh(kind, "기록을 저장했습니다.");
     });

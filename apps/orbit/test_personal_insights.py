@@ -5,8 +5,9 @@ import unittest
 from datetime import UTC, datetime
 from unittest.mock import patch
 
-import personal_insights
 import psycopg
+
+import personal_insights
 import workspace_api
 from life import Personal
 
@@ -311,4 +312,21 @@ class PersonalInsightsTests(unittest.TestCase):
         self.assertEqual(self.call("list")["items"], [latest])
         self.assertTrue(
             self.call("delete", kind="habit", id="walk", expected=latest)["deleted"]
+        )
+
+    def test_latest_measurement_uses_time_not_resource_id(self):
+        for key, time, value in [("2", "18:00:00Z", 18), ("1", "19:00:00+09:00", 10)]:
+            source = {
+                "resourceType": "Observation",
+                "id": key,
+                "effectiveDateTime": "2026-01-02T" + time,
+                "code": {"text": "Weight"},
+                "valueQuantity": {"value": value, "unit": "kg"},
+            }
+            preview = self.call("preview_health", text=json.dumps(source))
+            self.call(
+                "import_health", records=preview["items"], version=preview["version"]
+            )
+        self.assertEqual(
+            self.call("summary", date="2026-01-02")["health"][0]["value"], 18
         )

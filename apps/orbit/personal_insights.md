@@ -34,7 +34,7 @@ returns strings. Currency codes use three uppercase letters.
 | --- | --- | --- |
 | `habit` | `name` | |
 | `habit_log` | `habit_id`, `date` | |
-| `health` | `date`, `metric`, numeric `value`, `unit` | |
+| `health` | `date`, `metric`, numeric `value`, `unit` | `measured_at` with a UTC offset |
 | `exercise` | `date`, `activity`, integer `minutes` from 1 to 1440 | |
 | `expense` | `date`, `name`, `amount`, `currency` | |
 | `subscription` | `name`, `amount`, `currency`, `cadence`, `next_date` | |
@@ -68,7 +68,7 @@ for preview and submits only the validated records to `import_health` on confirm
   for the last 28 days. Weekday counts start on Monday. Multiple logs for
   one habit on one date count as one completed day.
 - `health` shows the latest measurement per metric and unit through the
-  requested date. `exercise` includes sessions and total minutes for the
+  requested date. Within a local day, timed measurements sort by instant after undated times. Equal times use record ID as a stable tie breaker. `exercise` includes sessions and total minutes for the
   seven days ending on that date.
 - `spending` shows month-to-date totals by currency. `subscriptions` shows
   upcoming renewals during the 30 days starting on the requested date. A
