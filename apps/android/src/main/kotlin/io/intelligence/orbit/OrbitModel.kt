@@ -13,6 +13,8 @@ import java.io.IOException
 
 internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     private val orbit = Orbit(app)
+    var deviceLabel by mutableStateOf("")
+        private set
     var person by mutableStateOf("")
     var team by mutableStateOf("")
     var teams by mutableStateOf(emptyList<String>())
@@ -20,7 +22,11 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var message by mutableStateOf("")
     var output by mutableStateOf("")
+    private var manual = false
+    private var publication: Obj? = null
     var ready by mutableStateOf(false)
+    var resultQuery by mutableStateOf(null as String?)
+    private var localHits = false
     var hits by mutableStateOf(emptyList<Obj>())
     var captureFile by mutableStateOf<CaptureFile?>(null)
         private set
@@ -66,6 +72,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         val liveTeam = team
         val previousPerson = person
         person = state.optString("person")
+        deviceLabel = state.optString("device").take(12)
         if (previousPerson.isNotEmpty() && previousPerson != person) clearCapture()
         pushOptIn = state.optBoolean("fcm_enabled")
         connected = connectivity.activeNetwork != null
@@ -73,20 +80,30 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         if (team !in teams) team = ""
         val cached = state.child("scopes").child(team)
         val now = System.currentTimeMillis()
+        val fresh = publication
+        publication = null
+        val previousEvidence = scope.optString("evidence_revision")
+        val previousRevision = scope.optJSONObject("corpus")?.optString("revision")
         scope = when {
             cached.valid(now) -> cached
             team == liveTeam && live?.has("validated") == true && live.lease() == 0L &&
                 connectivity.activeNetwork != null -> live
             else -> Obj()
         }
+        if (previousEvidence != scope.optString("evidence_revision") ||
+            (previousRevision != null && previousRevision != scope.optJSONObject("corpus")?.optString("revision"))) {
+            hits = emptyList()
+            if (fresh == null || !scope.keepsLiveAnswer(fresh)) output = ""
+        }
         ready = true
         expiry?.cancel()
         if (scope.valid(now)) expiry = viewModelScope.launch {
             val until = scope.getLong("validated") + scope.lease()
-            val searchUntil = scope.indexedAt() + scope.lease()
+            val searchUntil = scope.searchExpiry(localHits)
+            if (searchUntil <= now) hits = emptyList()
             if (searchUntil in (now + 1) until until) {
                 delay(searchUntil - now)
-                hits = emptyList()
+                if (localHits) hits = emptyList()
             }
             delay((until - System.currentTimeMillis()).coerceAtLeast(1))
             hits = emptyList()
@@ -100,6 +117,7 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         refresh: Boolean = true,
         onlineAccess: Boolean = refresh,
         remoteAction: String? = null,
+        keepAnswer: Boolean = false,
         onSynced: () -> Unit = {},
         onComplete: () -> Unit = {},
         onRejected: (Int) -> Unit = {},
@@ -107,6 +125,11 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (busy) return
         busy = true
+        val prior = if (keepAnswer && manual) scope else null
+        val answer = output
+        val owner = person
+        manual = false
+        resultQuery = null
         output = ""
         hits = emptyList()
         message = ""
@@ -151,6 +174,11 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val state = orbit.transaction { it }
                     show(state, live.takeIf { activeTeam == team && state.has("token") })
+                    if (prior != null && live != null && owner == person && activeTeam == team &&
+                        scope.keepsLiveAnswer(prior) && state.has("token")) {
+                        output = answer
+                        manual = true
+                    }
                 } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
                 busy = false
             }
@@ -159,6 +187,10 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
 
     fun resume() {
         if (busy) return
+        if (person.isNotEmpty() && manual && output.isNotEmpty()) {
+            perform(keepAnswer = true, onSynced = { PushSync.scheduleRegistration(getApplication()) })
+            return
+        }
         viewModelScope.launch {
             try { show(orbit.transaction { it }) } catch (_: Exception) { ready = true; message = "기기 저장소를 열 수 없습니다." }
             if (person.isNotEmpty()) perform(onSynced = { PushSync.scheduleRegistration(getApplication()) })
@@ -172,12 +204,12 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         scope = Obj()
         perform()
     }
-    fun refresh() = perform()
-    fun queue(title: String, query: String, writes: JSONArray, saved: () -> Unit) {
+    fun refresh() = perform(keepAnswer = true)
+    fun queue(title: String, query: String, writes: JSONArray, replacing: String? = null, saved: () -> Unit) {
         perform { root, state ->
             check((state.valid(System.currentTimeMillis()) || state.lease() == 0L) &&
                 "goals" in state.list("features").strings())
-            state.stage(title, query, writes)
+            state.stage(title, query, writes, replacing, team)
             save(root)
             viewModelScope.launch { saved() }
         }
@@ -210,16 +242,24 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
         if (action == "hybrid") {
             val found = result.getJSONArray("items").objects()
             viewModelScope.launch {
+                resultQuery = args.getString("query")
+                localHits = false
                 hits = found
                 message = if (found.isEmpty()) "서버에서 관련 자료를 찾지 못했습니다." else "검색 결과 ${found.size}건"
             }
         } else if (action == "search") {
             val answer = result.getString("text")
-            viewModelScope.launch { output = answer }
+            viewModelScope.launch { resultQuery = args.getString("query"); output = answer }
         } else if (action == "run" || action == "result") {
-            val results = result.optJSONObject("results")
-            val answer = results?.optJSONObject("reason")?.optString("answer") ?: results?.toString(2).orEmpty()
-            viewModelScope.launch { output = answer }
+            val answer = goalAnswer(result)
+            viewModelScope.launch {
+                output = answer
+                manual = action == "run"
+                if (manual) publication = obj(
+                    "features" to scope.list("features"),
+                    "evidence_revision" to result.optString("evidence_revision")
+                )
+            }
         }
     }
     fun <T> online(
@@ -324,8 +364,13 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     fun search(query: String) = perform(false) { _, state ->
         val found = state.search(query, System.currentTimeMillis())
         viewModelScope.launch {
+            resultQuery = query
+            localHits = true
             hits = found
-            message = if (found.isEmpty()) "이 기기에 저장된 자료에서 찾지 못했습니다." else "검색 결과 ${found.size}건"
+            val summary = if (found.isEmpty()) "이 기기에 저장된 자료에서 찾지 못했습니다." else "검색 결과 ${found.size}건"
+            message = if (state.optJSONObject("corpus")?.optBoolean("partial") == true)
+                "$summary · 일부 자료를 동기화하지 못해 기기 검색 결과에서 빠질 수 있습니다."
+            else summary
         }
     }
 }

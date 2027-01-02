@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InsightTest {
+    @Test fun goalChoicesIncludeActionButHabitChoicesKeepName() {
+        for (action in listOf("독서", "회의")) {
+            val row = obj("kind" to "goal", "name" to "한국어", "action" to action)
+            assertEquals("한국어 · $action", relationLabel(row))
+        }
+        assertEquals("한국어", relationLabel(obj("kind" to "habit", "name" to "한국어")))
+    }
+
+    @Test fun measurementReviewKeepsTimeAndOffset() {
+        val row = Obj("""{"kind":"health","date":"2027-01-02","value":60}""")
+        assertTrue(describe(row).contains("2027-01-02"))
+        for (hour in listOf("08", "21")) {
+            val timestamp = "2027-01-02T$hour:00:00+09:00"
+            assertTrue(describe(row.put("measured_at", timestamp)).contains(timestamp))
+        }
+    }
+
     @Test fun refreshPayloadSchedulesOneInvalidation() {
         val payload = Obj(requireNotNull(javaClass.getResource("/orbit-refresh.json")).readText())
         var queued = 0

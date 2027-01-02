@@ -56,8 +56,8 @@ private fun SourceButton(m: OrbitModel, citation: Obj) {
 }
 
 @Composable
-internal fun ResearchPanel(m: OrbitModel) {
-    var goals by remember { mutableStateOf<List<Obj>?>(null) }
+internal fun ResearchPanel(m: OrbitModel, evidence: Pair<String, String?>) {
+    var goals by remember(evidence) { mutableStateOf<List<Obj>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val ceiling = minOf(100, m.scope.optJSONObject("limits")?.optInt("budget", 24) ?: 24)
     var budget by rememberSaveable(ceiling) { mutableStateOf(minOf(16, ceiling).toString()) }
@@ -67,7 +67,7 @@ internal fun ResearchPanel(m: OrbitModel) {
         goals = null
         m.online("autonomy", obj("op" to "list"), { it.list("goals").objects() }) { goals = it }
     }
-    LoadOnline(m, load)
+    key(evidence) { LoadOnline(m, load) }
     fun submit(args: Obj, success: () -> Unit = {}) {
         m.online("autonomy", args, { it }) { next ->
             goals = listOf(next) + goals.orEmpty().filterNot { it.getString("id") == next.getString("id") }
@@ -160,11 +160,12 @@ private val permissions = mapOf("read" to "읽기", "ai" to "AI", "analyze" to "
 
 @Composable
 internal fun TeamPanel(m: OrbitModel) {
+    val allowed = m.scope.list("reports").strings()
     val features = m.scope.list("features").strings()
     val options = buildMap {
-        if (features.containsAll(corpusFeatures + setOf("ai", "analyze", "reason"))) putAll(reports)
+        putAll(reports.filterKeys { it in allowed })
         put("policy", "내 권한")
-        if ("audit" in features) put("audit", "내 감사 기록 (관리자)")
+        if ("audit" in allowed) put("audit", "내 감사 기록 (관리자)")
     }
     var op by remember { mutableStateOf(options.keys.first()) }
     var query by remember { mutableStateOf("") }
@@ -260,12 +261,18 @@ internal fun personalRequest(kind: String, id: String, values: Map<String, Strin
         else obj("op" to "save", "generation" to generation, "expected" to (original ?: Obj.NULL), "record" to data.put("kind", kind).put("id", id))
 }
 
-private fun describe(row: Obj): String {
+internal fun describe(row: Obj): String {
     val kind = row.getString("kind")
     return fields.getValue(kind).filter { row.has(it) }.joinToString(" · ") {
+        if (it == "date" && !row.isNull("measured_at")) return@joinToString row.getString("measured_at")
         val value = row.get(it).toString()
         if (it == "cadence") cadences[value] ?: value else value
     }
+}
+
+internal fun relationLabel(row: Obj): String {
+    val name = row.getString("name")
+    return if (row.optString("kind") == "goal") "$name · ${row.getString("action")}" else name
 }
 
 private fun summaryLines(summary: Obj) = buildList {
@@ -335,7 +342,7 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                 }
             } else if (relation != null) {
                 m.online("personal_insights", obj("op" to "list", "kind" to relation), {
-                    it.list("items").objects().associate { row -> row.getString("id") to row.getString("name") }
+                    it.list("items").objects().associate { row -> row.getString("id") to relationLabel(row) }
                 }) { options = it }
             } else if (mode == "summary") {
                 lines = null

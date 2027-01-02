@@ -245,6 +245,33 @@ class OrbitTest {
         assertEquals("{}", vault.json)
     }
 
+    @Test fun transientFailureStillDrainsHealthyTeamAndSignalsRetry() {
+        for (failure in listOf(Rejected(500), IOException("timeout"))) {
+            val root = initial().put("teams", JSONArray(listOf("lab")))
+            root.child("scopes").child("lab").stage("Weekly report", "Atlas")
+            var submissions = 0
+            val client = Orbit(vault, { url, body, token ->
+                if (body.isNull("team")) throw failure
+                when (body.getString("action")) {
+                    "delta" -> server(url, Obj(body.toString()).put("team", Obj.NULL), token)
+                        .put("teams", JSONArray(listOf("lab")))
+                        .put("features", JSONArray(listOf("goals")))
+                    "submit" -> {
+                        submissions++
+                        obj("id" to body.getString("request_id"))
+                    }
+                    else -> error("unexpected request")
+                }
+            }) {}
+            client.save(root)
+            repeat(2) {
+                assertThrows(failure.javaClass) { client.refreshPairedScopes(vault.load()) }
+            }
+            assertEquals(1, submissions)
+            assertEquals(0, vault.load().child("scopes").child("lab").list("outbox").length())
+        }
+    }
+
     @Test fun serverMergedDraftReplacesTheQueuedEditAndUnsafeMergeKeepsBothVersions() {
         val client = Orbit(vault, ::server) {}
         client.sync(initial(), "")
