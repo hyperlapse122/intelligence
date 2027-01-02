@@ -32,8 +32,12 @@ access unless the CLI is cached. External skills also require Git and access
 to GitHub.
 
 ```sh
-npx --yes @sentry/dotagents@3.5.0 --project install
+sh scripts/install-skills.sh
 ```
+
+The script runs `dotagents install` and skips the Git fetch for pinned commits
+already in `~/.local/dotagents`. Running `dotagents install` directly gives the
+same result but contacts GitHub for every entry.
 
 Keep `--project` on every [dotagents](https://github.com/getsentry/dotagents)
 command. The default scope is your home directory. Codex reads
