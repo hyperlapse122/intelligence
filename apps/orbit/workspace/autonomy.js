@@ -57,15 +57,21 @@ async function autonomy() {
         )
         .join("") || empty("질문과 예산을 입력해 첫 연구를 시작하세요.");
   }
-  function display(g) {
+  function updateList(g) {
     const index = goals.findIndex((x) => x.id === g.id);
     if (index < 0) goals.unshift(g);
     else goals[index] = g;
     list();
+  }
+  const feedbackDrafts = new Map();
+  function display(g) {
+    updateList(g);
     const change = async (op, fields = {}) => {
       const args = { op, id: g.id, ...fields };
       if (op !== "get") args.expected = [g.revision, g.spent, g.status];
       const next = await api("autonomy", args);
+      if (op === "cancel" || (op === "feedback" && feedbackDrafts.get(g.id) === fields.text))
+        feedbackDrafts.delete(g.id);
       display(next);
       announce("현재 상태 · " + names[next.status]);
     };
@@ -101,23 +107,34 @@ async function autonomy() {
  ${g.steps.map((s, i) => `<details ${s.status === "completed" ? "open" : ""}><summary>${i + 1}. ${agents[s.agent]} · ${names[s.status]} · ${s.cost}단위</summary><p>${esc(s.query)} · ${s.attempts}회 시도 ${esc(s.model)}</p>${result(s)}</details>`).join("")}
  ${g.feedback.map((t) => row("의견 · " + esc(t))).join("")}
  ${revise ? `<details><summary>계획 다시 세우기</summary><p>이전 단계와 결과를 지우고 실행 가능한 상태로 돌아갑니다. 남은 예산과 마감일은 유지됩니다.</p>${control("replan", "기존 의견으로 다시 계획")}${can("feedback") ? '<form id="revise" class="stack"><label>새 의견<textarea name="text" required maxlength="512"></textarea></label><button>의견 반영 후 다시 계획</button></form>' : ""}</details>` : ""}`;
-    if ($("#revise")) form("#revise", (v) => change("feedback", v));
+    if ($("#revise")) {
+      const input = $("#revise textarea");
+      input.value = feedbackDrafts.get(g.id) ?? "";
+      input.oninput = () => feedbackDrafts.set(g.id, input.value);
+      form("#revise", (v) => change("feedback", v));
+    }
     $("#researchDetail h2").focus();
   }
   let requestId;
   $("#research").oninput = () => { requestId = undefined; };
   form("#research", async (v) => {
+    const submitted = requestId ??= crypto.randomUUID();
     const g = await api("autonomy", {
       op: "create",
-      request_id: requestId ??= crypto.randomUUID(),
+      request_id: submitted,
       query: v.query,
       budget: Number(v.budget),
       horizon_days: Number(v.horizon_days),
     });
-    requestId = undefined;
-    $("#research").reset();
-    $("#newGoal").open = false;
-    display(g);
+    if (requestId === submitted) {
+      requestId = undefined;
+      $("#research").reset();
+      $("#newGoal").open = false;
+      display(g);
+    } else {
+      updateList(g);
+      announce("연구 목표를 만들었어요. 새로 입력한 내용은 유지했어요.");
+    }
   });
   list();
 }

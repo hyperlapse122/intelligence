@@ -53,9 +53,9 @@ let team = null,
   callbacks = [],
   busy = false;
 const can = (k) => state.enabled.includes(k);
-function button(text, fn, cls = "", symbol = "") {
+function button(text, fn, cls = "", symbol = "", accessibleName = "") {
   const id = callbacks.push(fn) - 1;
-  return `<button type="button" class="${cls}" data-do="${id}">${symbol ? icon(symbol) : ""}${esc(text)}</button>`;
+  return `<button type="button" class="${cls}" data-do="${id}"${accessibleName ? ' aria-label="' + esc(accessibleName) + '"' : ""}>${symbol ? icon(symbol) : ""}${esc(text)}</button>`;
 }
 const empty = (t) => `<p class="empty">${esc(t)}</p>`;
 const row = (a, b = "") =>
@@ -90,19 +90,36 @@ async function post(path, body) {
 }
 async function api(action, fields = {}) {
   const rev = epoch;
+  const evidence = state?.evidence_revision;
   const result = await post("/api", { action, team, ...fields });
   if (rev !== epoch) throw new DOMException("", "AbortError");
+  if (action === "run" && result.results && result.evidence_revision) {
+    if (evidence !== state.evidence_revision && result.evidence_revision !== state.evidence_revision) {
+      // Opaque revisions are unordered. A second source update can precede
+      // publication or revoke the answer while it is in flight.
+      const observed = state.evidence_revision;
+      const latest = await api("activity");
+      if (rev !== epoch || observed !== state.evidence_revision ||
+          latest.evidence_revision !== result.evidence_revision ||
+          latest.revision !== state.directory_revision ||
+          JSON.stringify(latest.permissions) !== JSON.stringify(state.enabled))
+        throw new DOMException("", "AbortError");
+    }
+    state.evidence_revision = result.evidence_revision;
+    return result;
+  }
+  if (evidence !== state?.evidence_revision &&
+      ["autonomy", "search", "ask", "hybrid", "reason", "resolve", "recommend", "run", "result", "goals", "chat", "chat_history"].includes(action))
+    throw new DOMException("", "AbortError");
   return result;
 }
 async function task(fn) {
-  if (busy) return;
+  if (busy) return announce("다른 요청을 처리하고 있어요. 완료 후 다시 시도해 주세요.");
   const rev = epoch;
   busy = true;
   announce("처리 중…");
   try {
     await fn();
-    if (rev === epoch && notice.textContent === "처리 중…")
-      notice.textContent = "";
   } catch (err) {
     if (err.name === "AbortError" || rev !== epoch) return;
     const errors = {
@@ -121,6 +138,7 @@ async function task(fn) {
   } finally {
     if (rev === epoch) {
       busy = false;
+      if (notice.textContent === "처리 중…") notice.textContent = "";
       if (dialog.open && $("#feedback")?.textContent === "처리 중…")
         announce("");
     }
@@ -141,6 +159,7 @@ function reset() {
   epoch++;
   clearTimeout(timer);
   previous = null;
+  renderedApprovals = null;
   $("#live").replaceChildren();
   active?.abort();
   active = new AbortController();
@@ -150,6 +169,7 @@ function reset() {
   main.replaceChildren();
   notice.textContent = "";
   $("#tools").replaceChildren();
+  $("#tools").inert = false;
 }
 function shell() {
   scope.innerHTML = [
@@ -209,12 +229,37 @@ async function go(key, message = "") {
   scope.disabled = true;
   $("#crumb").textContent = "작업 공간";
   task(async () => {
-    state = await api("bootstrap");
+    const rev = epoch;
+    try {
+      state = await api("bootstrap");
+    } catch (error) {
+      if (rev !== epoch || !team || error.message !== "forbidden") throw error;
+      team = null;
+      auditAfter = 0;
+      return go("search", "팀에 접근할 수 없어 개인 작업 공간으로 돌아왔습니다.");
+    }
     shell();
     timer = setTimeout(() => watch(epoch), 1500);
     main.innerHTML = `<h1>${pages[key]}</h1><div id="view"></div>`;
     main.focus({ preventScroll: true });
-    await { search, team_insights, personal_insights, autonomy, conversation, graph, life, goals, pending, policy, audit, admin }[key]();
+    if ((key === "life" || key === "pending") && !can("read")) {
+      $("#view").textContent = "일정과 승인 요청을 보려면 읽기 권한이 필요합니다.";
+      return;
+    }
+    // Keep navigation available while the page initializes. A detached
+    // view must never re-enable the next page's controls.
+    const view = $("#view");
+    const tools = $("#tools");
+    tools.inert = true;
+    view.inert = true;
+    view.ariaBusy = "true";
+    try {
+      await { search, team_insights, personal_insights, autonomy, conversation, graph, life, goals, pending, policy, audit, admin }[key]();
+    } finally {
+      if (rev === epoch) tools.inert = false;
+      view.inert = false;
+      view.ariaBusy = "false";
+    }
     announce(message);
   });
 }
@@ -224,8 +269,29 @@ function evidence(items) {
       row(
         `<small>${esc(x.citation.source || "개인 메모")} · ${esc(x.citation.id)}</small><p class="copy">${esc(x.quote || x.evidence)}</p>`,
         can("resolve")
-          ? button("원문 보기", async () => {
+          ? button("원문 보기", async ({ currentTarget: trigger }) => {
+              const container = trigger.closest("dialog .row");
+              if (container && trigger.getAttribute("aria-expanded") === "true") {
+                container.querySelector(".source-text")?.remove();
+                trigger.setAttribute("aria-expanded", "false");
+                trigger.textContent = "원문 보기";
+                return;
+              }
               const doc = await api("resolve", { citation: x.citation });
+              if (!trigger.isConnected) return;
+              if (container) {
+                const source = document.createElement("div");
+                source.className = "source-text";
+                source.setAttribute("role", "region");
+                source.setAttribute("aria-label", doc.title || x.citation.id);
+                source.tabIndex = -1;
+                source.innerHTML = `<strong>${esc(doc.title || x.citation.id)}</strong><p class="copy">${esc(doc.text)}</p>`;
+                container.firstElementChild.append(source);
+                trigger.setAttribute("aria-expanded", "true");
+                trigger.textContent = "원문 닫기";
+                source.focus();
+                return;
+              }
               show(
                 doc.title || x.citation.id,
                 `<p class="copy">${esc(doc.text)}</p>`,
@@ -236,13 +302,34 @@ function evidence(items) {
     )
     .join("");
 }
+function formIntent() {
+  let key, id;
+  return (fields) => {
+    const next = JSON.stringify(fields);
+    if (next !== key) {
+      id = crypto.randomUUID().replaceAll("-", "");
+      key = next;
+    }
+    return { ...fields, request_id: id };
+  };
+}
+function changedSinceSubmit(editor, submitted) {
+  return !editor.isConnected || Object.entries(submitted).some(
+    ([key, value]) => editor.elements.namedItem(key)?.value !== value,
+  );
+}
 function note() {
+  let intent = formIntent();
   show(
     "개인 메모 추가",
     `<form id="note" class="stack"><label>제목<input name="key" required maxlength="64"></label><label>내용<textarea name="value" required></textarea></label><button class="primary">저장</button></form>`,
   );
   form("#note", async (v) => {
-    await api("remember", v);
+    const editor = $("#note");
+    await api("remember", intent(v));
+    intent = formIntent();
+    if (changedSinceSubmit(editor, v))
+      return announce("이전 메모를 저장했어요. 새로 입력한 내용은 아직 저장되지 않았어요.");
     go("search", "메모를 저장했습니다.");
   });
 }
@@ -256,11 +343,26 @@ async function search() {
   const sources = [...(!team ? ["개인 메모"] : []), ...state.sources];
   main.innerHTML = `<div class="searchhome"><h1>무엇을 찾고 있나요?</h1>
  <form id="find"><div class="search">${icon("search")}<input type="search" name="query" required maxlength="4096" aria-label="검색어" placeholder="키워드나 질문을 입력하세요"><button class="primary">검색 ${icon("next")}</button></div>
- <div class="mode"><label><input type="radio" name="mode" value="search" checked>통합 검색</label>${["index","graph","resolve"].every(can) ? '<label><input type="radio" name="mode" value="hybrid">관련 문서</label>' : ""}${can("reason") ? '<label><input type="radio" name="mode" value="reason">관계 따라 찾기</label>' : ""}</div></form>
+ <div class="mode"><label><input type="radio" name="mode" value="search" checked>통합 검색</label>${["index","graph","resolve"].every(can) ? '<label><input type="radio" name="mode" value="hybrid">관련 문서</label>' : ""}${["reason","index","graph","resolve"].every(can) ? '<label><input type="radio" name="mode" value="reason">관계 따라 찾기</label>' : ""}</div></form>
  <div id="results"><h2>검색 범위</h2><div class="sources">${sources.map((x) => `<span class="source">${esc(x)}</span>`).join("") || empty("연결된 자료가 없습니다.")}</div><div id="tips"></div></div></div>`;
+  const finder = $("#find");
+  function lockSearch(locked) {
+    finder.elements.query.readOnly = locked;
+    for (const control of finder.querySelectorAll("button, input[type=radio]"))
+      control.disabled = locked;
+    finder.setAttribute("aria-busy", String(locked));
+  }
+  finder.oninput = () => $("#results").replaceChildren();
   form("#find", async (v) => {
     $("#results").replaceChildren();
-    const r = await api(v.mode, { query: v.query.trim() });
+    lockSearch(true);
+    let r;
+    try {
+      r = await api(v.mode, { query: v.query.trim() });
+    } finally {
+      lockSearch(false);
+    }
+    if (finder.elements.query.value !== v.query || finder.elements.mode.value !== v.mode) return;
     if (v.mode === "hybrid") {
       $("#results").innerHTML = r.items.map(doc =>
         row(`<small>${esc(doc.source)}</small><h3>${esc(doc.title)}</h3><p class="copy">${esc(doc.text)}</p>`)
@@ -274,17 +376,41 @@ async function search() {
  ${r.evidence.length ? "<h2>근거 문서</h2>" + evidence(r.evidence) : empty("다른 검색어나 문서에 나온 이름을 입력하세요.")}`;
   });
   if (can("recommend")) {
-    const r = await api("recommend");
-    if (r.suggestions.length)
-      $("#tips").innerHTML = "<h2>추천 자료</h2>" + evidence(r.suggestions);
+    lockSearch(true);
+    try {
+      const r = await api("recommend");
+      if (r.suggestions.length && $("#tips"))
+        $("#tips").innerHTML = "<h2>추천 자료</h2>" + evidence(r.suggestions);
+    } finally {
+      lockSearch(false);
+    }
   }
 }
-const fmt = (sec) =>
+const fmt = (sec, zone = state.zone, timeStyle = "short") =>
   new Date(sec * 1000).toLocaleString("ko-KR", {
-    timeZone: state.zone,
+    timeZone: zone,
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle,
   });
+function approvalTime(seconds, zone) {
+  const offset = new Intl.DateTimeFormat("en", {
+    timeZone: zone, timeZoneName: "longOffset",
+  }).formatToParts(new Date(seconds * 1000)).find((part) => part.type === "timeZoneName");
+  return fmt(seconds, zone, "medium") + " " + offset.value;
+}
+function validLocalTimes(form) {
+  for (const input of form.querySelectorAll('input[type="datetime-local"]:enabled')) {
+    if (!input.value) continue;
+    const seconds = Date.parse(input.value) / 1000;
+    const requested = input.value.length === 16 ? input.value + ":00" : input.value;
+    if (!Number.isFinite(seconds) || localTime(seconds) !== requested) {
+      input.focus();
+      announce("기기 시간대에 존재하지 않는 시각입니다. 다른 시각을 입력하세요.");
+      return false;
+    }
+  }
+  return true;
+}
 function schedule() {
   show(
     "일정 제안",
@@ -293,14 +419,20 @@ function schedule() {
  <label>반복<select name="repeat"><option value="Once">반복 안 함</option><option value="DailyForever">매일</option><option value="WeeklyForever">매주</option></select></label>
  <button class="primary">승인 목록에 추가</button></form>`,
   );
+  let intent = formIntent();
   form("#schedule", async (v) => {
+    if (!validLocalTimes($("#schedule"))) return;
     const start = Date.parse(v.start) / 1000,
       end = v.end ? Date.parse(v.end) / 1000 : null;
     if (end !== null && !(end > start)) {
       announce("종료 시간을 시작 시간보다 늦게 설정하세요.");
       return;
     }
-    await api("propose", { ...v, start, end });
+    const editor = $("#schedule");
+    await api("propose", intent({ ...v, start, end }));
+    intent = formIntent();
+    if (changedSinceSubmit(editor, v))
+      return announce("이전 일정을 제안했어요. 새로 입력한 내용은 아직 전송되지 않았어요.");
     go("pending", "일정을 제안했습니다. 승인하면 개인 일정에 추가됩니다.");
   });
 }
@@ -319,9 +451,12 @@ async function life() {
   const list = (items, done = false) =>
     items
       .map((e) => {
-        const stage = (operation) => async () => {
-          await api("occurrence", { origin: e.origin, operation });
-          go("pending", e.title + " 변경을 제안했습니다.");
+        const stage = (operation) => {
+          const intent = formIntent();
+          return async () => {
+            await api("occurrence", intent({ origin: e.origin, operation }));
+            go("pending", e.title + " 변경을 제안했습니다.");
+          };
         };
         const buttons =
           !done && can("local") && e.origin?.series
@@ -336,6 +471,7 @@ async function life() {
       .join("");
   $("#view").innerHTML =
     `<p class="muted">${fmt(r.start)} ~ ${fmt(r.end)} · ${esc(state.zone)}</p>
+ ${r.incomplete ? '<p role="status">일부 자료를 불러오지 못했습니다. 확인된 일정만 표시합니다.</p>' : ""}
  ${r.overdue.length ? "<h2>기한이 지난 일</h2>" + list(r.overdue) : ""}
  <h2>${weekly ? "이번 주" : "오늘"} 일정</h2>${list(r.agenda) || empty("예정된 일정이 없습니다.")}
  <h2>완료한 일</h2>${list(r.completed, true) || empty("완료한 일이 없습니다.")}
@@ -347,8 +483,10 @@ const kinds = {
   external: "외부 서비스",
 };
 async function pending() {
-  const { titles = {}, ...data } = await api("pending");
-  $("#view").innerHTML =
+  const { titles = {}, approval_revision, incomplete, ...data } = await api("pending", { with_revision: true });
+  if (approval_revision) renderedApprovals = approval_revision;
+  const warning = incomplete ? "<p role=status>일부 출처를 확인하지 못해 승인 요청이 누락될 수 있습니다. 다시 불러와 주세요.</p>" : "";
+  $("#view").innerHTML = warning +
     Object.entries(data)
       .flatMap(([kind, items]) =>
         Object.entries(items).map(([id, expected]) => {
@@ -369,13 +507,14 @@ async function pending() {
               ((expected.Complete || expected.Cancel).index + 1) +
               "번째 일정</p>"
             : "";
+          const zone = event?.zone || state.zone;
           const details =
             kind === "external" &&
             expected.action?.kind === "event" &&
-            expected.action.verb === "create"
+            ["create", "update"].includes(expected.action.verb)
               ? eventSummary(expected)
               : event
-                ? `<p>${fmt(event.start)}${event.end ? " – " + fmt(event.end) : ""} · ${esc(event.zone)}</p>`
+                ? `<p>${approvalTime(event.start, zone)}${event.end != null ? " – " + approvalTime(event.end, zone) : ""} · ${esc(zone)}</p>`
                 : context;
           function review() {
             const decide = (approve) => async () => {
@@ -429,6 +568,13 @@ const localTime = (seconds) => {
     .toISOString()
     .slice(0, 19);
 };
+function draftSeconds(input) {
+  // A repeated wall time cannot identify which UTC offset the draft used.
+  const original = Number(input.dataset.epoch);
+  const wall = input.value.length === 16 ? input.value + ":00" : input.value;
+  if (Number.isFinite(original) && localTime(original) === wall) return original;
+  return Date.parse(input.value) / 1000;
+}
 function eventSummary(write) {
   const { title, start, end } = write.action;
   const date = (time) =>
@@ -444,7 +590,7 @@ function eventSummary(write) {
       hourCycle: "h23",
     });
   return `<p>대상 캘린더 · <strong>${esc(write.name)}</strong></p>
-    <p>추가할 일정 · ${esc(title)}</p>
+    <p>${write.action.verb === "update" ? "변경할 일정" : "추가할 일정"} · ${esc(title)}</p>
     <p>시작 · ${date(start)}<br>종료 · ${date(end)}</p>`;
 }
 
@@ -464,20 +610,26 @@ function studio() {
   <div class="bar runs"><h2>실행 기록</h2>${button("새로 고침", goals)}</div>
   <div id="runs"></div>`;
   let draft, submission;
+  if (!["reason","index","graph","resolve","ask"].every(can)) {
+    $("#studio").innerHTML = empty("새 워크플로를 만들려면 검색과 관계 추론 권한이 필요합니다.");
+    return;
+  }
   const composer = $("#composer");
   const conversation = $("#conversation");
 
   function readPlan() {
     const fields = new FormData($("#goal"));
     const query = fields.get("query").trim();
+    const starts = $("#goal").querySelectorAll('[name="start"]:enabled');
+    const ends = $("#goal").querySelectorAll('[name="end"]:enabled');
     const writes = fields.getAll("target").map((name, i) => ({
       name,
       action: {
         kind: "event",
         verb: "create",
         title: fields.getAll("eventTitle")[i].trim(),
-        start: Date.parse(fields.getAll("start")[i]) / 1000,
-        end: Date.parse(fields.getAll("end")[i]) / 1000,
+        start: draftSeconds(starts[i]),
+        end: draftSeconds(ends[i]),
       },
     }));
     return {
@@ -536,6 +688,11 @@ function studio() {
         </fieldset>`,
       );
       const item = list.lastElementChild;
+      if (event) {
+        for (const key of ["start", "end"]) {
+          item.querySelector(`[name=${key}]`).dataset.epoch = event[key];
+        }
+      }
       item.oninput = () =>
         item.querySelector("[name=end]").setCustomValidity("");
       item.querySelector("button").onclick = () => {
@@ -563,19 +720,68 @@ function studio() {
     toggle();
   }
 
+  function duplicateEvent(events, groups = {}) {
+    const seen = new Set();
+    return events.findIndex(({ name, action }) => {
+      const target = Object.hasOwn(groups, name) ? groups[name] : name;
+      const key = JSON.stringify([target, action]);
+      if (seen.has(key)) return true;
+      seen.add(key);
+      return false;
+    });
+  }
+
+  function validatedPlan() {
+    if (!validLocalTimes($("#goal"))) return null;
+    const plan = readPlan();
+    const events = plan.writes ?? (plan.write ? [plan.write] : []);
+    const invalid = events.findIndex(
+      ({ action }) => !(action.end > action.start),
+    );
+    if (invalid >= 0) {
+      const end = document.querySelectorAll("#event [name=end]")[invalid];
+      end.setCustomValidity("시작 시간보다 늦은 종료 시간을 입력하세요.");
+      end.reportValidity();
+      return null;
+    }
+    return plan;
+  }
+
   form("#composer", async ({ message }) => {
     if (!message.trim()) {
       $("#message").focus();
       return announce("맡길 작업을 입력하세요.");
     }
     if (draft && !$("#goal").reportValidity()) return;
-    const previous = draft ? readPlan() : undefined;
+    const previous = draft ? validatedPlan() : undefined;
+    if (draft && !previous) return;
+    if (previous && !previous.write && !previous.writes &&
+        (draft.write || draft.writes || draft.calendar_cleared)) {
+      previous.calendar_cleared = true;
+    }
+    if (draft?.pending_date && previous.query === draft.query) previous.pending_date = draft.pending_date;
+    if (draft?.pending_event && previous.query === draft.query &&
+        !previous.calendar_cleared) previous.pending_event = draft.pending_event;
     const title = draft && $("#goal [name=title]").value;
     const editor = $("#editor");
     editor.inert = true;
     composer.inert = true;
     try {
-      draft = await api("draft", { message, previous });
+      const next = await api("draft", { message, previous });
+      if (next.keep_editor) return announce(next.reply);
+      draft = next;
+      const edited = previous?.writes ?? (previous?.write ? [previous.write] : []);
+      const replaced = draft.retargeted && edited.length === 1 && draft.write &&
+        draft.targets.includes(draft.write.name);
+      if (!team && !draft.calendar_cleared && !replaced && edited.some((event) => !draft.targets.includes(event.name))) {
+        // Keep unsaved edits visible. The required select stays blank until
+        // the user removes or explicitly retargets each retired destination.
+        draft.writes = edited;
+        draft.write = null;
+        draft.reply = "사용할 수 없는 캘린더가 있어요. 대상을 다시 선택하거나 해당 일정을 삭제해 주세요.";
+      }
+      if (previous?.calendar_cleared && !draft.pending_event && !draft.write && !draft.writes)
+        draft.calendar_cleared = true;
     } finally {
       composer.inert = editor.inert = false;
     }
@@ -600,7 +806,7 @@ function studio() {
       ${
         team
           ? ""
-          : draft.targets.length
+          : draft.targets.length || writes.length
             ? `
         <label class="include"><input type="checkbox" id="include-event" ${writes.length ? "checked" : ""}>캘린더에 일정 추가 제안</label>
         <fieldset class="stack" id="event">
@@ -617,25 +823,14 @@ function studio() {
     renderSteps();
     $("#editor h2").focus();
     form("#goal", ({ title }) => {
-      const plan = readPlan();
+      const plan = validatedPlan();
+      if (!plan) return;
       if (!plan.query) {
         $("#goal textarea").focus();
         return announce("질문을 입력하세요.");
       }
       const events = plan.writes ?? (plan.write ? [plan.write] : []);
-      const invalid = events.findIndex(
-        ({ action }) => !(action.end > action.start),
-      );
-      if (invalid >= 0) {
-        const end = document.querySelectorAll("#event [name=end]")[invalid];
-        end.setCustomValidity("시작 시간보다 늦은 종료 시간을 입력하세요.");
-        return end.reportValidity();
-      }
-      const duplicate = events.findIndex((event, index) =>
-        events
-          .slice(0, index)
-          .some((other) => JSON.stringify(other) === JSON.stringify(event)),
-      );
+      const duplicate = duplicateEvent(events, draft.target_groups);
       if (duplicate >= 0) {
         document
           .querySelectorAll("#event [name=eventTitle]")
@@ -655,13 +850,18 @@ function studio() {
         <ol>${plan.steps.map((s) => `<li>${stepNames[s]}</li>`).join("")}
         ${events.length ? `<li>일정 추가 승인 요청 ${events.length}건</li>` : ""}</ol>
         ${events.length ? `<ol>${events.map((w) => `<li>${eventSummary(w)}</li>`).join("")}</ol><p>실행 후 각 일정을 따로 승인하세요. 승인한 일정만 전송됩니다.</p>` : "<p>자료를 읽기만 합니다.</p>"}
-        <p>등록하면 예약 실행 대상이 됩니다. 재시도를 포함해 24시간 안에 최대 ${Math.min(state.limits.budget, Math.max(6, 3 + events.length))}단계를 실행합니다.</p>
+        <p>${can("schedule") ? "등록하면 예약 실행 대상이 됩니다." : "예약 실행이 꺼져 있습니다. 등록 후 ‘지금 실행’을 눌러 주세요."} 재시도를 포함해 24시간 동안 최대 ${Math.min(state.limits.budget, Math.max(6, 3 + events.length))}단계까지 실행할 수 있습니다.</p>
         <div class="actions">${button("다시 편집", closeDialog)}
         ${button(
           "워크플로 등록",
           async () => {
-            await api("submit", { request_id, title: title.trim(), ...plan });
-            go("goals", "워크플로를 등록했습니다.");
+            editor.inert = composer.inert = true;
+            try {
+              await api("submit", { request_id, title: title.trim(), ...plan });
+              go("goals", "워크플로를 등록했습니다.");
+            } finally {
+              editor.inert = composer.inert = false;
+            }
           },
           "primary",
         )}</div>`,
@@ -683,7 +883,7 @@ function studio() {
     const panel = $("#steps");
     panel.innerHTML = `<h3>실행 순서</h3><ol>${steps.map((s, i) => `<li><div class="bar"><span tabindex="-1">${stepNames[s]}</span><div class="actions">${controls(s, i)}</div></div></li>`).join("")}</ol>
     <div class="actions">${["consolidate", "recommend"]
-      .filter((s) => !steps.includes(s))
+      .filter((s) => !steps.includes(s) && draft.available_steps.includes(s))
       .map(
         (s) =>
           `<button type="button" data-add="${s}">${icon("plus")}${stepNames[s]}</button>`,
@@ -710,7 +910,17 @@ function studio() {
     if (focus !== undefined) panel.querySelectorAll("li span")[focus].focus();
   }
 }
+function workflowTiming(goal) {
+  if (goal.state !== "pending") return "";
+  if (!can("schedule")) return "<p>예약 실행이 꺼져 있어 직접 실행해야 합니다.</p>";
+  return goal.next_attempt ? `<p>자동 재시도 · ${fmt(goal.next_attempt)} 이후</p>` : "";
+}
+
 async function goals() {
+  if (!can("goals")) {
+    $("#view").innerHTML = empty("워크플로를 만들거나 보려면 에이전트 목표 권한이 필요합니다.");
+    return;
+  }
   if (!$("#runs")) studio();
   const { items } = await api("goals");
   $("#runs").innerHTML =
@@ -748,7 +958,7 @@ async function goals() {
             .filter(([, v]) => v.truncated || v.next_after != null)
             .map(([key]) => stepNames[key]);
           const approval =
-            r.proposal_staged || g.proposal_staged
+            (r.proposal_staged || g.proposal_staged) && can("read") && !team
               ? button("승인 요청 보기", () => go("pending"))
               : "";
           show(
@@ -780,11 +990,12 @@ async function goals() {
           `<small>${statusNames[g.state]} · ${g.spent}/${g.budget}단계 사용</small><h3>${esc(g.title)}</h3>
           <p>${(g.steps || []).map((s) => stepNames[s]).join(" → ")}</p>
           <small>기한 ${fmt(g.expires)}${g.error ? " · " + (outcomes[g.error] || "실행 오류") : ""}</small>
-          ${g.next_attempt ? `<p>자동 재시도 · ${fmt(g.next_attempt)} 이후</p>` : ""}${details}`,
+          ${workflowTiming(g)}${details}`,
           (["pending", "running"].includes(g.state)
             ? button("취소", cancel)
             : "") +
-            (g.state === "pending"
+            (g.state === "pending" && ["reason","index","graph","resolve","ask"].every(can) &&
+              (g.steps ?? []).every((step) => step === "propose" || can(step))
               ? button(g.error ? "다시 실행" : "지금 실행", run, "primary")
               : "") +
             (g.has_result
@@ -792,7 +1003,7 @@ async function goals() {
                   display(await api("result", { id: g.id })),
                 )
               : "") +
-            (g.proposal_staged && !team
+            (g.proposal_staged && can("read") && !team
               ? button("승인 요청 보기", () => go("pending"))
               : ""),
         );
@@ -813,7 +1024,7 @@ const features = {
   feedback: "선호도 반영",
   extract: "일정 추출",
   ai: "AI 모델 사용",
-  analyze: "일정 분석",
+  get analyze() { return team ? "팀 자료 분석" : "일정 분석"; },
   audit: "활동 기록",
   admin: "조직 관리",
   consolidate: "지식 통합",
@@ -839,10 +1050,11 @@ async function devices() {
       ${button("닫기", closeDialog)}`,
     );
   }
+  const deviceLabel = d => d.name + " · 기기 번호 " + d.id.slice(0, 12);
   function revoke(device) {
     show(
       "기기 연결 해제",
-      `<p>${esc(device.name)} 기기가 더 이상 이 계정에 접근할 수 없습니다. 연결을 해제할까요?</p>
+      `<p>${esc(deviceLabel(device))} 기기가 더 이상 이 계정에 접근할 수 없습니다. 다음 연결 시 이 기기의 미전송 초안과 전송 대기 목록이 삭제됩니다. 연결을 해제할까요?</p>
       <div class="actions">${button("취소", closeDialog)}${button(
         "연결 해제",
         async () => {
@@ -856,14 +1068,14 @@ async function devices() {
       )}</div>`,
     );
   }
-  panel.innerHTML = `<div class="bar"><h2>연결된 기기</h2><div class="actions">${button("새로 고침", devices)}${button("연결 코드 발급", pair)}</div></div>
-    <small>새 코드를 발급하면 이전 코드는 만료됩니다.</small>
+  panel.innerHTML = `<div class="bar"><h2>연결된 기기</h2><div class="actions">${button("새로 고침", devices)}${can("read") ? button("연결 코드 발급", pair) : ""}</div></div>
+    <small>${can("read") ? "새 코드를 발급하면 이전 코드는 만료됩니다." : "새 기기를 연결하려면 자료 읽기 권한이 필요합니다."}</small>
     ${
       items
         .map((d) =>
           row(
-            `<strong>${esc(d.name)}</strong><p>마지막 접속 · ${fmt(d.last_seen)}</p>`,
-            button("연결 해제", () => revoke(d)),
+            `<strong>${esc(deviceLabel(d))}</strong><p>${d.confirm_by ? "연결 확인 대기 · 만료 " + fmt(d.confirm_by) : "마지막 접속 · " + fmt(d.last_seen)}</p>`,
+            button("연결 해제", () => revoke(d), "", "", "연결 해제 · " + deviceLabel(d)),
           ),
         )
         .join("") || empty("연결된 기기가 없습니다.")
@@ -881,10 +1093,8 @@ async function policy() {
             "memory",
             "local",
             "external",
-            "schedule",
             "notify",
             "extract",
-            "analyze",
           ].includes(k),
       )
       .map((k) => {
@@ -902,7 +1112,7 @@ async function policy() {
       feature = el.dataset.feature,
       enabled = el.checked;
     el.checked = !enabled;
-    task(async () => {
+    const applyChange = async () => {
       const change = await api("policy", {
         feature,
         enabled,
@@ -915,9 +1125,21 @@ async function policy() {
         features[feature] +
           (enabled ? " 기능을 켰습니다." : " 기능을 껐습니다."),
       );
-    });
+    };
+    if (!enabled && can("goals") && ["goals", "read"].includes(feature)) {
+      show(
+        features[feature] + " 기능을 끌까요?",
+        `<p>이 작업 공간의 목표 권한이 꺼집니다. 연결된 각 기기가 권한 변경을 확인하면 그 기기의 미전송 목표 초안과 전송 대기 목록이 삭제됩니다. 보관하려면 먼저 동기화하세요.</p>
+        <div class="actions">${button("취소", closeDialog)}${button("권한 끄기", async () => {
+          closeDialog();
+          await applyChange();
+        }, "primary")}</div>`,
+      );
+    } else {
+      task(applyChange);
+    }
   };
-  if (!team && can("read")) {
+  if (!team) {
     $("#view").insertAdjacentHTML(
       "afterbegin",
       '<section id="devices"></section>',
@@ -1074,9 +1296,13 @@ async function admin() {
     go("admin", "조직 설정을 저장했습니다.");
   }
   function confirmChange(label, operation, v) {
+    const scope = operation === "active" ? "이 계정 전체" : "이 팀";
+    const warning = v.value === false && ["member", "active"].includes(operation)
+      ? `<p>연결된 기기가 변경을 확인하면 ${scope}의 미전송 초안과 전송 대기 목록이 삭제됩니다. 권한을 복구해도 삭제된 내용은 돌아오지 않습니다.</p>`
+      : "";
     show(
       "변경 확인",
-      `<p>${esc(label)}</p>${button("변경 적용", () => update(operation, v), "primary")}`,
+      `<p>${esc(label)}</p>${warning}${button("변경 적용", () => update(operation, v), "primary")}`,
     );
   }
   const users = Object.keys(data.users);
@@ -1183,14 +1409,16 @@ async function admin() {
   $("#teamChoice").onchange = members;
   members();
 }
+let renderedApprovals = null;
 let previous = null,
   timer;
 async function watch(rev) {
   if (rev !== epoch) return;
   try {
     if (document.hidden) return;
+    const observed = state.evidence_revision;
     const now = await api("activity");
-    if (rev !== epoch) return;
+    if (rev !== epoch || observed !== state.evidence_revision) return;
     if (
       JSON.stringify(state.enabled) !== JSON.stringify(now.permissions) ||
       now.revision !== state.directory_revision
@@ -1198,14 +1426,46 @@ async function watch(rev) {
       go("search", "권한이나 조직 설정이 변경되었습니다.");
       return;
     }
+    if (["search", "conversation"].includes(page) && now.evidence_revision !== state.evidence_revision) {
+      state.evidence_revision = now.evidence_revision;
+      if (dialog.open && !$("#note")) closeDialog();
+      for (const selector of ["#results", "#tips", "#answers", "#history"])
+        $(selector)?.replaceChildren();
+      $("#live").textContent = page === "search"
+        ? "자료가 변경되어 검색 결과를 지웠어요. 다시 검색해 주세요."
+        : "자료가 변경되어 이전 답변을 닫았어요. 작성 중인 내용은 유지했어요.";
+      previous = now;
+      return;
+    }
+    if (page === "goals" && now.evidence_revision !== state.evidence_revision) {
+      if (dialog.open) closeDialog();
+      state.evidence_revision = now.evidence_revision;
+      await goals();
+    }
+    if (page === "autonomy" && $("#research") && now.evidence_revision !== state.evidence_revision) {
+      if (dialog.open) closeDialog();
+      state.evidence_revision = now.evidence_revision;
+      $("#researchDetail").replaceChildren();
+      announce("자료가 변경되어 연구 결과를 닫았어요. 작성 중인 새 질문은 유지했어요.");
+      previous = now;
+      return;
+    }
+    if (now.evidence_revision !== state.evidence_revision &&
+        ["graph", "team_insights", "autonomy"].includes(page)) {
+      if (dialog.open) closeDialog();
+      go("search", "자료가 변경되어 이전 결과를 닫았어요. 다시 검색해 주세요.");
+      return;
+    }
     if (previous && JSON.stringify(previous) !== JSON.stringify(now)) {
       const changed =
         JSON.stringify(previous.goals) !== JSON.stringify(now.goals);
       const researchChanged = JSON.stringify(previous.research) !== JSON.stringify(now.research);
+      const approvalsChanged = now.approval_revision != null &&
+        now.approval_revision !== previous.approval_revision;
       if (now.notify && researchChanged)
         $("#live").innerHTML = "자율 연구 상태가 변경되었습니다." +
           button("연구 보기", () => go("autonomy"));
-      else if (now.notify)
+      else if (now.notify && (changed || approvalsChanged))
         $("#live").innerHTML =
           (changed
             ? "워크플로 상태가 변경되었습니다."
@@ -1216,13 +1476,10 @@ async function watch(rev) {
               : go(changed ? "goals" : "pending"),
           );
       if (!dialog.open && !busy && page === "goals" && changed) await goals();
-      if (
-        !dialog.open &&
-        !busy &&
-        page === "pending" &&
-        previous.approvals !== now.approvals
-      )
-        await pending();
+    }
+    if (page === "pending" && now.approval_revision != null && !busy && renderedApprovals !== now.approval_revision) {
+      if (dialog.open) closeDialog();
+      await pending();
     }
     previous = now;
   } catch (e) {

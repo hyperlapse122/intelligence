@@ -27,6 +27,10 @@ jobs:
         with:
           version: v0.23.0
       - run: python3 scripts/check-layout.py
+      - name: Check Orbit browser scripts and interaction tests
+        run: |
+          for script in apps/orbit/workspace/*.js; do node --check "$script"; done
+          node --test scripts/test-*.mjs
       - run: cargo fmt --all -- --check
       - run: |
           python3 -m venv "$RUNNER_TEMP/source-env"
