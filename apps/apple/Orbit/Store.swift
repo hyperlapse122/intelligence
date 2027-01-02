@@ -217,7 +217,7 @@ import Network
     }
 
     func sendDraft(_ d: Draft) async throws {
-        guard let request = d.request else { return }
+        guard !d.tooLong, let request = d.request else { return }
         do {
             let response = try await call("save_draft", d.payload)
             if local?.request == request { try local?.accept(response) }
@@ -264,9 +264,19 @@ import Network
             case "search": output = result["text"] as? String ?? ""
             case "run", "result":
                 let answer = goalAnswer(result)
-                if action == "run" { try await sync() }
                 if let answer, authorized { output = answer }
                 else if action == "result" { output = "아직 결과가 없습니다." }
+                if action == "run" {
+                    // A manual answer is delivered once. A failed refresh must
+                    // not lose it, and a corpus invalidation must stay effective.
+                    let grants = Set(snapshot?["features"] as? [String] ?? [])
+                    try await sync()
+                    // Online-only deltas clear output even for unchanged grants.
+                    if lifetime == 0, online, authorized, let answer,
+                       grants.isSubset(of: Set(snapshot?["features"] as? [String] ?? [])) {
+                        output = answer
+                    }
+                }
             default:
                 done?()
                 try await sync()

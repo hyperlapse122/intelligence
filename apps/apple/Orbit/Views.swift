@@ -172,7 +172,12 @@ struct DraftView: View {
     let store: Store
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text(store.local?.request == nil ? "마지막 동기화 완료" : "전송 대기 중").foregroundStyle(.secondary)
+            if let draft = store.local, draft.tooLong {
+                Text("초안이 전송 한도를 넘었습니다. 현재 \(draft.text.unicodeScalars.count)자입니다. \(Draft.limit)자 이내로 줄여 주세요.")
+                    .foregroundStyle(.red)
+            } else {
+                Text(store.local?.request == nil ? "마지막 동기화 완료" : "전송 대기 중").foregroundStyle(.secondary)
+            }
             TextEditor(text:Binding(get:{ store.local?.text ?? "" },set:store.edit)).font(.body)
                 .frame(minHeight:90).disabled(store.busy)
             if let remote = store.conflict {
@@ -190,6 +195,7 @@ struct DraftView: View {
     }
     @ViewBuilder var choices: some View {
         Button("내 초안 전송") { store.resolve(true); Task { await store.refresh() } }
+            .disabled(store.local?.tooLong == true)
         Button("내 수정 취소 후 서버 초안 사용",role:.destructive) { store.resolve(false) }
     }
 }

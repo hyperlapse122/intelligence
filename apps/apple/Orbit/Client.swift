@@ -79,6 +79,9 @@ struct Draft: Codable {
         request = requestID()
         text = value
     }
+    static let limit = 4096
+    var tooLong: Bool { text.unicodeScalars.count > Self.limit }
+
     var payload: Object {
         var result: Object = ["revision":revision,"draft":text,"request_id":request ?? ""]
         if let base { result["base_draft"] = base }
