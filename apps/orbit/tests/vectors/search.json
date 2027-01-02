@@ -1,0 +1,2242 @@
+{
+  "define": {
+    "limits": {"events": 21, "budget": 24, "offline_seconds": 60},
+    "page": {
+      "cursor": "c1",
+      "reset": true,
+      "person": "p1",
+      "teams": ["t1"],
+      "features": ["goals", "read"],
+      "limits": {"$use": "limits"},
+      "evidence": "e1",
+      "draft": {"revision": "d1", "text": "가\n나\n다"}
+    },
+    "saved_rows": {
+      "validated": 1000,
+      "cursor": "c1",
+      "rows": {},
+      "teams": [],
+      "features": ["goals", "read"],
+      "limits": {"$use": "limits"},
+      "evidence": "e1",
+      "draft": {"revision": "d1", "text": ""},
+      "zone": null,
+      "targets": {},
+      "agenda_incomplete": false
+    },
+    "search_page": {"$use": "page", "features": ["ask", "goals", "graph", "index", "read", "resolve"]},
+    "index_page": {"cursor": "i1", "reset": true}
+  },
+  "cases": [
+    {
+      "name": "index",
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 0, "reply": {"delta": {"$use": "search_page"}}}
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 1,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
+          ]
+        },
+        {
+          "at": 30,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "upserts": [
+                    {"id": "a", "source": "notes", "title": "예산 회의", "text": "", "updated": 0, "vector": []},
+                    {"id": "b", "source": "notes", "title": "휴가", "text": "바다", "updated": 0, "vector": []}
+                  ]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {"cursor": "i1", "revision": 1}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "index": {"updated": 30, "partial": false, "documents": {"$only": true, "a": {}, "b": {}}}
+                }
+              }
+            }
+          },
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": false, "until": 60020}
+            },
+            {"call": "search", "at": 25, "space": "personal", "query": "예산", "output": null},
+            {"call": "next_deadline", "output": 60020}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "no-index",
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "search_page", "features": ["ask", "goals", "read", "reason"]}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an-added-document-keeps-the-open-answer",
+      "rows": ["SWI-022", "AND-028"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "cursor": "i2",
+                  "reset": false,
+                  "upserts": [{"id": "c", "source": "notes", "title": "새 글", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "answer": {"evidence": "e1"},
+                  "index": {"revision": 1, "documents": {"$only": true, "a": {}, "b": {}, "c": {}}}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-replaced-document-hides-the-open-answer",
+      "rows": ["SWI-022", "AND-028"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "cursor": "i2",
+                  "reset": false,
+                  "upserts": [{"id": "a", "source": "notes", "title": "예산안", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null, "index": {"revision": 2}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-removed-document-hides-the-open-answer",
+      "rows": ["SWI-022", "AND-028"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false, "deleted": ["a"]}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null, "index": {"revision": 2}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-reset-replaces-the-whole-index",
+      "rows": ["AND-015"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "cursor": "i9",
+                  "upserts": [{"id": "z", "source": "notes", "title": "새 글", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {"spaces": {"personal": {"index": {"cursor": "i9", "documents": {"$only": true, "z": {}}}}}}
+          }
+        }
+      ]
+    },
+    {
+      "name": "index-pages-become-visible-together",
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "cursor": "i2",
+                  "reset": false,
+                  "more": true,
+                  "upserts": [{"id": "c", "source": "notes", "title": "예산 둘", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": false, "until": 60030}
+            }
+          ]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i3", "reset": false, "deleted": ["a"]}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["c"], "partial": false, "until": 60060}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-lost-connection-keeps-the-last-complete-index",
+      "rows": ["AND-012"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"index": {"cursor": "i1", "updated": 30}}}}}
+        },
+        {
+          "at": 80,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 100,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 5,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "index": {"cursor": "i2", "updated": 100, "documents": {"$only": true, "a": {}, "b": {}}}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an-invalid-index-update-keeps-the-last-index",
+      "rows": ["SWI-023"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": "unreadable"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {"index": {"cursor": "i1", "updated": 30, "documents": {"$only": true, "a": {}, "b": {}}}}
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-denied-index-is-erased-alone",
+      "rows": ["SWI-024", "AND-013"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": {"refused": "denied"}}}},
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": null, "answer": null, "rows": {"cursor": "c2"}}}}},
+          "reads": [
+            {"call": "search", "space": "personal", "query": "예산", "output": null},
+            {"call": "readable", "space": "personal", "output": true}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-partial-index-says-so-until-the-next-complete-update",
+      "rows": ["SWI-020", "AND-027"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false, "partial": true}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {"partial": true}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": true, "until": 60060}
+            }
+          ]
+        },
+        {
+          "at": 80,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 100,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 5,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i3", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {"partial": false}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": false, "until": 60090}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "refreshed-rows-do-not-extend-the-index",
+      "rows": ["SWI-020", "AND-042", "AND-043", "AND-045"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40000,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 40010,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {
+                "delta": {"$use": "search_page", "cursor": "c2", "reset": false, "limits": {"offline_seconds": 86400}}
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": false, "until": 60030}
+            },
+            {"call": "answer_deadline", "space": "personal", "output": 86440010},
+            {"call": "search", "at": 29, "space": "personal", "query": "예산", "output": null}
+          ]
+        },
+        {
+          "at": 40020,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "reads": [
+            {"call": "next_deadline", "output": 60030},
+            {"call": "search", "at": 60030, "space": "personal", "query": "예산", "output": null}
+          ]
+        },
+        {
+          "at": 60030,
+          "event": "tick",
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": null, "rows": {"cursor": "c2"}}}}},
+          "reads": [{"call": "readable", "space": "personal", "output": true}]
+        },
+        {
+          "at": 60040,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 60050,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {
+                "delta": {"$use": "search_page", "cursor": "c3", "reset": false, "limits": {"offline_seconds": 86400}}
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
+          ],
+          "reads": [{"call": "search", "space": "personal", "query": "예산", "output": null}]
+        },
+        {
+          "at": 60060,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 5,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "cursor": "i5",
+                  "upserts": [{"id": "n", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {"offline_seconds": 86400}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["n"], "partial": false, "until": 86460050}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a-shorter-period-shortens-the-index",
+      "rows": ["SWI-020"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {
+                "delta": {"$use": "search_page", "cursor": "c2", "reset": false, "limits": {"offline_seconds": 10}}
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": false, "until": 10030}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "losing-read-erases-the-index",
+      "rows": ["SWI-017"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {
+                "delta": {
+                  "$use": "search_page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "features": ["ask", "goals", "graph", "index", "resolve"]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "losing-resolve-erases-the-index",
+      "rows": ["SWI-017"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {
+                "delta": {
+                  "$use": "search_page",
+                  "cursor": "c2",
+                  "reset": false,
+                  "features": ["ask", "goals", "graph", "index", "read"]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-incomplete-agenda-removes-the-index",
+      "rows": ["AND-041"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "agenda_incomplete": true}}
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {"agenda_incomplete": true}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-agenda-that-stays-incomplete-keeps-a-newer-index",
+      "rows": ["AND-040"],
+      "from": "an-incomplete-agenda-removes-the-index",
+      "steps": [
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "upserts": [{"id": "a", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": {"updated": 70}}}}}
+        },
+        {
+          "at": 80,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false, "agenda_incomplete": true}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": {"updated": 70}}}}},
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": false, "until": 60070}
+            }
+          ]
+        },
+        {
+          "at": 100,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 5, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}]
+        },
+        {
+          "at": 110,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 6, "command": {"space": "personal", "action": "delta", "cursor": "c3"}}}
+          ]
+        },
+        {
+          "at": 120,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 6,
+              "reply": {
+                "delta": {
+                  "$use": "search_page",
+                  "cursor": "c4",
+                  "reset": false,
+                  "agenda_incomplete": true,
+                  "evidence": "e2"
+                }
+              }
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 7,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"index": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "the-index-is-updated-while-the-draft-waits-for-a-choice",
+      "rows": ["AND-014"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {
+            "edit_draft": {"space": "personal", "shown": {"revision": "d1", "text": "가\n나\n다"}, "text": "내 것\n나\n다"}
+          },
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {
+                  "space": "personal",
+                  "action": "save_draft",
+                  "request_id": "00000000000000000000000000000040",
+                  "expected": "d1",
+                  "base": "d1",
+                  "text": "내 것\n나\n다"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": {"refused": "conflict"}}}
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 80,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {
+                "delta": {
+                  "$use": "search_page",
+                  "cursor": "c3",
+                  "reset": false,
+                  "draft": {"revision": "d2", "text": "남의 것\n나\n다"}
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 90,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 5,
+              "reply": {
+                "index_delta": {
+                  "$use": "index_page",
+                  "cursor": "i2",
+                  "reset": false,
+                  "upserts": [{"id": "c", "source": "notes", "title": "새 글", "text": "", "updated": 0, "vector": []}]
+                }
+              }
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {
+            "account": {
+              "spaces": {
+                "personal": {
+                  "index": {"documents": {"$only": true, "a": {}, "b": {}, "c": {}}},
+                  "unsent": {
+                    "open": {
+                      "draft": {"text": "내 것\n나\n다", "onto": {"text": "남의 것\n나\n다"}, "merge": {"conflicted": {}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an-answer-stays-while-nothing-it-rests-on-changes",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1"}}}}}
+        },
+        {
+          "at": 70,
+          "event": {"evidence_seen": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1"}}}}}
+        }
+      ]
+    },
+    {
+      "name": "new-evidence-hides-the-answer",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-lost-feature-hides-the-answer",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "no-index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {
+                "delta": {"$use": "search_page", "cursor": "c2", "reset": false, "features": ["ask", "goals", "read"]}
+              }
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "the-activity-poll-hides-an-answer-on-old-evidence",
+      "rows": ["SWI-011"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"evidence_seen": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-answer-newer-than-the-rows-waits-for-them",
+      "rows": ["SWI-011"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": false}}}}}
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"show_answer": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": true}}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-answer-to-an-earlier-account-is-dropped",
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"signed_in": {"person": "p2"}},
+          "effects": [{"erase": {"target": "account", "lost_edits": 0}}]
+        },
+        {
+          "at": 50,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        },
+        {"at": 60, "event": {"evidence_seen": {"space": "personal", "epoch": 0, "evidence": "e9"}}, "effects": []}
+      ]
+    },
+    {
+      "name": "an-answer-leaves-with-the-lease",
+      "rows": ["AND-042"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 60020,
+          "event": "tick",
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"erase": {"target": {"rows": "personal"}, "lost_edits": 0}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null, "index": null, "rows": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-held-answer-is-dropped-when-the-rows-say-otherwise",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e0"}},
+          "effects": [
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e0", "is_shown": false}}}}}
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-held-answer-stays-hidden-when-nothing-confirms-it",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e0"}},
+          "effects": [
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e0", "is_shown": false}}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-newer-answer-takes-the-place-of-the-one-on-screen",
+      "rows": ["SWI-011"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"hold_answer": {"space": "personal"}},
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": false}}}}}
+        }
+      ]
+    },
+    {
+      "name": "after-the-poll-reported-other-evidence-an-answer-waits",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"evidence_seen": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"is_evidence_open": true}}}}
+        },
+        {
+          "at": 45,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"hold_answer": {"space": "personal"}}],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1", "is_shown": false}}}}}
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e1", "is_shown": false}}}}}
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": null, "is_evidence_open": false}}}}
+        }
+      ]
+    },
+    {
+      "name": "a-delta-from-before-the-answer-does-not-drop-it",
+      "rows": ["SWI-011"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 45,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e2"}},
+          "effects": [{"hold_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": false}}}}}
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"index": {}}}},
+            {"send": {"epoch": 0, "call": 4, "command": {"space": "personal", "action": "delta", "cursor": "c2"}}}
+          ]
+        },
+        {
+          "at": 70,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c3", "reset": false, "evidence": "e2"}}
+            }
+          },
+          "effects": [
+            {"show_answer": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"answer": {"evidence": "e2", "is_shown": true}}}}}
+        }
+      ]
+    },
+    {
+      "name": "an-answer-asked-before-a-feature-ended-is-dropped",
+      "rows": ["SWI-011", "AND-026"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {"sync_ended": {"space": "personal", "retry": false}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"epoch": 1}}}}
+        },
+        {"at": 60, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []},
+        {
+          "at": 70,
+          "event": {"answered": {"space": "personal", "epoch": 1, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        }
+      ]
+    },
+    {
+      "name": "an-answer-asked-before-a-team-ended-is-dropped",
+      "rows": ["SWI-011", "SWI-034"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 35,
+          "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}},
+          "effects": [{"show_answer": {"space": "personal"}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false, "teams": []}}
+            }
+          },
+          "effects": [
+            {"hide_answers": {"space": "personal"}},
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 1,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ],
+          "state": {"account": {"spaces": {"personal": {"epoch": 1, "answer": null}}}}
+        },
+        {"at": 60, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []}
+      ]
+    },
+    {
+      "name": "incomplete-index-pages-leave-after-the-offline-period",
+      "rows": ["AND-019"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c1"}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 1,
+                "command": {"space": "personal", "action": "index_delta", "cursor": null}
+              }
+            }
+          ]
+        },
+        {
+          "at": 30,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i1", "more": true, "reset": true}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 2,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 40,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": "lost"}}},
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"staged_index": {"cursor": "i1"}}}}}
+        },
+        {
+          "at": 1000,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 1010,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 1020,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "more": true, "reset": false}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 5,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ],
+          "reads": [{"call": "next_deadline", "output": 60030}]
+        },
+        {
+          "at": 60030,
+          "event": "tick",
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"staged_index": null, "rows": {"cursor": "c2"}}}}},
+          "reads": [{"call": "next_deadline", "output": 61010}]
+        }
+      ]
+    },
+    {
+      "name": "incomplete-index-pages-leave-with-the-index",
+      "rows": ["AND-019"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 3,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false, "more": true}}
+            }
+          },
+          "effects": [
+            {
+              "send": {
+                "epoch": 0,
+                "call": 4,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i2"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 60030,
+          "event": "tick",
+          "effects": [
+            {"erase": {"target": {"index": "personal"}, "lost_edits": 0}},
+            {"hide_answers": {"space": "personal"}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"staged_index": null}}}}
+        },
+        {
+          "at": 60040,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 4,
+              "reply": {"index_delta": {"$use": "index_page", "cursor": "i2", "reset": false}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"index": null, "staged_index": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "no-answer-is-shown-without-readable-rows",
+      "rows": ["SWI-011", "AND-020"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {"at": 15, "event": {"answered": {"space": "personal", "epoch": 0, "evidence": "e1"}}, "effects": []},
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "page", "cursor": "c1", "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}]
+        },
+        {
+          "at": 30,
+          "event": {"queue_goal": {"space": "personal", "title": "장보기", "query": "우유를 사요"}},
+          "effects": [{"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}}]
+        },
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 1, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 1,
+              "reply": {"delta": {"$use": "page", "cursor": "c2", "reset": false, "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [
+            {
+              "store": {
+                "space": "personal",
+                "part": {"unsent": {"edits": 1, "unsent": {"goals": [{"is_sent": true}]}}}
+              }
+            },
+            {
+              "send": {
+                "epoch": 0,
+                "call": 2,
+                "command": {
+                  "space": "personal",
+                  "action": "submit_goal",
+                  "request_id": "00000000000000000000000000000030",
+                  "title": "장보기",
+                  "query": "우유를 사요"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {"reply": {"space": "personal", "epoch": 0, "call": 2, "reply": {"failed": {"refused": "denied"}}}},
+          "effects": [
+            {"store": {"space": "personal", "part": {"unsent": {"edits": 1, "unsent": {}}}}},
+            {"send": {"epoch": 1, "call": 3, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ],
+          "state": {"account": {"spaces": {"personal": {"rows": null, "epoch": 1}}}}
+        },
+        {
+          "at": 70,
+          "event": {"answered": {"space": "personal", "epoch": 1, "evidence": "e1"}},
+          "effects": [],
+          "state": {"account": {"spaces": {"personal": {"answer": null}}}}
+        }
+      ]
+    },
+    {
+      "name": "without-an-offline-period-no-index-is-read",
+      "rows": ["AND-016"],
+      "steps": [
+        {"at": 1, "event": {"signed_in": {"person": "p1"}}, "effects": []},
+        {
+          "at": 10,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 0, "command": {"space": "personal", "action": "delta", "cursor": null}}}
+          ]
+        },
+        {
+          "at": 20,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 0,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c1", "limits": {"offline_seconds": 0}}}
+            }
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": false}}]
+        }
+      ]
+    },
+    {
+      "name": "a-restart-restores-the-index",
+      "rows": ["SWI-031", "AND-048"],
+      "steps": [
+        {
+          "at": 2000,
+          "event": {
+            "signed_in": {
+              "person": "p1",
+              "saved": {
+                "person": "p1",
+                "spaces": {
+                  "personal": {
+                    "rows": {"$use": "saved_rows"},
+                    "index": {
+                      "updated": 1500,
+                      "offline_seconds": 60,
+                      "revision": 3,
+                      "cursor": "i1",
+                      "partial": true,
+                      "documents": {
+                        "a": {"id": "a", "source": "notes", "title": "예산 회의", "text": "", "updated": 0, "vector": []}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "effects": [],
+          "reads": [
+            {
+              "call": "search",
+              "space": "personal",
+              "query": "예산",
+              "output": {"documents": ["a"], "partial": true, "until": 61000}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an-index-request-that-the-server-finds-invalid-keeps-the-index",
+      "rows": ["AND-022"],
+      "from": "index",
+      "steps": [
+        {
+          "at": 40,
+          "event": {"sync": {"space": "personal"}},
+          "effects": [
+            {"send": {"epoch": 0, "call": 2, "command": {"space": "personal", "action": "delta", "cursor": "c1"}}}
+          ]
+        },
+        {
+          "at": 50,
+          "event": {
+            "reply": {
+              "space": "personal",
+              "epoch": 0,
+              "call": 2,
+              "reply": {"delta": {"$use": "search_page", "cursor": "c2", "reset": false}}
+            }
+          },
+          "effects": [
+            {"store": {"space": "personal", "part": {"rows": {}}}},
+            {
+              "send": {
+                "epoch": 0,
+                "call": 3,
+                "command": {"space": "personal", "action": "index_delta", "cursor": "i1"}
+              }
+            }
+          ]
+        },
+        {
+          "at": 60,
+          "event": {
+            "reply": {"space": "personal", "epoch": 0, "call": 3, "reply": {"failed": {"refused": "invalid"}}}
+          },
+          "effects": [{"sync_ended": {"space": "personal", "retry": true}}],
+          "state": {"account": {"spaces": {"personal": {"index": {"cursor": "i1"}}}}}
+        }
+      ]
+    }
+  ]
+}

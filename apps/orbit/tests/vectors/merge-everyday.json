@@ -1,0 +1,4325 @@
+{
+  "cases": [
+    {
+      "name": "line-insert-vs-edit",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 버터\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 사과 5개\n- 두부"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 버터", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "mine"},
+              {"after": "- 사과 5개", "before": "- 사과", "change": "edited", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 우유\n- 버터\n- 빵\n- 사과 5개\n- 두부"
+          }
+        }
+      }
+    },
+    {
+      "name": "line-delete-vs-edit-elsewhere",
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵\n- 사과\n- 두부", "mine": "- 빵\n- 사과\n- 두부", "theirs": "- 우유\n- 빵\n- 사과\n- 순두부"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "- 우유", "change": "deleted", "line": 0, "lines": 0, "origin": "mine"},
+              {"after": "- 순두부", "before": "- 두부", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 빵\n- 사과\n- 순두부"
+          }
+        }
+      }
+    },
+    {
+      "name": "adjacent-lines-edited",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 저지방 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 호밀빵\n- 사과\n- 두부"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 저지방 우유", "before": "- 우유", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "- 호밀빵", "before": "- 빵", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 저지방 우유\n- 호밀빵\n- 사과\n- 두부"
+          }
+        }
+      }
+    },
+    {
+      "name": "append-vs-edit-last-line",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 순두부"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 순두부", "before": "- 두부", "change": "edited", "line": 3, "lines": 1, "origin": "theirs"},
+              {"after": "- 계란", "before": "", "change": "inserted", "line": 4, "lines": 1, "origin": "mine"}
+            ],
+            "text": "- 우유\n- 빵\n- 사과\n- 순두부\n- 계란"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-append-list-item",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 양파"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 계란", "before": "", "change": "inserted", "line": 4, "lines": 1, "origin": "mine"},
+              {"after": "- 양파", "before": "", "change": "inserted", "line": 5, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란\n- 양파"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-append-checkbox",
+      "call": "merge",
+      "input": {
+        "base": "[할 일]\n- [ ] 보고서 초안",
+        "mine": "[할 일]\n- [ ] 보고서 초안\n- [ ] 회의실 예약",
+        "theirs": "[할 일]\n- [ ] 보고서 초안\n- [ ] 명함 주문"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- [ ] 명함 주문", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "- [ ] 회의실 예약", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "mine"}
+            ],
+            "text": "[할 일]\n- [ ] 보고서 초안\n- [ ] 명함 주문\n- [ ] 회의실 예약"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-append-same-item-other-amount",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 10개",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 30개"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["- 우유", "- 빵", "- 사과", "- 두부"]}},
+              {"choice": {"base": [], "mine": ["- 계란 10개"], "theirs": ["- 계란 30개"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-append-same-item-other-amount/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 10개",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 30개",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 10개"}}
+    },
+    {
+      "name": "both-append-same-item-other-amount/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 10개",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 30개",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란 30개"}}
+    },
+    {
+      "name": "both-append-same-ordinal",
+      "call": "merge",
+      "input": {"base": "1. 인사\n2. 안건 공유", "mine": "1. 인사\n2. 안건 공유\n3. 예산 검토", "theirs": "1. 인사\n2. 안건 공유\n3. 질의응답"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["1. 인사", "2. 안건 공유"]}},
+              {"choice": {"base": [], "mine": ["3. 예산 검토"], "theirs": ["3. 질의응답"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-append-same-ordinal/mine",
+      "call": "resolve",
+      "input": {
+        "base": "1. 인사\n2. 안건 공유",
+        "mine": "1. 인사\n2. 안건 공유\n3. 예산 검토",
+        "theirs": "1. 인사\n2. 안건 공유\n3. 질의응답",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "1. 인사\n2. 안건 공유\n3. 예산 검토"}}
+    },
+    {
+      "name": "both-append-same-ordinal/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "1. 인사\n2. 안건 공유",
+        "mine": "1. 인사\n2. 안건 공유\n3. 예산 검토",
+        "theirs": "1. 인사\n2. 안건 공유\n3. 질의응답",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "1. 인사\n2. 안건 공유\n3. 질의응답"}}
+    },
+    {
+      "name": "both-append-contradicting-conclusion",
+      "call": "merge",
+      "input": {
+        "base": "검토 내용입니다.\n비용이 큽니다.",
+        "mine": "검토 내용입니다.\n비용이 큽니다.\n결론: 진행합니다.",
+        "theirs": "검토 내용입니다.\n비용이 큽니다.\n결론: 보류합니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["검토 내용입니다.", "비용이 큽니다."]}},
+              {"choice": {"base": [], "mine": ["결론: 진행합니다."], "theirs": ["결론: 보류합니다."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-append-contradicting-conclusion/mine",
+      "call": "resolve",
+      "input": {
+        "base": "검토 내용입니다.\n비용이 큽니다.",
+        "mine": "검토 내용입니다.\n비용이 큽니다.\n결론: 진행합니다.",
+        "theirs": "검토 내용입니다.\n비용이 큽니다.\n결론: 보류합니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "검토 내용입니다.\n비용이 큽니다.\n결론: 진행합니다."}}
+    },
+    {
+      "name": "both-append-contradicting-conclusion/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "검토 내용입니다.\n비용이 큽니다.",
+        "mine": "검토 내용입니다.\n비용이 큽니다.\n결론: 진행합니다.",
+        "theirs": "검토 내용입니다.\n비용이 큽니다.\n결론: 보류합니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "검토 내용입니다.\n비용이 큽니다.\n결론: 보류합니다."}}
+    },
+    {
+      "name": "both-append-same-item",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란"
+      },
+      "output": {"ok": {"merged": {"text": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란"}}}
+    },
+    {
+      "name": "same-change-plus-other",
+      "call": "merge",
+      "input": {
+        "base": "회의는 3시입니다.\n장소는 본관입니다.\n준비물은 노트북입니다.",
+        "mine": "회의는 4시입니다.\n장소는 본관입니다.\n준비물은 노트북입니다.",
+        "theirs": "회의는 4시입니다.\n장소는 본관입니다.\n준비물은 노트북과 충전기입니다."
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "회의는 4시입니다.",
+                "before": "회의는 3시입니다.",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "both"
+              },
+              {
+                "after": "준비물은 노트북과 충전기입니다.",
+                "before": "준비물은 노트북입니다.",
+                "change": "edited",
+                "line": 2,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "회의는 4시입니다.\n장소는 본관입니다.\n준비물은 노트북과 충전기입니다."
+          }
+        }
+      }
+    },
+    {
+      "name": "delete-vs-edit-line",
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵\n- 사과\n- 두부", "mine": "- 우유\n- 사과\n- 두부", "theirs": "- 우유\n- 호밀빵\n- 사과\n- 두부"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["- 우유"]}},
+              {"choice": {"base": ["- 빵"], "mine": [], "theirs": ["- 호밀빵"]}},
+              {"agreed": {"lines": ["- 사과", "- 두부"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "delete-vs-edit-line/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 호밀빵\n- 사과\n- 두부",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 사과\n- 두부"}}
+    },
+    {
+      "name": "delete-vs-edit-line/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 우유\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 호밀빵\n- 사과\n- 두부",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 호밀빵\n- 사과\n- 두부"}}
+    },
+    {
+      "name": "delete-paragraph-vs-edit-inside",
+      "call": "merge",
+      "input": {
+        "base": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄입니다.\n\n맺음말입니다.",
+        "mine": "서론입니다.\n\n맺음말입니다.",
+        "theirs": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄을 고쳤습니다.\n\n맺음말입니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["서론입니다.", ""]}},
+              {
+                "choice": {
+                  "base": ["둘째 문단 첫 줄입니다.", "둘째 문단 둘째 줄입니다.", ""],
+                  "mine": [],
+                  "theirs": ["둘째 문단 첫 줄입니다.", "둘째 문단 둘째 줄을 고쳤습니다.", ""]
+                }
+              },
+              {"agreed": {"lines": ["맺음말입니다."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "delete-paragraph-vs-edit-inside/mine",
+      "call": "resolve",
+      "input": {
+        "base": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄입니다.\n\n맺음말입니다.",
+        "mine": "서론입니다.\n\n맺음말입니다.",
+        "theirs": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄을 고쳤습니다.\n\n맺음말입니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "서론입니다.\n\n맺음말입니다."}}
+    },
+    {
+      "name": "delete-paragraph-vs-edit-inside/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄입니다.\n\n맺음말입니다.",
+        "mine": "서론입니다.\n\n맺음말입니다.",
+        "theirs": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄을 고쳤습니다.\n\n맺음말입니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "서론입니다.\n\n둘째 문단 첫 줄입니다.\n둘째 문단 둘째 줄을 고쳤습니다.\n\n맺음말입니다."}}
+    },
+    {
+      "name": "overlapping-deletes",
+      "call": "merge",
+      "input": {"base": "가 항목\n나 항목\n다 항목\n라 항목\n마 항목", "mine": "가 항목\n라 항목\n마 항목", "theirs": "가 항목\n나 항목\n마 항목"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "나 항목", "change": "deleted", "line": 1, "lines": 0, "origin": "mine"},
+              {"after": "", "before": "다 항목", "change": "deleted", "line": 1, "lines": 0, "origin": "both"},
+              {"after": "", "before": "라 항목", "change": "deleted", "line": 1, "lines": 0, "origin": "theirs"}
+            ],
+            "text": "가 항목\n마 항목"
+          }
+        }
+      }
+    },
+    {
+      "name": "move-vs-edit-elsewhere",
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵\n- 사과\n- 두부", "mine": "- 두부\n- 우유\n- 빵\n- 사과", "theirs": "- 우유\n- 통밀빵\n- 사과\n- 두부"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 두부", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "- 통밀빵", "before": "- 빵", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "- 두부", "change": "deleted", "line": 4, "lines": 0, "origin": "mine"}
+            ],
+            "text": "- 두부\n- 우유\n- 통밀빵\n- 사과"
+          }
+        }
+      }
+    },
+    {
+      "name": "move-vs-edit-same-line",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 두부\n- 우유\n- 빵\n- 사과",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 순두부 2모"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 우유", "- 빵", "- 사과", "- 두부"],
+                  "mine": ["- 두부", "- 우유", "- 빵", "- 사과"],
+                  "theirs": ["- 우유", "- 빵", "- 사과", "- 순두부 2모"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-vs-edit-same-line/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 두부\n- 우유\n- 빵\n- 사과",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 순두부 2모",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 두부\n- 우유\n- 빵\n- 사과"}}
+    },
+    {
+      "name": "move-vs-edit-same-line/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 두부\n- 우유\n- 빵\n- 사과",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 순두부 2모",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵\n- 사과\n- 순두부 2모"}}
+    },
+    {
+      "name": "both-move-same-line-apart",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부\n- 파",
+        "mine": "- 파\n- 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 파\n- 사과\n- 두부"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 우유", "- 빵", "- 사과", "- 두부", "- 파"],
+                  "mine": ["- 파", "- 우유", "- 빵", "- 사과", "- 두부"],
+                  "theirs": ["- 우유", "- 빵", "- 파", "- 사과", "- 두부"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-move-same-line-apart/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부\n- 파",
+        "mine": "- 파\n- 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 파\n- 사과\n- 두부",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 파\n- 우유\n- 빵\n- 사과\n- 두부"}}
+    },
+    {
+      "name": "both-move-same-line-apart/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부\n- 파",
+        "mine": "- 파\n- 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 파\n- 사과\n- 두부",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵\n- 파\n- 사과\n- 두부"}}
+    },
+    {
+      "name": "move-vs-delete-same-line",
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵\n- 사과\n- 두부", "mine": "- 두부\n- 우유\n- 빵\n- 사과", "theirs": "- 우유\n- 빵\n- 사과"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 우유", "- 빵", "- 사과", "- 두부"],
+                  "mine": ["- 두부", "- 우유", "- 빵", "- 사과"],
+                  "theirs": ["- 우유", "- 빵", "- 사과"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-vs-delete-same-line/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 두부\n- 우유\n- 빵\n- 사과",
+        "theirs": "- 우유\n- 빵\n- 사과",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 두부\n- 우유\n- 빵\n- 사과"}}
+    },
+    {
+      "name": "move-vs-delete-same-line/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 두부\n- 우유\n- 빵\n- 사과",
+        "theirs": "- 우유\n- 빵\n- 사과",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵\n- 사과"}}
+    },
+    {
+      "name": "same-line-added-in-two-places",
+      "call": "merge",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 계란\n- 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 우유", "- 빵", "- 사과", "- 두부"],
+                  "mine": ["- 계란", "- 우유", "- 빵", "- 사과", "- 두부"],
+                  "theirs": ["- 우유", "- 빵", "- 사과", "- 두부", "- 계란"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-line-added-in-two-places/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 계란\n- 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 계란\n- 우유\n- 빵\n- 사과\n- 두부"}}
+    },
+    {
+      "name": "same-line-added-in-two-places/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 사과\n- 두부",
+        "mine": "- 계란\n- 우유\n- 빵\n- 사과\n- 두부",
+        "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란"}}
+    },
+    {
+      "name": "insert-blank-line-vs-edit",
+      "call": "merge",
+      "input": {"base": "제목\n본문입니다.", "mine": "제목\n\n본문입니다.", "theirs": "새 제목\n본문입니다."},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "새 제목", "before": "제목", "change": "edited", "line": 0, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "mine"}
+            ],
+            "text": "새 제목\n\n본문입니다."
+          }
+        }
+      }
+    },
+    {
+      "name": "insert-at-start-and-end",
+      "call": "merge",
+      "input": {"base": "가운데 내용입니다.", "mine": "머리말입니다.\n가운데 내용입니다.", "theirs": "가운데 내용입니다.\n꼬리말입니다."},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "머리말입니다.", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "꼬리말입니다.", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "머리말입니다.\n가운데 내용입니다.\n꼬리말입니다."
+          }
+        }
+      }
+    },
+    {
+      "name": "delete-line-vs-append",
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵\n- 사과\n- 두부", "mine": "- 우유\n- 빵\n- 사과", "theirs": "- 우유\n- 빵\n- 사과\n- 두부\n- 계란"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "- 두부", "change": "deleted", "line": 3, "lines": 0, "origin": "mine"},
+              {"after": "- 계란", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 우유\n- 빵\n- 사과\n- 계란"
+          }
+        }
+      }
+    },
+    {
+      "name": "from-empty-both-write",
+      "call": "merge",
+      "input": {"base": "", "mine": "장보기 목록", "theirs": "회의 메모"},
+      "output": {
+        "ok": {"conflicted": {"segments": [{"choice": {"base": [""], "mine": ["장보기 목록"], "theirs": ["회의 메모"]}}]}}
+      }
+    },
+    {
+      "name": "from-empty-both-write/mine",
+      "call": "resolve",
+      "input": {"base": "", "mine": "장보기 목록", "theirs": "회의 메모", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "장보기 목록"}}
+    },
+    {
+      "name": "from-empty-both-write/theirs",
+      "call": "resolve",
+      "input": {"base": "", "mine": "장보기 목록", "theirs": "회의 메모", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "회의 메모"}}
+    },
+    {
+      "name": "clear-all-vs-unchanged",
+      "call": "merge",
+      "input": {"base": "지울 내용입니다.", "mine": "", "theirs": "지울 내용입니다."},
+      "output": {"ok": {"merged": {"text": ""}}}
+    },
+    {
+      "name": "clear-all-vs-edit",
+      "call": "merge",
+      "input": {"base": "지울 내용입니다.\n둘째 줄입니다.", "mine": "", "theirs": "지울 내용입니다.\n둘째 줄을 고칩니다."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["지울 내용입니다.", "둘째 줄입니다."], "mine": [""], "theirs": ["지울 내용입니다.", "둘째 줄을 고칩니다."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "clear-all-vs-edit/mine",
+      "call": "resolve",
+      "input": {
+        "base": "지울 내용입니다.\n둘째 줄입니다.",
+        "mine": "",
+        "theirs": "지울 내용입니다.\n둘째 줄을 고칩니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": ""}}
+    },
+    {
+      "name": "clear-all-vs-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "지울 내용입니다.\n둘째 줄입니다.",
+        "mine": "",
+        "theirs": "지울 내용입니다.\n둘째 줄을 고칩니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "지울 내용입니다.\n둘째 줄을 고칩니다."}}
+    },
+    {
+      "name": "paragraph-two-sentences-edited",
+      "call": "merge",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "combined": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다.",
+                  "mine": ["이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "theirs": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "paragraph-two-sentences-edited/mine",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."}}
+    },
+    {
+      "name": "paragraph-two-sentences-edited/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다."}}
+    },
+    {
+      "name": "paragraph-two-sentences-edited/combined",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 크게 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업과 온라인 광고를 늘립니다."}}
+    },
+    {
+      "name": "paragraph-sentence-added-vs-edit",
+      "call": "merge",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "combined": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다.",
+                  "mine": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다."],
+                  "theirs": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "paragraph-sentence-added-vs-edit/mine",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다."}}
+    },
+    {
+      "name": "paragraph-sentence-added-vs-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다."}}
+    },
+    {
+      "name": "paragraph-sentence-added-vs-edit/combined",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 132곳입니다. 다음 분기에는 지방 영업을 늘립니다. 자세한 수치는 첨부합니다."}}
+    },
+    {
+      "name": "paragraph-sentence-deleted-vs-edit",
+      "call": "merge",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 해외 영업을 늘립니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "combined": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 해외 영업을 늘립니다.",
+                  "mine": ["이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "theirs": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 해외 영업을 늘립니다."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "paragraph-sentence-deleted-vs-edit/mine",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 해외 영업을 늘립니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 지방 영업을 늘립니다."}}
+    },
+    {
+      "name": "paragraph-sentence-deleted-vs-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 해외 영업을 늘립니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 해외 영업을 늘립니다."}}
+    },
+    {
+      "name": "paragraph-sentence-deleted-vs-edit/combined",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 해외 영업을 늘립니다.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 다음 분기에는 해외 영업을 늘립니다."}}
+    },
+    {
+      "name": "paragraph-same-sentence-reworded",
+      "call": "merge",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 새 고객사는 모두 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 계약은 120건입니다. 다음 분기에는 지방 영업을 늘립니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "mine": ["이번 분기 매출은 목표를 넘었습니다. 새 고객사는 모두 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."],
+                  "theirs": ["이번 분기 매출은 목표를 넘었습니다. 신규 계약은 120건입니다. 다음 분기에는 지방 영업을 늘립니다."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "paragraph-same-sentence-reworded/mine",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 새 고객사는 모두 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 계약은 120건입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 새 고객사는 모두 120곳입니다. 다음 분기에는 지방 영업을 늘립니다."}}
+    },
+    {
+      "name": "paragraph-same-sentence-reworded/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "이번 분기 매출은 목표를 넘었습니다. 신규 고객은 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "mine": "이번 분기 매출은 목표를 넘었습니다. 새 고객사는 모두 120곳입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "theirs": "이번 분기 매출은 목표를 넘었습니다. 신규 계약은 120건입니다. 다음 분기에는 지방 영업을 늘립니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "이번 분기 매출은 목표를 넘었습니다. 신규 계약은 120건입니다. 다음 분기에는 지방 영업을 늘립니다."}}
+    },
+    {
+      "name": "long-sentence-far-edits",
+      "call": "merge",
+      "input": {
+        "base": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다",
+        "mine": "김 팀장은 수요일까지 해외 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다",
+        "theirs": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리와 이 과장에게 검토를 부탁하기로 했다"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다"],
+                  "mine": ["김 팀장은 수요일까지 해외 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다"],
+                  "theirs": ["김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리와 이 과장에게 검토를 부탁하기로 했다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "long-sentence-far-edits/mine",
+      "call": "resolve",
+      "input": {
+        "base": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다",
+        "mine": "김 팀장은 수요일까지 해외 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다",
+        "theirs": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리와 이 과장에게 검토를 부탁하기로 했다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "김 팀장은 수요일까지 해외 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다"}}
+    },
+    {
+      "name": "long-sentence-far-edits/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다",
+        "mine": "김 팀장은 수요일까지 해외 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리에게 검토를 부탁하기로 했다",
+        "theirs": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리와 이 과장에게 검토를 부탁하기로 했다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "김 팀장은 수요일까지 거래처 목록을 정리해서 영업팀 공유 폴더에 올리고 박 대리와 이 과장에게 검토를 부탁하기로 했다"}}
+    },
+    {
+      "name": "long-sentence-typo-vs-word",
+      "call": "merge",
+      "input": {
+        "base": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다",
+        "mine": "어제 논의한 대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다",
+        "theirs": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인 시안이 확정된 뒤에 시작합니다"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다"],
+                  "mine": ["어제 논의한 대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다"],
+                  "theirs": ["어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인 시안이 확정된 뒤에 시작합니다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "long-sentence-typo-vs-word/mine",
+      "call": "resolve",
+      "input": {
+        "base": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다",
+        "mine": "어제 논의한 대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다",
+        "theirs": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인 시안이 확정된 뒤에 시작합니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "어제 논의한 대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다"}}
+    },
+    {
+      "name": "long-sentence-typo-vs-word/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다",
+        "mine": "어제 논의한 대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인이 확정된 뒤에 시작합니다",
+        "theirs": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인 시안이 확정된 뒤에 시작합니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "어제 논의한대로 새 로그인 화면을 먼저 만들고 나머지 화면은 디자인 시안이 확정된 뒤에 시작합니다"}}
+    },
+    {
+      "name": "same-word-two-ways",
+      "call": "merge",
+      "input": {"base": "저녁은 비빔밥으로 정했습니다.", "mine": "저녁은 냉면으로 정했습니다.", "theirs": "저녁은 칼국수로 정했습니다."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["저녁은 비빔밥으로 정했습니다."], "mine": ["저녁은 냉면으로 정했습니다."], "theirs": ["저녁은 칼국수로 정했습니다."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-word-two-ways/mine",
+      "call": "resolve",
+      "input": {
+        "base": "저녁은 비빔밥으로 정했습니다.",
+        "mine": "저녁은 냉면으로 정했습니다.",
+        "theirs": "저녁은 칼국수로 정했습니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "저녁은 냉면으로 정했습니다."}}
+    },
+    {
+      "name": "same-word-two-ways/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "저녁은 비빔밥으로 정했습니다.",
+        "mine": "저녁은 냉면으로 정했습니다.",
+        "theirs": "저녁은 칼국수로 정했습니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "저녁은 칼국수로 정했습니다."}}
+    },
+    {
+      "name": "particle-vs-noun",
+      "call": "merge",
+      "input": {"base": "민수가 지수를 추천했다", "mine": "민수를 지수를 추천했다", "theirs": "영희가 지수를 추천했다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["민수가 지수를 추천했다"], "mine": ["민수를 지수를 추천했다"], "theirs": ["영희가 지수를 추천했다"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "particle-vs-noun/mine",
+      "call": "resolve",
+      "input": {
+        "base": "민수가 지수를 추천했다",
+        "mine": "민수를 지수를 추천했다",
+        "theirs": "영희가 지수를 추천했다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "민수를 지수를 추천했다"}}
+    },
+    {
+      "name": "particle-vs-noun/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "민수가 지수를 추천했다",
+        "mine": "민수를 지수를 추천했다",
+        "theirs": "영희가 지수를 추천했다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "영희가 지수를 추천했다"}}
+    },
+    {
+      "name": "subject-object-swap",
+      "call": "merge",
+      "input": {"base": "민수가 지수에게 자료를 보냈다", "mine": "지수가 지수에게 자료를 보냈다", "theirs": "민수가 민수에게 자료를 보냈다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["민수가 지수에게 자료를 보냈다"], "mine": ["지수가 지수에게 자료를 보냈다"], "theirs": ["민수가 민수에게 자료를 보냈다"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "subject-object-swap/mine",
+      "call": "resolve",
+      "input": {
+        "base": "민수가 지수에게 자료를 보냈다",
+        "mine": "지수가 지수에게 자료를 보냈다",
+        "theirs": "민수가 민수에게 자료를 보냈다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "지수가 지수에게 자료를 보냈다"}}
+    },
+    {
+      "name": "subject-object-swap/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "민수가 지수에게 자료를 보냈다",
+        "mine": "지수가 지수에게 자료를 보냈다",
+        "theirs": "민수가 민수에게 자료를 보냈다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "민수가 민수에게 자료를 보냈다"}}
+    },
+    {
+      "name": "time-3-vs-4-30",
+      "call": "merge",
+      "input": {"base": "회의는 오후 2시에 시작합니다", "mine": "회의는 오후 3시에 시작합니다", "theirs": "회의는 오후 4시 30분에 시작합니다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["회의는 오후 2시에 시작합니다"],
+                  "mine": ["회의는 오후 3시에 시작합니다"],
+                  "theirs": ["회의는 오후 4시 30분에 시작합니다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "time-3-vs-4-30/mine",
+      "call": "resolve",
+      "input": {
+        "base": "회의는 오후 2시에 시작합니다",
+        "mine": "회의는 오후 3시에 시작합니다",
+        "theirs": "회의는 오후 4시 30분에 시작합니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "회의는 오후 3시에 시작합니다"}}
+    },
+    {
+      "name": "time-3-vs-4-30/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "회의는 오후 2시에 시작합니다",
+        "mine": "회의는 오후 3시에 시작합니다",
+        "theirs": "회의는 오후 4시 30분에 시작합니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "회의는 오후 4시 30분에 시작합니다"}}
+    },
+    {
+      "name": "time-ampm-vs-hour",
+      "call": "merge",
+      "input": {"base": "내일 오전 9시에 출발", "mine": "내일 오후 9시에 출발", "theirs": "내일 오전 7시에 출발"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["내일 오전 9시에 출발"], "mine": ["내일 오후 9시에 출발"], "theirs": ["내일 오전 7시에 출발"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "time-ampm-vs-hour/mine",
+      "call": "resolve",
+      "input": {
+        "base": "내일 오전 9시에 출발",
+        "mine": "내일 오후 9시에 출발",
+        "theirs": "내일 오전 7시에 출발",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "내일 오후 9시에 출발"}}
+    },
+    {
+      "name": "time-ampm-vs-hour/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "내일 오전 9시에 출발",
+        "mine": "내일 오후 9시에 출발",
+        "theirs": "내일 오전 7시에 출발",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "내일 오전 7시에 출발"}}
+    },
+    {
+      "name": "date-month-vs-day",
+      "call": "merge",
+      "input": {"base": "마감은 3월 5일입니다", "mine": "마감은 4월 5일입니다", "theirs": "마감은 3월 12일입니다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["마감은 3월 5일입니다"], "mine": ["마감은 4월 5일입니다"], "theirs": ["마감은 3월 12일입니다"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "date-month-vs-day/mine",
+      "call": "resolve",
+      "input": {
+        "base": "마감은 3월 5일입니다",
+        "mine": "마감은 4월 5일입니다",
+        "theirs": "마감은 3월 12일입니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "마감은 4월 5일입니다"}}
+    },
+    {
+      "name": "date-month-vs-day/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "마감은 3월 5일입니다",
+        "mine": "마감은 4월 5일입니다",
+        "theirs": "마감은 3월 12일입니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "마감은 3월 12일입니다"}}
+    },
+    {
+      "name": "date-dotted-month-vs-day",
+      "call": "merge",
+      "input": {"base": "계약일: 2026. 3. 5.", "mine": "계약일: 2026. 4. 5.", "theirs": "계약일: 2026. 3. 12."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["계약일: 2026. 3. 5."],
+                  "mine": ["계약일: 2026. 4. 5."],
+                  "theirs": ["계약일: 2026. 3. 12."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "date-dotted-month-vs-day/mine",
+      "call": "resolve",
+      "input": {
+        "base": "계약일: 2026. 3. 5.",
+        "mine": "계약일: 2026. 4. 5.",
+        "theirs": "계약일: 2026. 3. 12.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "계약일: 2026. 4. 5."}}
+    },
+    {
+      "name": "date-dotted-month-vs-day/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "계약일: 2026. 3. 5.",
+        "mine": "계약일: 2026. 4. 5.",
+        "theirs": "계약일: 2026. 3. 12.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "계약일: 2026. 3. 12."}}
+    },
+    {
+      "name": "date-iso-month-vs-day",
+      "call": "merge",
+      "input": {"base": "due: 2026-03-05", "mine": "due: 2026-04-05", "theirs": "due: 2026-03-12"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["due: 2026-03-05"], "mine": ["due: 2026-04-05"], "theirs": ["due: 2026-03-12"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "date-iso-month-vs-day/mine",
+      "call": "resolve",
+      "input": {
+        "base": "due: 2026-03-05",
+        "mine": "due: 2026-04-05",
+        "theirs": "due: 2026-03-12",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "due: 2026-04-05"}}
+    },
+    {
+      "name": "date-iso-month-vs-day/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "due: 2026-03-05",
+        "mine": "due: 2026-04-05",
+        "theirs": "due: 2026-03-12",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "due: 2026-03-12"}}
+    },
+    {
+      "name": "amount-digits",
+      "call": "merge",
+      "input": {"base": "예산 1,500만 원", "mine": "예산 2,500만 원", "theirs": "예산 1,800만 원"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["예산 1,500만 원"], "mine": ["예산 2,500만 원"], "theirs": ["예산 1,800만 원"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "amount-digits/mine",
+      "call": "resolve",
+      "input": {
+        "base": "예산 1,500만 원",
+        "mine": "예산 2,500만 원",
+        "theirs": "예산 1,800만 원",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "예산 2,500만 원"}}
+    },
+    {
+      "name": "amount-digits/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "예산 1,500만 원",
+        "mine": "예산 2,500만 원",
+        "theirs": "예산 1,800만 원",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "예산 1,800만 원"}}
+    },
+    {
+      "name": "amount-vs-unit",
+      "call": "merge",
+      "input": {"base": "배송비 3만 원", "mine": "배송비 5만 원", "theirs": "배송비 3천 원"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["배송비 3만 원"], "mine": ["배송비 5만 원"], "theirs": ["배송비 3천 원"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "amount-vs-unit/mine",
+      "call": "resolve",
+      "input": {"base": "배송비 3만 원", "mine": "배송비 5만 원", "theirs": "배송비 3천 원", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "배송비 5만 원"}}
+    },
+    {
+      "name": "amount-vs-unit/theirs",
+      "call": "resolve",
+      "input": {"base": "배송비 3만 원", "mine": "배송비 5만 원", "theirs": "배송비 3천 원", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "배송비 3천 원"}}
+    },
+    {
+      "name": "quantity-and-price",
+      "call": "merge",
+      "input": {"base": "A4 용지 10상자를 20만 원에 주문", "mine": "A4 용지 15상자를 20만 원에 주문", "theirs": "A4 용지 10상자를 18만 원에 주문"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["A4 용지 10상자를 20만 원에 주문"],
+                  "mine": ["A4 용지 15상자를 20만 원에 주문"],
+                  "theirs": ["A4 용지 10상자를 18만 원에 주문"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "quantity-and-price/mine",
+      "call": "resolve",
+      "input": {
+        "base": "A4 용지 10상자를 20만 원에 주문",
+        "mine": "A4 용지 15상자를 20만 원에 주문",
+        "theirs": "A4 용지 10상자를 18만 원에 주문",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "A4 용지 15상자를 20만 원에 주문"}}
+    },
+    {
+      "name": "quantity-and-price/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "A4 용지 10상자를 20만 원에 주문",
+        "mine": "A4 용지 15상자를 20만 원에 주문",
+        "theirs": "A4 용지 10상자를 18만 원에 주문",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "A4 용지 10상자를 18만 원에 주문"}}
+    },
+    {
+      "name": "phone-number",
+      "call": "merge",
+      "input": {"base": "연락처 010-1234-5678", "mine": "연락처 010-9234-5678", "theirs": "연락처 010-1234-5679"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["연락처 010-1234-5678"],
+                  "mine": ["연락처 010-9234-5678"],
+                  "theirs": ["연락처 010-1234-5679"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "phone-number/mine",
+      "call": "resolve",
+      "input": {
+        "base": "연락처 010-1234-5678",
+        "mine": "연락처 010-9234-5678",
+        "theirs": "연락처 010-1234-5679",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "연락처 010-9234-5678"}}
+    },
+    {
+      "name": "phone-number/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "연락처 010-1234-5678",
+        "mine": "연락처 010-9234-5678",
+        "theirs": "연락처 010-1234-5679",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "연락처 010-1234-5679"}}
+    },
+    {
+      "name": "weekday-vs-date",
+      "call": "merge",
+      "input": {"base": "3월 5일(목) 오전 회의", "mine": "3월 5일(금) 오전 회의", "theirs": "3월 6일(목) 오전 회의"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["3월 5일(목) 오전 회의"], "mine": ["3월 5일(금) 오전 회의"], "theirs": ["3월 6일(목) 오전 회의"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "weekday-vs-date/mine",
+      "call": "resolve",
+      "input": {
+        "base": "3월 5일(목) 오전 회의",
+        "mine": "3월 5일(금) 오전 회의",
+        "theirs": "3월 6일(목) 오전 회의",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "3월 5일(금) 오전 회의"}}
+    },
+    {
+      "name": "weekday-vs-date/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "3월 5일(목) 오전 회의",
+        "mine": "3월 5일(금) 오전 회의",
+        "theirs": "3월 6일(목) 오전 회의",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "3월 6일(목) 오전 회의"}}
+    },
+    {
+      "name": "version-number",
+      "call": "merge",
+      "input": {"base": "배포 버전 1.4.2", "mine": "배포 버전 1.5.2", "theirs": "배포 버전 1.4.3"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["배포 버전 1.4.2"], "mine": ["배포 버전 1.5.2"], "theirs": ["배포 버전 1.4.3"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "version-number/mine",
+      "call": "resolve",
+      "input": {
+        "base": "배포 버전 1.4.2",
+        "mine": "배포 버전 1.5.2",
+        "theirs": "배포 버전 1.4.3",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "배포 버전 1.5.2"}}
+    },
+    {
+      "name": "version-number/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "배포 버전 1.4.2",
+        "mine": "배포 버전 1.5.2",
+        "theirs": "배포 버전 1.4.3",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "배포 버전 1.4.3"}}
+    },
+    {
+      "name": "range-start-vs-end",
+      "call": "merge",
+      "input": {
+        "base": "휴가는 7월 1일부터 7월 5일까지입니다",
+        "mine": "휴가는 7월 4일부터 7월 5일까지입니다",
+        "theirs": "휴가는 7월 1일부터 7월 3일까지입니다"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["휴가는 7월 1일부터 7월 5일까지입니다"],
+                  "mine": ["휴가는 7월 4일부터 7월 5일까지입니다"],
+                  "theirs": ["휴가는 7월 1일부터 7월 3일까지입니다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "range-start-vs-end/mine",
+      "call": "resolve",
+      "input": {
+        "base": "휴가는 7월 1일부터 7월 5일까지입니다",
+        "mine": "휴가는 7월 4일부터 7월 5일까지입니다",
+        "theirs": "휴가는 7월 1일부터 7월 3일까지입니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "휴가는 7월 4일부터 7월 5일까지입니다"}}
+    },
+    {
+      "name": "range-start-vs-end/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "휴가는 7월 1일부터 7월 5일까지입니다",
+        "mine": "휴가는 7월 4일부터 7월 5일까지입니다",
+        "theirs": "휴가는 7월 1일부터 7월 3일까지입니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "휴가는 7월 1일부터 7월 3일까지입니다"}}
+    },
+    {
+      "name": "negation-vs-day",
+      "call": "merge",
+      "input": {"base": "저는 금요일 회의에 참석합니다", "mine": "저는 금요일 회의에 참석하지 않습니다", "theirs": "저는 목요일 회의에 참석합니다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["저는 금요일 회의에 참석합니다"],
+                  "mine": ["저는 금요일 회의에 참석하지 않습니다"],
+                  "theirs": ["저는 목요일 회의에 참석합니다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "negation-vs-day/mine",
+      "call": "resolve",
+      "input": {
+        "base": "저는 금요일 회의에 참석합니다",
+        "mine": "저는 금요일 회의에 참석하지 않습니다",
+        "theirs": "저는 목요일 회의에 참석합니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "저는 금요일 회의에 참석하지 않습니다"}}
+    },
+    {
+      "name": "negation-vs-day/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "저는 금요일 회의에 참석합니다",
+        "mine": "저는 금요일 회의에 참석하지 않습니다",
+        "theirs": "저는 목요일 회의에 참석합니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "저는 목요일 회의에 참석합니다"}}
+    },
+    {
+      "name": "negation-an-vs-object",
+      "call": "merge",
+      "input": {"base": "오늘은 약을 먹었다", "mine": "오늘은 약을 안 먹었다", "theirs": "오늘은 감기약을 먹었다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["오늘은 약을 먹었다"], "mine": ["오늘은 약을 안 먹었다"], "theirs": ["오늘은 감기약을 먹었다"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "negation-an-vs-object/mine",
+      "call": "resolve",
+      "input": {
+        "base": "오늘은 약을 먹었다",
+        "mine": "오늘은 약을 안 먹었다",
+        "theirs": "오늘은 감기약을 먹었다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "오늘은 약을 안 먹었다"}}
+    },
+    {
+      "name": "negation-an-vs-object/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "오늘은 약을 먹었다",
+        "mine": "오늘은 약을 안 먹었다",
+        "theirs": "오늘은 감기약을 먹었다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "오늘은 감기약을 먹었다"}}
+    },
+    {
+      "name": "cancel-vs-place",
+      "call": "merge",
+      "input": {"base": "워크숍은 제주에서 진행합니다", "mine": "워크숍은 취소합니다", "theirs": "워크숍은 부산에서 진행합니다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["워크숍은 제주에서 진행합니다"], "mine": ["워크숍은 취소합니다"], "theirs": ["워크숍은 부산에서 진행합니다"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "cancel-vs-place/mine",
+      "call": "resolve",
+      "input": {
+        "base": "워크숍은 제주에서 진행합니다",
+        "mine": "워크숍은 취소합니다",
+        "theirs": "워크숍은 부산에서 진행합니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "워크숍은 취소합니다"}}
+    },
+    {
+      "name": "cancel-vs-place/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "워크숍은 제주에서 진행합니다",
+        "mine": "워크숍은 취소합니다",
+        "theirs": "워크숍은 부산에서 진행합니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "워크숍은 부산에서 진행합니다"}}
+    },
+    {
+      "name": "lexical-negation-vs-who",
+      "call": "merge",
+      "input": {"base": "김 대리는 이번 출장에 참여 가능", "mine": "김 대리는 이번 출장에 참여 불가", "theirs": "박 대리는 이번 출장에 참여 가능"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["김 대리는 이번 출장에 참여 가능"],
+                  "mine": ["김 대리는 이번 출장에 참여 불가"],
+                  "theirs": ["박 대리는 이번 출장에 참여 가능"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "lexical-negation-vs-who/mine",
+      "call": "resolve",
+      "input": {
+        "base": "김 대리는 이번 출장에 참여 가능",
+        "mine": "김 대리는 이번 출장에 참여 불가",
+        "theirs": "박 대리는 이번 출장에 참여 가능",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "김 대리는 이번 출장에 참여 불가"}}
+    },
+    {
+      "name": "lexical-negation-vs-who/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "김 대리는 이번 출장에 참여 가능",
+        "mine": "김 대리는 이번 출장에 참여 불가",
+        "theirs": "박 대리는 이번 출장에 참여 가능",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "박 대리는 이번 출장에 참여 가능"}}
+    },
+    {
+      "name": "condition-vs-action",
+      "call": "merge",
+      "input": {"base": "비가 오면 행사를 실내에서 합니다", "mine": "비가 오지 않으면 행사를 실내에서 합니다", "theirs": "비가 오면 행사를 연기합니다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["비가 오면 행사를 실내에서 합니다"],
+                  "mine": ["비가 오지 않으면 행사를 실내에서 합니다"],
+                  "theirs": ["비가 오면 행사를 연기합니다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "condition-vs-action/mine",
+      "call": "resolve",
+      "input": {
+        "base": "비가 오면 행사를 실내에서 합니다",
+        "mine": "비가 오지 않으면 행사를 실내에서 합니다",
+        "theirs": "비가 오면 행사를 연기합니다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "비가 오지 않으면 행사를 실내에서 합니다"}}
+    },
+    {
+      "name": "condition-vs-action/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "비가 오면 행사를 실내에서 합니다",
+        "mine": "비가 오지 않으면 행사를 실내에서 합니다",
+        "theirs": "비가 오면 행사를 연기합니다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "비가 오면 행사를 연기합니다"}}
+    },
+    {
+      "name": "trailing-newline-vs-edit",
+      "call": "merge",
+      "input": {"base": "첫 줄입니다.\n둘째 줄입니다.", "mine": "첫 줄입니다.\n둘째 줄입니다.\n", "theirs": "첫 줄을 고쳤습니다.\n둘째 줄입니다."},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "첫 줄을 고쳤습니다.",
+                "before": "첫 줄입니다.",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "theirs"
+              },
+              {"after": "", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "mine"}
+            ],
+            "text": "첫 줄을 고쳤습니다.\n둘째 줄입니다.\n"
+          }
+        }
+      }
+    },
+    {
+      "name": "trailing-newline-vs-edit-last",
+      "call": "merge",
+      "input": {"base": "첫 줄입니다.\n둘째 줄입니다.", "mine": "첫 줄입니다.\n둘째 줄입니다.\n", "theirs": "첫 줄입니다.\n둘째 줄을 고쳤습니다."},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "둘째 줄을 고쳤습니다.",
+                "before": "둘째 줄입니다.",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              },
+              {"after": "", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "mine"}
+            ],
+            "text": "첫 줄입니다.\n둘째 줄을 고쳤습니다.\n"
+          }
+        }
+      }
+    },
+    {
+      "name": "trailing-space-vs-edit-same-line",
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵", "mine": "- 우유 \n- 빵", "theirs": "- 저지방 우유\n- 빵"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["- 우유"], "mine": ["- 우유 "], "theirs": ["- 저지방 우유"], "combined": "- 저지방 우유 "}},
+              {"agreed": {"lines": ["- 빵"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "crlf-side-vs-edit",
+      "call": "merge",
+      "input": {"base": "첫 줄\n둘째 줄\n셋째 줄", "mine": "첫 줄\r\n둘째 줄\r\n셋째 줄", "theirs": "첫 줄\n둘째 줄 수정\n셋째 줄"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "둘째 줄 수정", "before": "둘째 줄", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "첫 줄\r\n둘째 줄 수정\r\n셋째 줄"
+          }
+        }
+      }
+    },
+    {
+      "name": "crlf-all-insert-vs-edit",
+      "call": "merge",
+      "input": {"base": "가\r\n나\r\n다", "mine": "가\r\n새 줄\r\n나\r\n다", "theirs": "가\r\n나\r\n다 수정"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "새 줄", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "mine"},
+              {"after": "다 수정", "before": "다", "change": "edited", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "가\r\n새 줄\r\n나\r\n다 수정"
+          }
+        }
+      }
+    },
+    {
+      "name": "nfd-side-vs-edit",
+      "call": "merge",
+      "input": {
+        "base": "한글 제목\n둘째 줄\n셋째 줄",
+        "mine": "한글 제목\n둘째 줄\n셋째 줄",
+        "theirs": "한글 제목\n둘째 줄 수정\n셋째 줄"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "한글 제목",
+                "before": "한글 제목",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {"after": "둘째 줄 수정", "before": "둘째 줄", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"},
+              {"after": "셋째 줄", "before": "셋째 줄", "change": "edited", "line": 2, "lines": 1, "origin": "mine"}
+            ],
+            "text": "한글 제목\n둘째 줄 수정\n셋째 줄"
+          }
+        }
+      }
+    },
+    {
+      "name": "nfd-insert-vs-edit",
+      "call": "merge",
+      "input": {"base": "한글 제목\n둘째 줄", "mine": "한글 제목\n새 줄\n둘째 줄", "theirs": "한글 제목\n둘째 줄 수정"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "한글 제목",
+                "before": "한글 제목",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {"after": "새 줄", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "mine"},
+              {"after": "둘째 줄 수정", "before": "둘째 줄", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "한글 제목\n새 줄\n둘째 줄 수정"
+          }
+        }
+      }
+    },
+    {
+      "name": "emoji-zwj-family",
+      "call": "merge",
+      "input": {"base": "담당 👨‍👩‍👧", "mine": "담당 👨‍👩‍👦", "theirs": "담당 👩‍👩‍👧"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["담당 👨‍👩‍👧"], "mine": ["담당 👨‍👩‍👦"], "theirs": ["담당 👩‍👩‍👧"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "emoji-zwj-family/mine",
+      "call": "resolve",
+      "input": {"base": "담당 👨‍👩‍👧", "mine": "담당 👨‍👩‍👦", "theirs": "담당 👩‍👩‍👧", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "담당 👨‍👩‍👦"}}
+    },
+    {
+      "name": "emoji-zwj-family/theirs",
+      "call": "resolve",
+      "input": {"base": "담당 👨‍👩‍👧", "mine": "담당 👨‍👩‍👦", "theirs": "담당 👩‍👩‍👧", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "담당 👩‍👩‍👧"}}
+    },
+    {
+      "name": "emoji-skin-tone",
+      "call": "merge",
+      "input": {"base": "확인 👍", "mine": "확인 👍🏽", "theirs": "확인 👍🏻"},
+      "output": {
+        "ok": {"conflicted": {"segments": [{"choice": {"base": ["확인 👍"], "mine": ["확인 👍🏽"], "theirs": ["확인 👍🏻"]}}]}}
+      }
+    },
+    {
+      "name": "emoji-skin-tone/mine",
+      "call": "resolve",
+      "input": {"base": "확인 👍", "mine": "확인 👍🏽", "theirs": "확인 👍🏻", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "확인 👍🏽"}}
+    },
+    {
+      "name": "emoji-skin-tone/theirs",
+      "call": "resolve",
+      "input": {"base": "확인 👍", "mine": "확인 👍🏽", "theirs": "확인 👍🏻", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "확인 👍🏻"}}
+    },
+    {
+      "name": "emoji-line-vs-edit",
+      "call": "merge",
+      "input": {"base": "담당 👨‍👩‍👧\n완료", "mine": "담당 👨‍👩‍👧‍👦\n완료", "theirs": "담당 👨‍👩‍👧\n완료 ✅"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "담당 👨‍👩‍👧‍👦",
+                "before": "담당 👨‍👩‍👧",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {"after": "완료 ✅", "before": "완료", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "담당 👨‍👩‍👧‍👦\n완료 ✅"
+          }
+        }
+      }
+    },
+    {
+      "name": "start-end-contradict-across-lines",
+      "call": "merge",
+      "input": {"base": "시작: 2시\n종료: 4시", "mine": "시작: 5시\n종료: 4시", "theirs": "시작: 2시\n종료: 3시"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "시작: 5시", "before": "시작: 2시", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "종료: 3시", "before": "종료: 4시", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "시작: 5시\n종료: 3시"
+          }
+        }
+      }
+    },
+    {
+      "name": "ordinal-inserted-in-two-places",
+      "call": "merge",
+      "input": {
+        "base": "1. 인사\n2. 안건\n3. 마무리",
+        "mine": "1. 인사\n2. 소개\n3. 안건\n4. 마무리",
+        "theirs": "1. 인사\n2. 안건\n3. 질의\n4. 마무리"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["1. 인사"]}},
+              {
+                "choice": {
+                  "base": ["2. 안건", "3. 마무리"],
+                  "mine": ["2. 소개", "3. 안건", "4. 마무리"],
+                  "theirs": ["2. 안건", "3. 질의", "4. 마무리"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ordinal-inserted-in-two-places/mine",
+      "call": "resolve",
+      "input": {
+        "base": "1. 인사\n2. 안건\n3. 마무리",
+        "mine": "1. 인사\n2. 소개\n3. 안건\n4. 마무리",
+        "theirs": "1. 인사\n2. 안건\n3. 질의\n4. 마무리",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "1. 인사\n2. 소개\n3. 안건\n4. 마무리"}}
+    },
+    {
+      "name": "ordinal-inserted-in-two-places/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "1. 인사\n2. 안건\n3. 마무리",
+        "mine": "1. 인사\n2. 소개\n3. 안건\n4. 마무리",
+        "theirs": "1. 인사\n2. 안건\n3. 질의\n4. 마무리",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "1. 인사\n2. 안건\n3. 질의\n4. 마무리"}}
+    },
+    {
+      "name": "checkbox-done-vs-other-done",
+      "call": "merge",
+      "input": {
+        "base": "- [ ] 견적 요청\n- [ ] 계약서 검토",
+        "mine": "- [x] 견적 요청\n- [ ] 계약서 검토",
+        "theirs": "- [ ] 견적 요청\n- [x] 계약서 검토"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "- [x] 견적 요청",
+                "before": "- [ ] 견적 요청",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "- [x] 계약서 검토",
+                "before": "- [ ] 계약서 검토",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "- [x] 견적 요청\n- [x] 계약서 검토"
+          }
+        }
+      }
+    },
+    {
+      "name": "long-note-mixed",
+      "call": "merge",
+      "input": {
+        "base": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 느림\n- 검색 좋음\n\n다음 주 계획은 아직 없다.",
+        "mine": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.\n\n- 로그인 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주 계획은 아직 없다.",
+        "theirs": "# 주간 메모\n\n이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 매우 느림\n- 검색 좋음\n\n다음 주에는 프로토타입을 만든다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["# 주간 메모", ""]}},
+              {
+                "choice": {
+                  "base": ["이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다."],
+                  "combined": "이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.",
+                  "mine": ["이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다."],
+                  "theirs": ["이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다."]
+                }
+              },
+              {
+                "agreed": {
+                  "lines": ["", "- 로그인 매우 느림", "- 검색 좋음", "- 알림 많음", "", "다음 주에는 프로토타입을 만든다."],
+                  "notices": [
+                    {
+                      "after": "- 로그인 매우 느림",
+                      "before": "- 로그인 느림",
+                      "change": "edited",
+                      "line": 1,
+                      "lines": 1,
+                      "origin": "theirs"
+                    },
+                    {"after": "- 알림 많음", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "mine"},
+                    {
+                      "after": "다음 주에는 프로토타입을 만든다.",
+                      "before": "다음 주 계획은 아직 없다.",
+                      "change": "edited",
+                      "line": 5,
+                      "lines": 1,
+                      "origin": "theirs"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "long-note-mixed/mine",
+      "call": "resolve",
+      "input": {
+        "base": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 느림\n- 검색 좋음\n\n다음 주 계획은 아직 없다.",
+        "mine": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.\n\n- 로그인 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주 계획은 아직 없다.",
+        "theirs": "# 주간 메모\n\n이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 매우 느림\n- 검색 좋음\n\n다음 주에는 프로토타입을 만든다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {
+              "after": "- 로그인 매우 느림",
+              "before": "- 로그인 느림",
+              "change": "edited",
+              "line": 4,
+              "lines": 1,
+              "origin": "theirs"
+            },
+            {"after": "- 알림 많음", "before": "", "change": "inserted", "line": 6, "lines": 1, "origin": "mine"},
+            {
+              "after": "다음 주에는 프로토타입을 만든다.",
+              "before": "다음 주 계획은 아직 없다.",
+              "change": "edited",
+              "line": 8,
+              "lines": 1,
+              "origin": "theirs"
+            }
+          ],
+          "text": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.\n\n- 로그인 매우 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주에는 프로토타입을 만든다."
+        }
+      }
+    },
+    {
+      "name": "long-note-mixed/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 느림\n- 검색 좋음\n\n다음 주 계획은 아직 없다.",
+        "mine": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.\n\n- 로그인 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주 계획은 아직 없다.",
+        "theirs": "# 주간 메모\n\n이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 매우 느림\n- 검색 좋음\n\n다음 주에는 프로토타입을 만든다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {
+              "after": "- 로그인 매우 느림",
+              "before": "- 로그인 느림",
+              "change": "edited",
+              "line": 4,
+              "lines": 1,
+              "origin": "theirs"
+            },
+            {"after": "- 알림 많음", "before": "", "change": "inserted", "line": 6, "lines": 1, "origin": "mine"},
+            {
+              "after": "다음 주에는 프로토타입을 만든다.",
+              "before": "다음 주 계획은 아직 없다.",
+              "change": "edited",
+              "line": 8,
+              "lines": 1,
+              "origin": "theirs"
+            }
+          ],
+          "text": "# 주간 메모\n\n이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 매우 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주에는 프로토타입을 만든다."
+        }
+      }
+    },
+    {
+      "name": "long-note-mixed/combined",
+      "call": "resolve",
+      "input": {
+        "base": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 느림\n- 검색 좋음\n\n다음 주 계획은 아직 없다.",
+        "mine": "# 주간 메모\n\n이번 주에는 인터뷰를 세 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.\n\n- 로그인 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주 계획은 아직 없다.",
+        "theirs": "# 주간 메모\n\n이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다.\n\n- 로그인 매우 느림\n- 검색 좋음\n\n다음 주에는 프로토타입을 만든다.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {
+              "after": "- 로그인 매우 느림",
+              "before": "- 로그인 느림",
+              "change": "edited",
+              "line": 4,
+              "lines": 1,
+              "origin": "theirs"
+            },
+            {"after": "- 알림 많음", "before": "", "change": "inserted", "line": 6, "lines": 1, "origin": "mine"},
+            {
+              "after": "다음 주에는 프로토타입을 만든다.",
+              "before": "다음 주 계획은 아직 없다.",
+              "change": "edited",
+              "line": 8,
+              "lines": 1,
+              "origin": "theirs"
+            }
+          ],
+          "text": "# 주간 메모\n\n이번 주에는 인터뷰를 네 번 했다. 공통된 의견은 속도였다. 디자인 의견은 적었다.\n\n- 로그인 매우 느림\n- 검색 좋음\n- 알림 많음\n\n다음 주에는 프로토타입을 만든다."
+        }
+      }
+    },
+    {
+      "name": "todo-done-vs-append",
+      "call": "merge",
+      "input": {
+        "base": "- [ ] 세탁소\n- [ ] 은행",
+        "mine": "- [x] 세탁소\n- [ ] 은행",
+        "theirs": "- [ ] 세탁소\n- [ ] 은행\n- [ ] 우체국"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "- [x] 세탁소",
+                "before": "- [ ] 세탁소",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {"after": "- [ ] 우체국", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- [x] 세탁소\n- [ ] 은행\n- [ ] 우체국"
+          }
+        }
+      }
+    },
+    {
+      "name": "middle-items-same-place",
+      "call": "merge",
+      "input": {
+        "base": "- 월요일 출근\n- 금요일 퇴근",
+        "mine": "- 월요일 출근\n- 치과 예약\n- 금요일 퇴근",
+        "theirs": "- 월요일 출근\n- 택배 수령\n- 금요일 퇴근"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 치과 예약", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "mine"},
+              {"after": "- 택배 수령", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 월요일 출근\n- 치과 예약\n- 택배 수령\n- 금요일 퇴근"
+          }
+        }
+      }
+    },
+    {
+      "name": "edit-line-and-insert-below-vs-other-sentence",
+      "call": "merge",
+      "input": {
+        "base": "준비를 마쳤습니다. 참석자는 열 명입니다.\n감사합니다.",
+        "mine": "준비를 모두 마쳤습니다. 참석자는 열 명입니다.\n문의는 메일로 주세요.\n감사합니다.",
+        "theirs": "준비를 마쳤습니다. 참석자는 열두 명입니다.\n감사합니다."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["준비를 마쳤습니다. 참석자는 열 명입니다."],
+                  "mine": ["준비를 모두 마쳤습니다. 참석자는 열 명입니다.", "문의는 메일로 주세요."],
+                  "theirs": ["준비를 마쳤습니다. 참석자는 열두 명입니다."]
+                }
+              },
+              {"agreed": {"lines": ["감사합니다."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "edit-line-and-insert-below-vs-other-sentence/mine",
+      "call": "resolve",
+      "input": {
+        "base": "준비를 마쳤습니다. 참석자는 열 명입니다.\n감사합니다.",
+        "mine": "준비를 모두 마쳤습니다. 참석자는 열 명입니다.\n문의는 메일로 주세요.\n감사합니다.",
+        "theirs": "준비를 마쳤습니다. 참석자는 열두 명입니다.\n감사합니다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "준비를 모두 마쳤습니다. 참석자는 열 명입니다.\n문의는 메일로 주세요.\n감사합니다."}}
+    },
+    {
+      "name": "edit-line-and-insert-below-vs-other-sentence/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "준비를 마쳤습니다. 참석자는 열 명입니다.\n감사합니다.",
+        "mine": "준비를 모두 마쳤습니다. 참석자는 열 명입니다.\n문의는 메일로 주세요.\n감사합니다.",
+        "theirs": "준비를 마쳤습니다. 참석자는 열두 명입니다.\n감사합니다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "준비를 마쳤습니다. 참석자는 열두 명입니다.\n감사합니다."}}
+    },
+    {
+      "name": "split-paragraph-vs-edit",
+      "call": "merge",
+      "input": {"base": "첫 문장이다. 둘째 문장이다.", "mine": "첫 문장이다.\n둘째 문장이다.", "theirs": "첫 문장이다. 둘째 문장을 고쳤다."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["첫 문장이다. 둘째 문장이다."],
+                  "mine": ["첫 문장이다.", "둘째 문장이다."],
+                  "theirs": ["첫 문장이다. 둘째 문장을 고쳤다."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "split-paragraph-vs-edit/mine",
+      "call": "resolve",
+      "input": {
+        "base": "첫 문장이다. 둘째 문장이다.",
+        "mine": "첫 문장이다.\n둘째 문장이다.",
+        "theirs": "첫 문장이다. 둘째 문장을 고쳤다.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "첫 문장이다.\n둘째 문장이다."}}
+    },
+    {
+      "name": "split-paragraph-vs-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "첫 문장이다. 둘째 문장이다.",
+        "mine": "첫 문장이다.\n둘째 문장이다.",
+        "theirs": "첫 문장이다. 둘째 문장을 고쳤다.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "첫 문장이다. 둘째 문장을 고쳤다."}}
+    },
+    {
+      "name": "question-vs-negation",
+      "call": "merge",
+      "input": {"base": "내일 가나요?", "mine": "내일 안 가나요?", "theirs": "모레 가나요?"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["내일 가나요?"], "mine": ["내일 안 가나요?"], "theirs": ["모레 가나요?"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "question-vs-negation/mine",
+      "call": "resolve",
+      "input": {"base": "내일 가나요?", "mine": "내일 안 가나요?", "theirs": "모레 가나요?", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "내일 안 가나요?"}}
+    },
+    {
+      "name": "question-vs-negation/theirs",
+      "call": "resolve",
+      "input": {"base": "내일 가나요?", "mine": "내일 안 가나요?", "theirs": "모레 가나요?", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "모레 가나요?"}}
+    },
+    {
+      "name": "time-range-colon",
+      "call": "merge",
+      "input": {"base": "점심 12:00~13:00", "mine": "점심 11:30~13:00", "theirs": "점심 12:00~13:30"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["점심 12:00~13:00"], "mine": ["점심 11:30~13:00"], "theirs": ["점심 12:00~13:30"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "time-range-colon/mine",
+      "call": "resolve",
+      "input": {
+        "base": "점심 12:00~13:00",
+        "mine": "점심 11:30~13:00",
+        "theirs": "점심 12:00~13:30",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "점심 11:30~13:00"}}
+    },
+    {
+      "name": "time-range-colon/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "점심 12:00~13:00",
+        "mine": "점심 11:30~13:00",
+        "theirs": "점심 12:00~13:30",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "점심 12:00~13:30"}}
+    },
+    {
+      "name": "hangul-numerals",
+      "call": "merge",
+      "input": {"base": "참석자는 세 명, 예산은 오십만 원", "mine": "참석자는 네 명, 예산은 오십만 원", "theirs": "참석자는 세 명, 예산은 육십만 원"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["참석자는 세 명, 예산은 오십만 원"],
+                  "mine": ["참석자는 네 명, 예산은 오십만 원"],
+                  "theirs": ["참석자는 세 명, 예산은 육십만 원"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "hangul-numerals/mine",
+      "call": "resolve",
+      "input": {
+        "base": "참석자는 세 명, 예산은 오십만 원",
+        "mine": "참석자는 네 명, 예산은 오십만 원",
+        "theirs": "참석자는 세 명, 예산은 육십만 원",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "참석자는 네 명, 예산은 오십만 원"}}
+    },
+    {
+      "name": "hangul-numerals/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "참석자는 세 명, 예산은 오십만 원",
+        "mine": "참석자는 네 명, 예산은 오십만 원",
+        "theirs": "참석자는 세 명, 예산은 육십만 원",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "참석자는 세 명, 예산은 육십만 원"}}
+    },
+    {
+      "name": "two-sentences-date-reference",
+      "call": "merge",
+      "input": {
+        "base": "회의는 금요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "mine": "회의는 수요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "theirs": "회의는 금요일입니다. 전날인 목요일 정오까지 자료를 보내세요."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["회의는 금요일입니다. 전날인 목요일까지 자료를 보내세요."],
+                  "combined": "회의는 수요일입니다. 전날인 목요일 정오까지 자료를 보내세요.",
+                  "mine": ["회의는 수요일입니다. 전날인 목요일까지 자료를 보내세요."],
+                  "theirs": ["회의는 금요일입니다. 전날인 목요일 정오까지 자료를 보내세요."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "two-sentences-date-reference/mine",
+      "call": "resolve",
+      "input": {
+        "base": "회의는 금요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "mine": "회의는 수요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "theirs": "회의는 금요일입니다. 전날인 목요일 정오까지 자료를 보내세요.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "회의는 수요일입니다. 전날인 목요일까지 자료를 보내세요."}}
+    },
+    {
+      "name": "two-sentences-date-reference/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "회의는 금요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "mine": "회의는 수요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "theirs": "회의는 금요일입니다. 전날인 목요일 정오까지 자료를 보내세요.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "회의는 금요일입니다. 전날인 목요일 정오까지 자료를 보내세요."}}
+    },
+    {
+      "name": "two-sentences-date-reference/combined",
+      "call": "resolve",
+      "input": {
+        "base": "회의는 금요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "mine": "회의는 수요일입니다. 전날인 목요일까지 자료를 보내세요.",
+        "theirs": "회의는 금요일입니다. 전날인 목요일 정오까지 자료를 보내세요.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "회의는 수요일입니다. 전날인 목요일 정오까지 자료를 보내세요."}}
+    },
+    {
+      "name": "decision-and-reason-lines",
+      "call": "merge",
+      "input": {
+        "base": "결정: 채용 진행\n이유: 일손 부족",
+        "mine": "결정: 채용 보류\n이유: 일손 부족",
+        "theirs": "결정: 채용 진행\n이유: 일손 부족, 신규 사업"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "결정: 채용 보류",
+                "before": "결정: 채용 진행",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {
+                "after": "이유: 일손 부족, 신규 사업",
+                "before": "이유: 일손 부족",
+                "change": "edited",
+                "line": 1,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "결정: 채용 보류\n이유: 일손 부족, 신규 사업"
+          }
+        }
+      }
+    },
+    {
+      "name": "total-vs-items",
+      "call": "merge",
+      "input": {
+        "base": "- 사과 3,000원\n- 배 2,000원\n합계 5,000원",
+        "mine": "- 사과 3,000원\n- 배 2,000원\n- 감 1,000원\n합계 6,000원",
+        "theirs": "- 사과 4,000원\n- 배 2,000원\n합계 6,000원"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "agreed": {
+                  "lines": ["- 사과 4,000원", "- 배 2,000원"],
+                  "notices": [
+                    {
+                      "after": "- 사과 4,000원",
+                      "before": "- 사과 3,000원",
+                      "change": "edited",
+                      "line": 0,
+                      "lines": 1,
+                      "origin": "theirs"
+                    }
+                  ]
+                }
+              },
+              {"choice": {"base": ["합계 5,000원"], "mine": ["- 감 1,000원", "합계 6,000원"], "theirs": ["합계 6,000원"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "total-vs-items/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 사과 3,000원\n- 배 2,000원\n합계 5,000원",
+        "mine": "- 사과 3,000원\n- 배 2,000원\n- 감 1,000원\n합계 6,000원",
+        "theirs": "- 사과 4,000원\n- 배 2,000원\n합계 6,000원",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {
+              "after": "- 사과 4,000원",
+              "before": "- 사과 3,000원",
+              "change": "edited",
+              "line": 0,
+              "lines": 1,
+              "origin": "theirs"
+            }
+          ],
+          "text": "- 사과 4,000원\n- 배 2,000원\n- 감 1,000원\n합계 6,000원"
+        }
+      }
+    },
+    {
+      "name": "total-vs-items/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 사과 3,000원\n- 배 2,000원\n합계 5,000원",
+        "mine": "- 사과 3,000원\n- 배 2,000원\n- 감 1,000원\n합계 6,000원",
+        "theirs": "- 사과 4,000원\n- 배 2,000원\n합계 6,000원",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {
+              "after": "- 사과 4,000원",
+              "before": "- 사과 3,000원",
+              "change": "edited",
+              "line": 0,
+              "lines": 1,
+              "origin": "theirs"
+            }
+          ],
+          "text": "- 사과 4,000원\n- 배 2,000원\n합계 6,000원"
+        }
+      }
+    },
+    {
+      "name": "item-rewritten-by-both-as-new-line",
+      "call": "merge",
+      "input": {"base": "- 우유", "mine": "- 우유\n- 식빵 한 봉지", "theirs": "- 우유\n- 빵 두 봉지"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["- 우유"]}},
+              {"choice": {"base": [], "mine": ["- 식빵 한 봉지"], "theirs": ["- 빵 두 봉지"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "item-rewritten-by-both-as-new-line/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유",
+        "mine": "- 우유\n- 식빵 한 봉지",
+        "theirs": "- 우유\n- 빵 두 봉지",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 식빵 한 봉지"}}
+    },
+    {
+      "name": "item-rewritten-by-both-as-new-line/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 우유",
+        "mine": "- 우유\n- 식빵 한 봉지",
+        "theirs": "- 우유\n- 빵 두 봉지",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 빵 두 봉지"}}
+    },
+    {
+      "name": "move-and-edit-vs-edit",
+      "call": "merge",
+      "input": {
+        "base": "- 서울 출장\n- 부산 출장\n- 대전 출장",
+        "mine": "- 대전 출장 취소\n- 서울 출장\n- 부산 출장",
+        "theirs": "- 서울 출장\n- 부산 출장\n- 대전 출장 확정"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 서울 출장", "- 부산 출장", "- 대전 출장"],
+                  "mine": ["- 대전 출장 취소", "- 서울 출장", "- 부산 출장"],
+                  "theirs": ["- 서울 출장", "- 부산 출장", "- 대전 출장 확정"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-and-edit-vs-edit/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 서울 출장\n- 부산 출장\n- 대전 출장",
+        "mine": "- 대전 출장 취소\n- 서울 출장\n- 부산 출장",
+        "theirs": "- 서울 출장\n- 부산 출장\n- 대전 출장 확정",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 대전 출장 취소\n- 서울 출장\n- 부산 출장"}}
+    },
+    {
+      "name": "move-and-edit-vs-edit/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 서울 출장\n- 부산 출장\n- 대전 출장",
+        "mine": "- 대전 출장 취소\n- 서울 출장\n- 부산 출장",
+        "theirs": "- 서울 출장\n- 부산 출장\n- 대전 출장 확정",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 서울 출장\n- 부산 출장\n- 대전 출장 확정"}}
+    },
+    {
+      "name": "move-and-edit-vs-delete",
+      "call": "merge",
+      "input": {
+        "base": "- 서울 출장\n- 부산 출장\n- 대전 출장",
+        "mine": "- 대전 출장 연기\n- 서울 출장\n- 부산 출장",
+        "theirs": "- 서울 출장\n- 부산 출장"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 서울 출장", "- 부산 출장", "- 대전 출장"],
+                  "mine": ["- 대전 출장 연기", "- 서울 출장", "- 부산 출장"],
+                  "theirs": ["- 서울 출장", "- 부산 출장"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "move-and-edit-vs-delete/mine",
+      "call": "resolve",
+      "input": {
+        "base": "- 서울 출장\n- 부산 출장\n- 대전 출장",
+        "mine": "- 대전 출장 연기\n- 서울 출장\n- 부산 출장",
+        "theirs": "- 서울 출장\n- 부산 출장",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 대전 출장 연기\n- 서울 출장\n- 부산 출장"}}
+    },
+    {
+      "name": "move-and-edit-vs-delete/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "- 서울 출장\n- 부산 출장\n- 대전 출장",
+        "mine": "- 대전 출장 연기\n- 서울 출장\n- 부산 출장",
+        "theirs": "- 서울 출장\n- 부산 출장",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 서울 출장\n- 부산 출장"}}
+    },
+    {
+      "name": "fix-typo-vs-append-sentence-no-period",
+      "call": "merge",
+      "input": {"base": "오늘 미팅 잘 끝남 다음주 계약", "mine": "오늘 미팅 잘 끝남 다음 주 계약", "theirs": "오늘 미팅 잘 끝남 다음주 계약\n계약서는 법무팀 전달"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "오늘 미팅 잘 끝남 다음 주 계약",
+                "before": "오늘 미팅 잘 끝남 다음주 계약",
+                "change": "edited",
+                "line": 0,
+                "lines": 1,
+                "origin": "mine"
+              },
+              {"after": "계약서는 법무팀 전달", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "오늘 미팅 잘 끝남 다음 주 계약\n계약서는 법무팀 전달"
+          }
+        }
+      }
+    },
+    {
+      "name": "blank-lines-cleanup-vs-edit",
+      "call": "merge",
+      "input": {
+        "base": "가 문단입니다.\n\n\n나 문단입니다.",
+        "mine": "가 문단입니다.\n\n나 문단입니다.",
+        "theirs": "가 문단입니다.\n\n\n나 문단을 고쳤습니다."
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "", "change": "deleted", "line": 2, "lines": 0, "origin": "mine"},
+              {
+                "after": "나 문단을 고쳤습니다.",
+                "before": "나 문단입니다.",
+                "change": "edited",
+                "line": 2,
+                "lines": 1,
+                "origin": "theirs"
+              }
+            ],
+            "text": "가 문단입니다.\n\n나 문단을 고쳤습니다."
+          }
+        }
+      }
+    },
+    {
+      "name": "indent-sublist-vs-append",
+      "call": "merge",
+      "input": {"base": "- 여행\n- 숙소\n- 항공", "mine": "- 여행\n  - 숙소\n  - 항공", "theirs": "- 여행\n- 숙소\n- 항공\n- 환전"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "  - 숙소\n  - 항공",
+                "before": "- 숙소\n- 항공",
+                "change": "edited",
+                "line": 1,
+                "lines": 2,
+                "origin": "mine"
+              },
+              {"after": "- 환전", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 여행\n  - 숙소\n  - 항공\n- 환전"
+          }
+        }
+      }
+    },
+    {
+      "name": "swap-two-lines-vs-append",
+      "call": "merge",
+      "input": {"base": "- 가방\n- 우산\n- 모자", "mine": "- 우산\n- 가방\n- 모자", "theirs": "- 가방\n- 우산\n- 모자\n- 장갑"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 우산", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "", "before": "- 우산", "change": "deleted", "line": 2, "lines": 0, "origin": "mine"},
+              {"after": "- 장갑", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "- 우산\n- 가방\n- 모자\n- 장갑"
+          }
+        }
+      }
+    },
+    {
+      "name": "url-changed-twice",
+      "call": "merge",
+      "input": {
+        "base": "링크 https://example.com/a/1",
+        "mine": "링크 https://example.com/b/1",
+        "theirs": "링크 https://example.com/a/2"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["링크 https://example.com/a/1"],
+                  "mine": ["링크 https://example.com/b/1"],
+                  "theirs": ["링크 https://example.com/a/2"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "url-changed-twice/mine",
+      "call": "resolve",
+      "input": {
+        "base": "링크 https://example.com/a/1",
+        "mine": "링크 https://example.com/b/1",
+        "theirs": "링크 https://example.com/a/2",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "링크 https://example.com/b/1"}}
+    },
+    {
+      "name": "url-changed-twice/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "링크 https://example.com/a/1",
+        "mine": "링크 https://example.com/b/1",
+        "theirs": "링크 https://example.com/a/2",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "링크 https://example.com/a/2"}}
+    },
+    {
+      "name": "address-changed-twice",
+      "call": "merge",
+      "input": {"base": "서울 강남구 테헤란로 10", "mine": "서울 서초구 테헤란로 10", "theirs": "서울 강남구 역삼로 10"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["서울 강남구 테헤란로 10"], "mine": ["서울 서초구 테헤란로 10"], "theirs": ["서울 강남구 역삼로 10"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "address-changed-twice/mine",
+      "call": "resolve",
+      "input": {
+        "base": "서울 강남구 테헤란로 10",
+        "mine": "서울 서초구 테헤란로 10",
+        "theirs": "서울 강남구 역삼로 10",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "서울 서초구 테헤란로 10"}}
+    },
+    {
+      "name": "address-changed-twice/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "서울 강남구 테헤란로 10",
+        "mine": "서울 서초구 테헤란로 10",
+        "theirs": "서울 강남구 역삼로 10",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "서울 강남구 역삼로 10"}}
+    },
+    {
+      "name": "english-sentences",
+      "call": "merge",
+      "input": {
+        "base": "We ship on Monday. QA signs off first.",
+        "mine": "We ship on Tuesday. QA signs off first.",
+        "theirs": "We ship on Monday. QA and legal sign off first."
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["We ship on Monday. QA signs off first."],
+                  "combined": "We ship on Tuesday. QA and legal sign off first.",
+                  "mine": ["We ship on Tuesday. QA signs off first."],
+                  "theirs": ["We ship on Monday. QA and legal sign off first."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "english-sentences/mine",
+      "call": "resolve",
+      "input": {
+        "base": "We ship on Monday. QA signs off first.",
+        "mine": "We ship on Tuesday. QA signs off first.",
+        "theirs": "We ship on Monday. QA and legal sign off first.",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "We ship on Tuesday. QA signs off first."}}
+    },
+    {
+      "name": "english-sentences/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "We ship on Monday. QA signs off first.",
+        "mine": "We ship on Tuesday. QA signs off first.",
+        "theirs": "We ship on Monday. QA and legal sign off first.",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "We ship on Monday. QA and legal sign off first."}}
+    },
+    {
+      "name": "english-sentences/combined",
+      "call": "resolve",
+      "input": {
+        "base": "We ship on Monday. QA signs off first.",
+        "mine": "We ship on Tuesday. QA signs off first.",
+        "theirs": "We ship on Monday. QA and legal sign off first.",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "We ship on Tuesday. QA and legal sign off first."}}
+    },
+    {
+      "name": "english-abbreviation",
+      "call": "merge",
+      "input": {
+        "base": "Meet Dr. Kim at 3 p.m. Monday",
+        "mine": "Meet Dr. Lee at 3 p.m. Monday",
+        "theirs": "Meet Dr. Kim at 3 p.m. Tuesday"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["Meet Dr. Kim at 3 p.m. Monday"],
+                  "mine": ["Meet Dr. Lee at 3 p.m. Monday"],
+                  "theirs": ["Meet Dr. Kim at 3 p.m. Tuesday"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "english-abbreviation/mine",
+      "call": "resolve",
+      "input": {
+        "base": "Meet Dr. Kim at 3 p.m. Monday",
+        "mine": "Meet Dr. Lee at 3 p.m. Monday",
+        "theirs": "Meet Dr. Kim at 3 p.m. Tuesday",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "Meet Dr. Lee at 3 p.m. Monday"}}
+    },
+    {
+      "name": "english-abbreviation/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "Meet Dr. Kim at 3 p.m. Monday",
+        "mine": "Meet Dr. Lee at 3 p.m. Monday",
+        "theirs": "Meet Dr. Kim at 3 p.m. Tuesday",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "Meet Dr. Kim at 3 p.m. Tuesday"}}
+    },
+    {
+      "name": "repeated-lines",
+      "call": "merge",
+      "input": {
+        "base": "---\n가 내용\n---\n나 내용\n---",
+        "mine": "---\n가 내용 수정\n---\n나 내용\n---",
+        "theirs": "---\n가 내용\n---\n나 내용\n---\n다 내용\n---"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "가 내용 수정", "before": "가 내용", "change": "edited", "line": 1, "lines": 1, "origin": "mine"},
+              {"after": "다 내용\n---", "before": "", "change": "inserted", "line": 5, "lines": 2, "origin": "theirs"}
+            ],
+            "text": "---\n가 내용 수정\n---\n나 내용\n---\n다 내용\n---"
+          }
+        }
+      }
+    },
+    {
+      "name": "line-break-of-markdown-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "첫 줄\n둘째 줄", "mine": "첫 줄  \n둘째 줄", "theirs": "고친 첫 줄\n둘째 줄"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["첫 줄"], "mine": ["첫 줄  "], "theirs": ["고친 첫 줄"], "combined": "고친 첫 줄  "}},
+              {"agreed": {"lines": ["둘째 줄"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "line-break-of-markdown-vs-edit/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "첫 줄\n둘째 줄",
+        "mine": "첫 줄  \n둘째 줄",
+        "theirs": "고친 첫 줄\n둘째 줄",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "첫 줄  \n둘째 줄"}}
+    },
+    {
+      "name": "line-break-of-markdown-vs-edit/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "첫 줄\n둘째 줄",
+        "mine": "첫 줄  \n둘째 줄",
+        "theirs": "고친 첫 줄\n둘째 줄",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "고친 첫 줄\n둘째 줄"}}
+    },
+    {
+      "name": "line-break-of-markdown-vs-edit/combined",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "첫 줄\n둘째 줄",
+        "mine": "첫 줄  \n둘째 줄",
+        "theirs": "고친 첫 줄\n둘째 줄",
+        "resolution": {"picks": ["combined"]}
+      },
+      "output": {"ok": {"text": "고친 첫 줄  \n둘째 줄"}}
+    },
+    {
+      "name": "line-break-of-markdown-vs-edit/new-text",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "첫 줄\n둘째 줄",
+        "mine": "첫 줄  \n둘째 줄",
+        "theirs": "고친 첫 줄\n둘째 줄",
+        "resolution": {"picks": [{"text": "새 줄\n하나 더"}]}
+      },
+      "output": {"ok": {"text": "새 줄\n하나 더\n둘째 줄"}}
+    },
+    {
+      "name": "line-break-of-markdown-vs-edit/no-text",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "첫 줄\n둘째 줄",
+        "mine": "첫 줄  \n둘째 줄",
+        "theirs": "고친 첫 줄\n둘째 줄",
+        "resolution": {"picks": [{"text": ""}]}
+      },
+      "output": {"ok": {"text": "둘째 줄"}}
+    },
+    {
+      "name": "amount-moved-and-edited-vs-edited",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "예산 100\n가\n나\n다", "mine": "가\n나\n다\n예산 200", "theirs": "예산 300\n가\n나\n다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["예산 100", "가", "나", "다"],
+                  "mine": ["가", "나", "다", "예산 200"],
+                  "theirs": ["예산 300", "가", "나", "다"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "amount-moved-and-edited-vs-edited/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "예산 100\n가\n나\n다",
+        "mine": "가\n나\n다\n예산 200",
+        "theirs": "예산 300\n가\n나\n다",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "가\n나\n다\n예산 200"}}
+    },
+    {
+      "name": "amount-moved-and-edited-vs-edited/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "예산 100\n가\n나\n다",
+        "mine": "가\n나\n다\n예산 200",
+        "theirs": "예산 300\n가\n나\n다",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "예산 300\n가\n나\n다"}}
+    },
+    {
+      "name": "date-moved-and-edited-vs-edited",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "남김\n마감: 화요일\n세부 확인\n주문 발송",
+        "mine": "남김\n세부 확인\n주문 발송\n마감: 목요일",
+        "theirs": "남김\n마감: 수요일\n세부 확인\n주문 발송"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["남김"]}},
+              {
+                "choice": {
+                  "base": ["마감: 화요일", "세부 확인", "주문 발송"],
+                  "mine": ["세부 확인", "주문 발송", "마감: 목요일"],
+                  "theirs": ["마감: 수요일", "세부 확인", "주문 발송"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "date-moved-and-edited-vs-edited/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "남김\n마감: 화요일\n세부 확인\n주문 발송",
+        "mine": "남김\n세부 확인\n주문 발송\n마감: 목요일",
+        "theirs": "남김\n마감: 수요일\n세부 확인\n주문 발송",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "남김\n세부 확인\n주문 발송\n마감: 목요일"}}
+    },
+    {
+      "name": "date-moved-and-edited-vs-edited/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "남김\n마감: 화요일\n세부 확인\n주문 발송",
+        "mine": "남김\n세부 확인\n주문 발송\n마감: 목요일",
+        "theirs": "남김\n마감: 수요일\n세부 확인\n주문 발송",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "남김\n마감: 수요일\n세부 확인\n주문 발송"}}
+    },
+    {
+      "name": "moved-and-edited-beside-a-choice",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "우유 두 팩 사기\n회의 자료 준비 하기\n견적 요청 메일 보내기",
+        "mine": "우유 두 팩 사기\n견적 요청 메일 보내기\n회의 자료 준비 하기 오후 3시",
+        "theirs": "회의 자료 준비 하기\n우유 두 팩 사기\n견적 요청 메일 보내기"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["우유 두 팩 사기", "회의 자료 준비 하기", "견적 요청 메일 보내기"],
+                  "mine": ["우유 두 팩 사기", "견적 요청 메일 보내기", "회의 자료 준비 하기 오후 3시"],
+                  "theirs": ["회의 자료 준비 하기", "우유 두 팩 사기", "견적 요청 메일 보내기"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "moved-and-edited-beside-a-choice/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "우유 두 팩 사기\n회의 자료 준비 하기\n견적 요청 메일 보내기",
+        "mine": "우유 두 팩 사기\n견적 요청 메일 보내기\n회의 자료 준비 하기 오후 3시",
+        "theirs": "회의 자료 준비 하기\n우유 두 팩 사기\n견적 요청 메일 보내기",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "우유 두 팩 사기\n견적 요청 메일 보내기\n회의 자료 준비 하기 오후 3시"}}
+    },
+    {
+      "name": "moved-and-edited-beside-a-choice/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "우유 두 팩 사기\n회의 자료 준비 하기\n견적 요청 메일 보내기",
+        "mine": "우유 두 팩 사기\n견적 요청 메일 보내기\n회의 자료 준비 하기 오후 3시",
+        "theirs": "회의 자료 준비 하기\n우유 두 팩 사기\n견적 요청 메일 보내기",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "회의 자료 준비 하기\n우유 두 팩 사기\n견적 요청 메일 보내기"}}
+    },
+    {
+      "name": "both-reorder-the-same-lines",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "- 우유\n- 빵\n- 계란", "mine": "- 우유\n- 계란\n- 빵", "theirs": "- 빵\n- 우유\n- 계란"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["- 우유", "- 빵", "- 계란"],
+                  "mine": ["- 우유", "- 계란", "- 빵"],
+                  "theirs": ["- 빵", "- 우유", "- 계란"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-reorder-the-same-lines/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 계란",
+        "mine": "- 우유\n- 계란\n- 빵",
+        "theirs": "- 빵\n- 우유\n- 계란",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 우유\n- 계란\n- 빵"}}
+    },
+    {
+      "name": "both-reorder-the-same-lines/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "- 우유\n- 빵\n- 계란",
+        "mine": "- 우유\n- 계란\n- 빵",
+        "theirs": "- 빵\n- 우유\n- 계란",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 빵\n- 우유\n- 계란"}}
+    },
+    {
+      "name": "both-reorder-and-one-edits",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "줄0 회의 자료를 미리 준비하기\n기한1: 화요일\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한4: 화요일\n예산5 100",
+        "mine": "줄0 회의 자료를 미리 준비하기 나2\n기한1: 화요일\n예산2 100\n기한4: 화요일\n줄3 회의 자료를 미리 준비하기 나3",
+        "theirs": "줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한1: 화요일\n기한4: 화요일\n예산5 100"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["줄0 회의 자료를 미리 준비하기", "기한1: 화요일", "예산2 100", "줄3 회의 자료를 미리 준비하기", "기한4: 화요일", "예산5 100"],
+                  "mine": ["줄0 회의 자료를 미리 준비하기 나2", "기한1: 화요일", "예산2 100", "기한4: 화요일", "줄3 회의 자료를 미리 준비하기 나3"],
+                  "theirs": ["줄0 회의 자료를 미리 준비하기", "예산2 100", "줄3 회의 자료를 미리 준비하기", "기한1: 화요일", "기한4: 화요일", "예산5 100"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-reorder-and-one-edits/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "줄0 회의 자료를 미리 준비하기\n기한1: 화요일\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한4: 화요일\n예산5 100",
+        "mine": "줄0 회의 자료를 미리 준비하기 나2\n기한1: 화요일\n예산2 100\n기한4: 화요일\n줄3 회의 자료를 미리 준비하기 나3",
+        "theirs": "줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한1: 화요일\n기한4: 화요일\n예산5 100",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "줄0 회의 자료를 미리 준비하기 나2\n기한1: 화요일\n예산2 100\n기한4: 화요일\n줄3 회의 자료를 미리 준비하기 나3"}}
+    },
+    {
+      "name": "both-reorder-and-one-edits/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "줄0 회의 자료를 미리 준비하기\n기한1: 화요일\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한4: 화요일\n예산5 100",
+        "mine": "줄0 회의 자료를 미리 준비하기 나2\n기한1: 화요일\n예산2 100\n기한4: 화요일\n줄3 회의 자료를 미리 준비하기 나3",
+        "theirs": "줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한1: 화요일\n기한4: 화요일\n예산5 100",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기\n기한1: 화요일\n기한4: 화요일\n예산5 100"}}
+    },
+    {
+      "name": "both-move-another-line-to-the-front",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "# 메모\n- 우유\n- 빵 2개", "mine": "- 빵 2개\n# 메모\n- 우유", "theirs": "- 우유\n# 메모\n- 빵 2개"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["# 메모", "- 우유", "- 빵 2개"],
+                  "mine": ["- 빵 2개", "# 메모", "- 우유"],
+                  "theirs": ["- 우유", "# 메모", "- 빵 2개"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-move-another-line-to-the-front/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "# 메모\n- 우유\n- 빵 2개",
+        "mine": "- 빵 2개\n# 메모\n- 우유",
+        "theirs": "- 우유\n# 메모\n- 빵 2개",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 빵 2개\n# 메모\n- 우유"}}
+    },
+    {
+      "name": "both-move-another-line-to-the-front/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "# 메모\n- 우유\n- 빵 2개",
+        "mine": "- 빵 2개\n# 메모\n- 우유",
+        "theirs": "- 우유\n# 메모\n- 빵 2개",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 우유\n# 메모\n- 빵 2개"}}
+    },
+    {
+      "name": "both-move-another-line-to-the-front-swapped",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "# 메모\n- 우유\n- 빵 2개", "mine": "- 우유\n# 메모\n- 빵 2개", "theirs": "- 빵 2개\n# 메모\n- 우유"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["# 메모", "- 우유", "- 빵 2개"],
+                  "mine": ["- 우유", "# 메모", "- 빵 2개"],
+                  "theirs": ["- 빵 2개", "# 메모", "- 우유"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-move-another-line-to-the-front-swapped/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "# 메모\n- 우유\n- 빵 2개",
+        "mine": "- 우유\n# 메모\n- 빵 2개",
+        "theirs": "- 빵 2개\n# 메모\n- 우유",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- 우유\n# 메모\n- 빵 2개"}}
+    },
+    {
+      "name": "both-move-another-line-to-the-front-swapped/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "# 메모\n- 우유\n- 빵 2개",
+        "mine": "- 우유\n# 메모\n- 빵 2개",
+        "theirs": "- 빵 2개\n# 메모\n- 우유",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- 빵 2개\n# 메모\n- 우유"}}
+    },
+    {
+      "name": "both-reorder-and-one-replaces-the-first-line",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "줄0 회의 자료를 미리 준비하기\n기한1: 화요일\n예산2 100\n줄3 회의 자료를 미리 준비하기",
+        "mine": "예산2 2003\n기한1: 화요일\n줄3 회의 자료를 미리 준비하기",
+        "theirs": "기한1: 화요일\n줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["줄0 회의 자료를 미리 준비하기", "기한1: 화요일", "예산2 100"],
+                  "mine": ["예산2 2003", "기한1: 화요일"],
+                  "theirs": ["기한1: 화요일", "줄0 회의 자료를 미리 준비하기", "예산2 100"]
+                }
+              },
+              {"agreed": {"lines": ["줄3 회의 자료를 미리 준비하기"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-reorder-and-one-replaces-the-first-line/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "줄0 회의 자료를 미리 준비하기\n기한1: 화요일\n예산2 100\n줄3 회의 자료를 미리 준비하기",
+        "mine": "예산2 2003\n기한1: 화요일\n줄3 회의 자료를 미리 준비하기",
+        "theirs": "기한1: 화요일\n줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "예산2 2003\n기한1: 화요일\n줄3 회의 자료를 미리 준비하기"}}
+    },
+    {
+      "name": "both-reorder-and-one-replaces-the-first-line/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "줄0 회의 자료를 미리 준비하기\n기한1: 화요일\n예산2 100\n줄3 회의 자료를 미리 준비하기",
+        "mine": "예산2 2003\n기한1: 화요일\n줄3 회의 자료를 미리 준비하기",
+        "theirs": "기한1: 화요일\n줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "기한1: 화요일\n줄0 회의 자료를 미리 준비하기\n예산2 100\n줄3 회의 자료를 미리 준비하기"}}
+    },
+    {
+      "name": "both-reorder-different-lines",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "가나\n다라\n마바\n사아\n자차\n카타",
+        "mine": "다라\n가나\n마바\n사아\n자차\n카타",
+        "theirs": "가나\n다라\n마바\n사아\n카타\n자차"
+      },
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "다라", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "", "before": "다라", "change": "deleted", "line": 2, "lines": 0, "origin": "mine"},
+              {"after": "카타", "before": "", "change": "inserted", "line": 4, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "카타", "change": "deleted", "line": 6, "lines": 0, "origin": "theirs"}
+            ],
+            "text": "다라\n가나\n마바\n사아\n카타\n자차"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-reorder-different-lines-beside-a-choice",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "가나\n다라\n마바\n값 1\n사아\n자차\n카타",
+        "mine": "다라\n가나\n마바\n값 2\n사아\n자차\n카타",
+        "theirs": "가나\n다라\n마바\n값 3\n사아\n카타\n자차"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "agreed": {
+                  "lines": ["다라", "가나", "마바"],
+                  "notices": [
+                    {"after": "다라", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+                    {"after": "", "before": "다라", "change": "deleted", "line": 2, "lines": 0, "origin": "mine"}
+                  ]
+                }
+              },
+              {"choice": {"base": ["값 1"], "mine": ["값 2"], "theirs": ["값 3"]}},
+              {
+                "agreed": {
+                  "lines": ["사아", "카타", "자차"],
+                  "notices": [
+                    {"after": "카타", "before": "", "change": "inserted", "line": 1, "lines": 1, "origin": "theirs"},
+                    {"after": "", "before": "카타", "change": "deleted", "line": 3, "lines": 0, "origin": "theirs"}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-reorder-different-lines-beside-a-choice/mine",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "가나\n다라\n마바\n값 1\n사아\n자차\n카타",
+        "mine": "다라\n가나\n마바\n값 2\n사아\n자차\n카타",
+        "theirs": "가나\n다라\n마바\n값 3\n사아\n카타\n자차",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {"after": "다라", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+            {"after": "", "before": "다라", "change": "deleted", "line": 2, "lines": 0, "origin": "mine"},
+            {"after": "카타", "before": "", "change": "inserted", "line": 5, "lines": 1, "origin": "theirs"},
+            {"after": "", "before": "카타", "change": "deleted", "line": 7, "lines": 0, "origin": "theirs"}
+          ],
+          "text": "다라\n가나\n마바\n값 2\n사아\n카타\n자차"
+        }
+      }
+    },
+    {
+      "name": "both-reorder-different-lines-beside-a-choice/theirs",
+      "rows": ["AND-024"],
+      "call": "resolve",
+      "input": {
+        "base": "가나\n다라\n마바\n값 1\n사아\n자차\n카타",
+        "mine": "다라\n가나\n마바\n값 2\n사아\n자차\n카타",
+        "theirs": "가나\n다라\n마바\n값 3\n사아\n카타\n자차",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {
+        "ok": {
+          "notices": [
+            {"after": "다라", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+            {"after": "", "before": "다라", "change": "deleted", "line": 2, "lines": 0, "origin": "mine"},
+            {"after": "카타", "before": "", "change": "inserted", "line": 5, "lines": 1, "origin": "theirs"},
+            {"after": "", "before": "카타", "change": "deleted", "line": 7, "lines": 0, "origin": "theirs"}
+          ],
+          "text": "다라\n가나\n마바\n값 3\n사아\n카타\n자차"
+        }
+      }
+    },
+    {
+      "name": "insert-before-a-line-that-grew",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n나\n다", "mine": "가\n나!\n새\n다", "theirs": "가\n끼움\n나\n다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["가"]}},
+              {"choice": {"base": ["나"], "mine": ["나!", "새"], "theirs": ["끼움", "나"]}},
+              {"agreed": {"lines": ["다"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "insert-after-a-line-that-grew",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n나\n다", "mine": "가\n나!\n새\n다", "theirs": "가\n나\n끼움\n다"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["가"]}},
+              {"choice": {"base": ["나"], "mine": ["나!", "새"], "theirs": ["나", "끼움"]}},
+              {"agreed": {"lines": ["다"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "mixed-line-endings-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나\r\n둘\n셋", "mine": "하나!\r\n둘\n셋", "theirs": "하나\r\n둘\n셋!"},
+      "output": {
+        "ok": {
+          "merged": {
+            "text": "하나!\r\n둘\n셋!",
+            "notices": [
+              {"origin": "mine", "change": "edited", "line": 0, "lines": 1, "before": "하나", "after": "하나!"},
+              {"origin": "theirs", "change": "edited", "line": 2, "lines": 1, "before": "셋", "after": "셋!"}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "all-lines-but-one-deleted-vs-append-with-carriage-returns",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나\r\n둘\r\n셋", "mine": "셋", "theirs": "하나\r\n둘\r\n셋\r\n넷\r\n다섯"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "하나\n둘", "change": "deleted", "line": 0, "lines": 0, "origin": "mine"},
+              {"after": "넷\n다섯", "before": "", "change": "inserted", "line": 1, "lines": 2, "origin": "theirs"}
+            ],
+            "text": "셋\r\n넷\r\n다섯"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-add-an-item-with-carriage-returns",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "- 사과\r\n- 포도", "mine": "- 사과\r\n- 포도\r\n- 우유", "theirs": "- 사과\r\n- 포도\r\n- 계란"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "- 계란", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "- 우유", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "mine"}
+            ],
+            "text": "- 사과\r\n- 포도\r\n- 계란\r\n- 우유"
+          }
+        }
+      }
+    },
+    {
+      "name": "one-line-ending-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나\r\n둘\n셋\n넷", "mine": "하나!\r\n둘\n셋\n넷", "theirs": "하나\r\n둘\r\n셋\n넷"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [{"after": "하나!", "before": "하나", "change": "edited", "line": 0, "lines": 1, "origin": "mine"}],
+            "text": "하나!\r\n둘\r\n셋\n넷"
+          }
+        }
+      }
+    },
+    {
+      "name": "same-edit-with-and-without-a-space-at-the-end",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "첫 줄\n둘째 줄", "mine": "고친 줄\n둘째 줄", "theirs": "고친 줄  \n둘째 줄"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["첫 줄"], "mine": ["고친 줄"], "theirs": ["고친 줄  "]}},
+              {"agreed": {"lines": ["둘째 줄"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-lines-added-with-different-spaces",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "제목\n끝", "mine": "제목\n본문\n끝", "theirs": "제목\n본문  \n끝"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["제목"]}},
+              {"choice": {"base": [], "mine": ["본문"], "theirs": ["본문  "]}},
+              {"agreed": {"lines": ["끝"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-deletion-and-other-edits",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "지울 줄\n남을 줄\n다음", "mine": "남을 줄\n다음", "theirs": "남을 줄\n다음!"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "지울 줄", "change": "deleted", "line": 0, "lines": 0, "origin": "both"},
+              {"after": "다음!", "before": "다음", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "남을 줄\n다음!"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-delete-and-one-adds-spaces",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "제목\n가\n나\n다\n끝", "mine": "제목\n가  \n끝", "theirs": "제목\n다\n끝"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["제목"]}},
+              {"choice": {"base": ["가", "나", "다"], "mine": ["가  "], "theirs": ["다"]}},
+              {"agreed": {"lines": ["끝"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "dates-moved-and-edited-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "12월 16일\n회의\n점심", "mine": "회의\n점심\n4월 7일", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["12월 16일", "회의", "점심"], "mine": ["회의", "점심", "4월 7일"], "theirs": ["회의", "점심"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "field-moved-and-edited-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "담당 부서와 연락처: 인사\n회의\n점심", "mine": "회의\n점심\n담당 부서와 연락처: 영업팀 김 대리 내선 번호", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["담당 부서와 연락처: 인사", "회의", "점심"],
+                  "mine": ["회의", "점심", "담당 부서와 연락처: 영업팀 김 대리 내선 번호"],
+                  "theirs": ["회의", "점심"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "start-of-a-short-line-moved-and-edited-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "마감 화요일\n회의\n점심", "mine": "회의\n점심\n마감 모레 오전", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["마감 화요일", "회의", "점심"], "mine": ["회의", "점심", "마감 모레 오전"], "theirs": ["회의", "점심"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "words-moved-and-edited-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "새 회의 자료를 미리 준비 하기\n회의\n점심", "mine": "회의\n점심\n이번 회의 자료를 미리 준비 하기", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["새 회의 자료를 미리 준비 하기", "회의", "점심"],
+                  "mine": ["회의", "점심", "이번 회의 자료를 미리 준비 하기"],
+                  "theirs": ["회의", "점심"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "long-line-with-the-same-start-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "내일 오전에 거래처 방문 일정을 확인\n회의\n점심", "mine": "회의\n점심\n내일 저녁은 가족과 집에서 먹기로 함", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "",
+                "before": "내일 오전에 거래처 방문 일정을 확인",
+                "change": "deleted",
+                "line": 0,
+                "lines": 0,
+                "origin": "both"
+              },
+              {
+                "after": "내일 저녁은 가족과 집에서 먹기로 함",
+                "before": "",
+                "change": "inserted",
+                "line": 2,
+                "lines": 1,
+                "origin": "mine"
+              }
+            ],
+            "text": "회의\n점심\n내일 저녁은 가족과 집에서 먹기로 함"
+          }
+        }
+      }
+    },
+    {
+      "name": "line-with-few-shared-words-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "오늘 거래처 방문 일정을 미리 확인\n회의\n점심", "mine": "회의\n점심\n내일 병원 방문 예약을 미리 취소", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {
+                "after": "",
+                "before": "오늘 거래처 방문 일정을 미리 확인",
+                "change": "deleted",
+                "line": 0,
+                "lines": 0,
+                "origin": "both"
+              },
+              {
+                "after": "내일 병원 방문 예약을 미리 취소",
+                "before": "",
+                "change": "inserted",
+                "line": 2,
+                "lines": 1,
+                "origin": "mine"
+              }
+            ],
+            "text": "회의\n점심\n내일 병원 방문 예약을 미리 취소"
+          }
+        }
+      }
+    },
+    {
+      "name": "line-with-one-repeated-word-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "둘째 하나\n회의\n점심", "mine": "회의\n점심\n하나 하나", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "둘째 하나", "change": "deleted", "line": 0, "lines": 0, "origin": "both"},
+              {"after": "하나 하나", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "mine"}
+            ],
+            "text": "회의\n점심\n하나 하나"
+          }
+        }
+      }
+    },
+    {
+      "name": "closest-of-two-reordered-lines",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "* 빵\n-\n라\n-\n- [x] 우유", "mine": "* 빵\n-\n-\n- [x] 우유\n라", "theirs": "-\n라\n-\n- 빵"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["* 빵", "-", "라", "-", "- [x] 우유"],
+                  "mine": ["* 빵", "-", "-", "- [x] 우유", "라"],
+                  "theirs": ["-", "라", "-", "- 빵"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-add-items-that-begin-alike",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "* 목록", "mine": "- 우유\n* 목록", "theirs": "- 우유배달\n* 목록"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": [], "mine": ["- 우유"], "theirs": ["- 우유배달"]}},
+              {"agreed": {"lines": ["* 목록"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-add-an-item-and-one-adds-it-twice",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "라\n- 빵", "mine": "- 빵\n라", "theirs": "- 빵\n- 빵\n라"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": [], "mine": ["- 빵"], "theirs": ["- 빵", "- 빵"]}},
+              {
+                "agreed": {
+                  "lines": ["라"],
+                  "notices": [
+                    {"after": "", "before": "- 빵", "change": "deleted", "line": 1, "lines": 0, "origin": "both"}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "composed-letters-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가나\n끝", "mine": "가나\n끝!", "theirs": "가나\n끝"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "가나", "before": "가나", "change": "edited", "line": 0, "lines": 1, "origin": "theirs"},
+              {"after": "끝!", "before": "끝", "change": "edited", "line": 1, "lines": 1, "origin": "mine"}
+            ],
+            "text": "가나\n끝!"
+          }
+        }
+      }
+    },
+    {
+      "name": "decomposed-letters-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가나\n끝", "mine": "가나\n끝!", "theirs": "가나\n끝"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "가나", "before": "가나", "change": "edited", "line": 0, "lines": 1, "origin": "theirs"},
+              {"after": "끝!", "before": "끝", "change": "edited", "line": 1, "lines": 1, "origin": "mine"}
+            ],
+            "text": "가나\n끝!"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-change-the-letters",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가나\n끝", "mine": "가나\n끝", "theirs": "가나\n끝!"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "가나", "before": "가나", "change": "edited", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "끝!", "before": "끝", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "가나\n끝!"
+          }
+        }
+      }
+    },
+    {
+      "name": "same-edit-and-a-moved-line",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "A\nA", "mine": "A 둘 셋\nA", "theirs": "A 둘 셋\n-"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [{"choice": {"base": ["A", "A"], "mine": ["A 둘 셋", "A"], "theirs": ["A 둘 셋", "-"]}}]
+          }
+        }
+      }
+    },
+    {
+      "name": "empty-lines-move-freely",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n\n*", "mine": "\n가", "theirs": "가\n*\n"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "*", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "", "change": "deleted", "line": 3, "lines": 0, "origin": "mine"},
+              {"after": "", "before": "*", "change": "deleted", "line": 3, "lines": 0, "origin": "both"}
+            ],
+            "text": "\n가\n*"
+          }
+        }
+      }
+    },
+    {
+      "name": "a-moved-line-in-two-choices-is-one-choice",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가나 다라\n마바 사아\n*\n자차", "mine": "가나 다라\n마바 사아!\n*\n자차  ", "theirs": "가나 다라\n마바 사아?\n새로\n자차\n*"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["가나 다라"]}},
+              {
+                "choice": {
+                  "base": ["마바 사아", "*", "자차"],
+                  "mine": ["마바 사아!", "*", "자차  "],
+                  "theirs": ["마바 사아?", "새로", "자차", "*"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "two-moves-make-two-choices",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "예산 100\n회의\n점심\n비용 100\n저녁",
+        "mine": "회의\n예산 200\n점심\n저녁\n비용 200",
+        "theirs": "예산 300\n회의\n점심\n비용 300\n저녁"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["예산 100", "회의"], "mine": ["회의", "예산 200"], "theirs": ["예산 300", "회의"]}},
+              {"agreed": {"lines": ["점심"]}},
+              {"choice": {"base": ["비용 100", "저녁"], "mine": ["저녁", "비용 200"], "theirs": ["비용 300", "저녁"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sentences-that-would-be-empty",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "-", "mine": "  ", "theirs": "-  "},
+      "output": {"ok": {"conflicted": {"segments": [{"choice": {"base": ["-"], "mine": ["  "], "theirs": ["-  "]}}]}}}
+    },
+    {
+      "name": "spaces-on-an-empty-line",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "", "mine": "    ", "theirs": "  "},
+      "output": {"ok": {"conflicted": {"segments": [{"choice": {"base": [""], "mine": ["    "], "theirs": ["  "]}}]}}}
+    },
+    {
+      "name": "sentences-without-a-space",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나!둘.", "mine": "셋!둘.", "theirs": "하나!넷."},
+      "output": {
+        "ok": {"conflicted": {"segments": [{"choice": {"base": ["하나!둘."], "mine": ["셋!둘."], "theirs": ["하나!넷."]}}]}}
+      }
+    },
+    {
+      "name": "sentence-with-a-space-vs-edit",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나! 둘.", "mine": "셋! 둘.", "theirs": "하나! 넷."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["하나! 둘."], "combined": "셋! 넷.", "mine": ["셋! 둘."], "theirs": ["하나! 넷."]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "kept-sentences-without-a-space",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나!둘!셋!넷!다섯.", "mine": "여섯!둘!셋!넷!다섯.", "theirs": "하나!둘!셋!넷!일곱."},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["하나!둘!셋!넷!다섯."],
+                  "combined": "여섯!둘!셋!넷!일곱.",
+                  "mine": ["여섯!둘!셋!넷!다섯."],
+                  "theirs": ["하나!둘!셋!넷!일곱."]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sentence-that-starts-with-an-accent",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가! 나.", "mine": "가? 나.", "theirs": "가!́ 나."},
+      "output": {
+        "ok": {"conflicted": {"segments": [{"choice": {"base": ["가! 나."], "mine": ["가? 나."], "theirs": ["가!́ 나."]}}]}}
+      }
+    },
+    {
+      "name": "both-move-a-line-and-one-adds-spaces",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n나", "mine": "나\n가", "theirs": "나\n가  "},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "나", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "both"},
+              {"after": "가  ", "before": "가", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "나", "change": "deleted", "line": 2, "lines": 0, "origin": "both"}
+            ],
+            "text": "나\n가  "
+          }
+        }
+      }
+    },
+    {
+      "name": "a-copied-line-beside-two-orders",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n나\n1. 2", "mine": "나\n가\n1. 2\n1. 2", "theirs": "가\n1. 2\n나  "},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["가", "나", "1. 2"], "mine": ["나", "가", "1. 2"], "theirs": ["가", "1. 2", "나  "]}},
+              {
+                "agreed": {
+                  "lines": ["1. 2"],
+                  "notices": [
+                    {"after": "1. 2", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "both-move-the-first-line-to-the-end-and-disagree-before-it",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n- 나\n예산 1", "mine": "- 나\n새 줄\n예산 1\n가", "theirs": "예산 1\n- 나\n가"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": [], "mine": ["- 나", "새 줄", "예산 1"], "theirs": ["예산 1", "- 나"]}},
+              {
+                "agreed": {
+                  "lines": ["가"],
+                  "notices": [
+                    {"after": "", "before": "- 나\n예산 1", "change": "deleted", "line": 1, "lines": 0, "origin": "both"}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-move-and-an-order-of-one-side",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n- 나\n예산 1\n라마\n- 바사", "mine": "- 나\n예산 1\n가나\n라마\n가", "theirs": "- 나\n예산 1\n- 바사\n라마\n가"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "agreed": {
+                  "lines": ["- 나", "예산 1"],
+                  "notices": [
+                    {"after": "", "before": "가", "change": "deleted", "line": 0, "lines": 0, "origin": "both"}
+                  ]
+                }
+              },
+              {"choice": {"base": ["라마", "- 바사"], "mine": ["가나", "라마", "가"], "theirs": ["- 바사", "라마", "가"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "lines-in-reverse-order-vs-two-in-a-new-order",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "1. 2\n가\n라\n나", "mine": "나\n라\n가\n나", "theirs": "1. 2\n가\n나\n라"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["1. 2", "가", "라", "나"],
+                  "mine": ["나", "라", "가", "나"],
+                  "theirs": ["1. 2", "가", "나", "라"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "line-with-one-repeated-word-before-vs-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "하나 하나\n회의\n점심", "mine": "회의\n점심\n둘째 하나", "theirs": "회의\n점심"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "하나 하나", "change": "deleted", "line": 0, "lines": 0, "origin": "both"},
+              {"after": "둘째 하나", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "mine"}
+            ],
+            "text": "회의\n점심\n둘째 하나"
+          }
+        }
+      }
+    },
+    {
+      "name": "both-change-the-letters-the-other-way",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가나\n끝", "mine": "가나\n끝", "theirs": "가나\n끝!"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "가나", "before": "가나", "change": "edited", "line": 0, "lines": 1, "origin": "theirs"},
+              {"after": "끝!", "before": "끝", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
+            ],
+            "text": "가나\n끝!"
+          }
+        }
+      }
+    }
+  ]
+}

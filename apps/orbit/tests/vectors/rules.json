@@ -1,0 +1,1210 @@
+{
+  "cases": [
+    {
+      "name": "limits/defaults",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {},
+      "output": {"ok": {"events": 21, "budget": 24, "offline_seconds": 86400}}
+    },
+    {
+      "name": "limits/no-offline-period",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": 0},
+      "output": {"ok": {"events": 21, "budget": 24, "offline_seconds": 0}}
+    },
+    {
+      "name": "limits/set",
+      "call": "limits",
+      "input": {"offline_seconds": 86400, "events": 256, "budget": 512},
+      "output": {"ok": {"events": 256, "budget": 512, "offline_seconds": 86400}}
+    },
+    {
+      "name": "limits/above-a-day",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": 86401},
+      "output": {"error": "offline_seconds"}
+    },
+    {
+      "name": "limits/negative",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": -1},
+      "output": {"error": "offline_seconds"}
+    },
+    {
+      "name": "limits/boolean",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": true},
+      "output": {"error": "offline_seconds"}
+    },
+    {
+      "name": "limits/text",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": "60"},
+      "output": {"error": "offline_seconds"}
+    },
+    {
+      "name": "limits/fraction",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": 60.5},
+      "output": {"error": "offline_seconds"}
+    },
+    {
+      "name": "limits/null",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_seconds": null},
+      "output": {"error": "offline_seconds"}
+    },
+    {
+      "name": "limits/unknown-name",
+      "rows": ["LIM-002"],
+      "call": "limits",
+      "input": {"offline_hours": 1},
+      "output": {"error": "offline_hours"}
+    },
+    {"name": "limits/budget-zero", "call": "limits", "input": {"budget": 0}, "output": {"error": "budget"}},
+    {"name": "limits/too-many-events", "call": "limits", "input": {"events": 257}, "output": {"error": "events"}},
+    {
+      "name": "events-per-goal/budget-is-smaller",
+      "rows": ["SWI-013", "AND-035"],
+      "call": "events_per_goal",
+      "input": {"events": 21, "budget": 10, "offline_seconds": 0},
+      "output": 9
+    },
+    {
+      "name": "events-per-goal/events-is-smaller",
+      "rows": ["SWI-013", "AND-035"],
+      "call": "events_per_goal",
+      "input": {"events": 5, "budget": 24, "offline_seconds": 0},
+      "output": 5
+    },
+    {
+      "name": "events-per-goal/one-step-only-reads",
+      "rows": ["SWI-013", "AND-035"],
+      "call": "events_per_goal",
+      "input": {"events": 21, "budget": 1, "offline_seconds": 0},
+      "output": 0
+    },
+    {
+      "name": "events-per-goal/no-events",
+      "rows": ["SWI-013", "AND-035"],
+      "call": "events_per_goal",
+      "input": {"events": 0, "budget": 24, "offline_seconds": 0},
+      "output": 0
+    },
+    {
+      "name": "events-per-goal/above-the-highest-limit",
+      "rows": ["SWI-013", "AND-035"],
+      "call": "events_per_goal",
+      "input": {"events": 900, "budget": 900, "offline_seconds": 0},
+      "output": 256
+    },
+    {
+      "name": "features/all-by-default",
+      "call": "features",
+      "input": {"space": "personal", "layers": []},
+      "output": [
+        "ai",
+        "analyze",
+        "ask",
+        "audit",
+        "consolidate",
+        "external",
+        "extract",
+        "feedback",
+        "goals",
+        "graph",
+        "index",
+        "learn",
+        "local",
+        "memory",
+        "notify",
+        "read",
+        "reason",
+        "recommend",
+        "resolve",
+        "schedule"
+      ]
+    },
+    {
+      "name": "features/a-person-cannot-undo-the-operator",
+      "call": "features",
+      "input": {"space": "personal", "layers": [{"ask": false}, {"ask": true}]},
+      "output": [
+        "ai",
+        "analyze",
+        "audit",
+        "consolidate",
+        "external",
+        "extract",
+        "feedback",
+        "goals",
+        "graph",
+        "index",
+        "learn",
+        "local",
+        "memory",
+        "notify",
+        "read",
+        "reason",
+        "recommend",
+        "resolve",
+        "schedule"
+      ]
+    },
+    {
+      "name": "features/a-person-can-switch-off",
+      "call": "features",
+      "input": {"space": "personal", "layers": [{"ask": true}, {"ask": false}]},
+      "output": [
+        "ai",
+        "analyze",
+        "audit",
+        "consolidate",
+        "external",
+        "extract",
+        "feedback",
+        "goals",
+        "graph",
+        "index",
+        "learn",
+        "local",
+        "memory",
+        "notify",
+        "read",
+        "reason",
+        "recommend",
+        "resolve",
+        "schedule"
+      ]
+    },
+    {
+      "name": "features/a-team-has-no-memory-and-no-external-sources",
+      "call": "features",
+      "input": {"space": "team:t1", "layers": [{"memory": true}]},
+      "output": [
+        "ai",
+        "analyze",
+        "ask",
+        "audit",
+        "consolidate",
+        "extract",
+        "feedback",
+        "goals",
+        "graph",
+        "index",
+        "learn",
+        "local",
+        "notify",
+        "read",
+        "reason",
+        "recommend",
+        "resolve",
+        "schedule"
+      ]
+    },
+    {
+      "name": "features/read-carries-knowledge-and-goals",
+      "call": "features",
+      "input": {"space": "personal", "layers": [{"read": false}]},
+      "output": ["ai", "analyze", "external", "extract", "local", "notify", "schedule"]
+    },
+    {
+      "name": "features/memory-needs-local",
+      "call": "features",
+      "input": {"space": "personal", "layers": [{"local": false}]},
+      "output": [
+        "ai",
+        "analyze",
+        "ask",
+        "audit",
+        "consolidate",
+        "external",
+        "extract",
+        "feedback",
+        "goals",
+        "graph",
+        "index",
+        "learn",
+        "notify",
+        "read",
+        "reason",
+        "recommend",
+        "resolve",
+        "schedule"
+      ]
+    },
+    {
+      "name": "features/learning-needs-feedback",
+      "call": "features",
+      "input": {"space": "personal", "layers": [{"feedback": false}]},
+      "output": [
+        "ai",
+        "analyze",
+        "ask",
+        "audit",
+        "consolidate",
+        "external",
+        "extract",
+        "goals",
+        "graph",
+        "index",
+        "local",
+        "memory",
+        "notify",
+        "read",
+        "reason",
+        "recommend",
+        "resolve",
+        "schedule"
+      ]
+    },
+    {
+      "name": "offline-search/all-needed-features",
+      "rows": ["SWI-017"],
+      "call": "allows_offline_search",
+      "input": ["read", "ask", "graph", "index", "resolve"],
+      "output": true
+    },
+    {
+      "name": "offline-search/without-read",
+      "rows": ["SWI-017"],
+      "call": "allows_offline_search",
+      "input": ["ask", "graph", "index", "resolve"],
+      "output": false
+    },
+    {
+      "name": "offline-search/without-ask",
+      "rows": ["SWI-017"],
+      "call": "allows_offline_search",
+      "input": ["read", "graph", "index", "resolve"],
+      "output": false
+    },
+    {
+      "name": "offline-search/without-graph",
+      "rows": ["SWI-017"],
+      "call": "allows_offline_search",
+      "input": ["read", "ask", "index", "resolve"],
+      "output": false
+    },
+    {
+      "name": "offline-search/without-index",
+      "rows": ["SWI-017"],
+      "call": "allows_offline_search",
+      "input": ["read", "ask", "graph", "resolve"],
+      "output": false
+    },
+    {
+      "name": "offline-search/without-resolve",
+      "rows": ["SWI-017"],
+      "call": "allows_offline_search",
+      "input": ["read", "ask", "graph", "index"],
+      "output": false
+    },
+    {
+      "name": "time/offset",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00+09:00"},
+      "output": {"ok": 1798849800}
+    },
+    {"name": "time/utc", "call": "timestamp", "input": {"text": "2027-01-02T00:30:00Z"}, "output": {"ok": 1798849800}},
+    {
+      "name": "time/offset-wins-over-zone",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00Z", "zone": "Asia/Seoul"},
+      "output": {"ok": 1798882200}
+    },
+    {
+      "name": "time/local",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30", "zone": "Asia/Seoul"},
+      "output": {"ok": 1798849800}
+    },
+    {
+      "name": "time/space-separator",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02 09:30:00", "zone": "Asia/Seoul"},
+      "output": {"ok": 1798849800}
+    },
+    {
+      "name": "time/zero-fraction",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00.000000000000Z"},
+      "output": {"ok": 1798882200}
+    },
+    {
+      "name": "time/fraction",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00.5Z"},
+      "output": {"error": "fraction"}
+    },
+    {
+      "name": "time/fraction-below-a-nanosecond",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00.0000000000001Z"},
+      "output": {"error": "fraction"}
+    },
+    {
+      "name": "time/fraction-of-a-year",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027.0-01-02T09:30"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-a-month",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01.000-02T09:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-an-hour",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09.0:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-a-minute",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30.0Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-an-offset",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+09.0:00"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/empty-fraction",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00.Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/skipped",
+      "call": "timestamp",
+      "input": {"text": "2027-03-14T02:30:00", "zone": "America/New_York"},
+      "output": {"error": "gap"}
+    },
+    {
+      "name": "time/repeated",
+      "call": "timestamp",
+      "input": {"text": "2027-11-07T01:30:00", "zone": "America/New_York"},
+      "output": {"error": {"ambiguous": {"earlier": 1825565400, "later": 1825569000}}}
+    },
+    {
+      "name": "time/repeated-with-offset",
+      "call": "timestamp",
+      "input": {"text": "2027-11-07T01:30:00-05:00", "zone": "America/New_York"},
+      "output": {"ok": 1825569000}
+    },
+    {
+      "name": "time/before-the-skipped-hour",
+      "call": "timestamp",
+      "input": {"text": "2027-03-14T01:59:59", "zone": "America/New_York"},
+      "output": {"ok": 1805007599}
+    },
+    {
+      "name": "time/after-the-skipped-hour",
+      "call": "timestamp",
+      "input": {"text": "2027-03-14T03:00:00", "zone": "America/New_York"},
+      "output": {"ok": 1805007600}
+    },
+    {
+      "name": "time/seoul-skipped-in-1988",
+      "call": "timestamp",
+      "input": {"text": "1988-05-08T02:30:00", "zone": "Asia/Seoul"},
+      "output": {"error": "gap"}
+    },
+    {
+      "name": "time/no-zone",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00"},
+      "output": {"error": "unknown_zone"}
+    },
+    {
+      "name": "time/unknown-zone",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00", "zone": "Asia/Nowhere"},
+      "output": {"error": "unknown_zone"}
+    },
+    {
+      "name": "time/widest-offset",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00+14:00"},
+      "output": {"ok": 1798831800}
+    },
+    {
+      "name": "time/offset-too-wide",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00+14:01"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/offset-with-59-minutes",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:59"},
+      "output": {"ok": 1798860660}
+    },
+    {
+      "name": "time/offset-with-60-minutes",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:60"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/offset-with-59-seconds",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:00:59"},
+      "output": {"ok": 1798864141}
+    },
+    {
+      "name": "time/offset-with-60-seconds",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:00:60"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/no-such-day",
+      "call": "timestamp",
+      "input": {"text": "2027-02-29T09:30:00Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/month-with-a-sign",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-+1-02T09:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/month-with-one-digit",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "02027-1-02T09:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/leap-day",
+      "call": "timestamp",
+      "input": {"text": "2028-02-29T09:30:00Z"},
+      "output": {"ok": 1835429400}
+    },
+    {
+      "name": "time/leap-second",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:60Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/date-only",
+      "call": "timestamp",
+      "input": {"text": "2027-01-02", "zone": "Asia/Seoul"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/words",
+      "call": "timestamp",
+      "input": {"text": "내일 오후 3시", "zone": "Asia/Seoul"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "goal/plain",
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "회의를 정리해 주세요", "max_events": 3},
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/title-120",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": {"$text": [["👩🏽", 60]]}, "query": "회의를 정리해 주세요", "max_events": 3},
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/title-121",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": {"$text": [["👩🏽", 60], ["가", 1]]}, "query": "회의를 정리해 주세요", "max_events": 3},
+      "output": {"error": "title"}
+    },
+    {
+      "name": "goal/query-4096",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": {"$text": [["가", 4096]]}, "max_events": 3},
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/query-4097",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": {"$text": [["가", 4097]]}, "max_events": 3},
+      "output": {"error": "query"}
+    },
+    {
+      "name": "goal/blank-title",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": " 　 ", "query": "회의를 정리해 주세요", "max_events": 3},
+      "output": {"error": "title"}
+    },
+    {
+      "name": "goal/blank-query",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "\n\t ", "max_events": 3},
+      "output": {"error": "query"}
+    },
+    {
+      "name": "goal/line-break-in-title",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "가\n나", "query": "회의를 정리해 주세요", "max_events": 3},
+      "output": {"error": "title"}
+    },
+    {
+      "name": "goal/line-break-in-query",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "가\n\t나", "max_events": 3},
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/control-character-in-query",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "가\u0007", "max_events": 3},
+      "output": {"error": "query"}
+    },
+    {
+      "name": "goal/control-character-in-title",
+      "rows": ["SWI-027", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "가\u0000", "query": "회의를 정리해 주세요", "max_events": 3},
+      "output": {"error": "title"}
+    },
+    {
+      "name": "goal/only-a-prefix-korean",
+      "rows": ["SWI-025", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "계획:", "max_events": 3},
+      "output": {"error": "query"}
+    },
+    {
+      "name": "goal/only-a-prefix-english",
+      "rows": ["SWI-025", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": " Review : \n", "max_events": 3},
+      "output": {"error": "query"}
+    },
+    {
+      "name": "goal/only-a-prefix-research",
+      "rows": ["SWI-025", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "조사:", "max_events": 3},
+      "output": {"error": "query"}
+    },
+    {
+      "name": "goal/prefix-with-content",
+      "rows": ["SWI-025", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "계획: 내일 회의", "max_events": 3},
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/unknown-prefix",
+      "rows": ["SWI-025", "AND-031"],
+      "call": "check_goal",
+      "input": {"title": "주간 계획", "query": "메모:", "max_events": 3},
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/events",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [
+          {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+          {"target": "home", "title": "회의", "start": 1000, "end": 4600},
+          {"target": "work", "title": "점심", "start": 1000, "end": 4600}
+        ],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/equal-events",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [
+          {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+          {"target": "work", "title": "회의", "start": 1000, "end": 4600}
+        ],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "duplicate_event"}
+    },
+    {
+      "name": "goal/equal-through-an-alias",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [
+          {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+          {"target": "업무", "title": "회의", "start": 1000, "end": 4600}
+        ],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "duplicate_event"}
+    },
+    {
+      "name": "goal/too-many-events",
+      "rows": ["SWI-031", "AND-047"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 1,
+        "events": [
+          {"target": "work", "title": "회의", "start": 1000, "end": 4600},
+          {"target": "home", "title": "회의", "start": 1000, "end": 4600}
+        ],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "too_many_events"}
+    },
+    {
+      "name": "goal/removed-calendar",
+      "rows": ["AND-033"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "old", "title": "회의", "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "unknown_target"}
+    },
+    {
+      "name": "goal/ends-before-it-starts",
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": "회의", "start": 10, "end": 10}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "goal/blank-event-title",
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": " ", "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "goal/event-after-year-9999",
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": "회의", "start": 1000, "end": 253402300800}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "goal/largest-event",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2713], ["aa", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/event-too-large",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2713], ["aaa", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "goal/largest-event-with-a-quote",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2713], ["\"", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/event-too-large-with-a-quote",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2713], ["\"a", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "goal/largest-event-with-an-emoji",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2711], ["😀aa", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/event-too-large-with-an-emoji",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2711], ["😀aaa", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "address/host",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example",
+      "output": {"ok": "https://orbit.example/v1/commands"}
+    },
+    {
+      "name": "address/trailing-slash",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": " https://orbit.example/ ",
+      "output": {"ok": "https://orbit.example/v1/commands"}
+    },
+    {
+      "name": "address/port",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example:8443",
+      "output": {"ok": "https://orbit.example:8443/v1/commands"}
+    },
+    {
+      "name": "address/upper-case-scheme",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "HTTPS://orbit.example",
+      "output": {"ok": "https://orbit.example/v1/commands"}
+    },
+    {
+      "name": "address/ipv6",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://[::1]:8443",
+      "output": {"ok": "https://[::1]:8443/v1/commands"}
+    },
+    {
+      "name": "address/ipv6-without-a-port",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://[::1]",
+      "output": {"ok": "https://[::1]/v1/commands"}
+    },
+    {
+      "name": "address/http",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "http://orbit.example",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/no-scheme",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "orbit.example",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/user",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://kim@orbit.example",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/user-and-password",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://kim:pw@orbit.example",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/path",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example/app",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/query",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example?a=1",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/fragment",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example#a",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/port-zero",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example:0",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/port-too-high",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example:65536",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/empty",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/no-host",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "address/backslash",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://orbit.example\\@other.example",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "reply/accepted-goal",
+      "call": "read_reply",
+      "input": {
+        "action": {
+          "action": "submit_goal",
+          "request_id": "00000000000000000000000000000001",
+          "title": "가",
+          "query": "나"
+        },
+        "status": 200,
+        "body": "{\"id\":\"00000000000000000000000000000001\"}"
+      },
+      "output": {"submitted": {"id": "00000000000000000000000000000001"}}
+    },
+    {
+      "name": "reply/denied",
+      "rows": ["SWI-018"],
+      "call": "read_reply",
+      "input": {"action": {"action": "delta", "cursor": null}, "status": 403, "body": "{\"error\":\"denied\"}"},
+      "output": {"failed": {"refused": "denied"}}
+    },
+    {
+      "name": "reply/sign-in-page-of-a-proxy",
+      "call": "read_reply",
+      "input": {"action": {"action": "delta", "cursor": null}, "status": 403, "body": "<html>Forbidden</html>"},
+      "output": {"failed": "unreadable"}
+    },
+    {
+      "name": "reply/sign-in-page-with-success",
+      "call": "read_reply",
+      "input": {"action": {"action": "delta", "cursor": null}, "status": 200, "body": "<html>Sign in</html>"},
+      "output": {"failed": "unreadable"}
+    },
+    {
+      "name": "reply/sign-in-required",
+      "call": "read_reply",
+      "input": {
+        "action": {"action": "delta", "cursor": null},
+        "status": 401,
+        "body": "{\"error\":\"sign_in_required\"}"
+      },
+      "output": {"failed": {"refused": "sign_in_required"}}
+    },
+    {
+      "name": "reply/conflict",
+      "call": "read_reply",
+      "input": {
+        "action": {
+          "action": "submit_goal",
+          "request_id": "00000000000000000000000000000001",
+          "title": "가",
+          "query": "나"
+        },
+        "status": 409,
+        "body": "{\"error\":\"conflict\"}"
+      },
+      "output": {"failed": {"refused": "conflict"}}
+    },
+    {
+      "name": "reply/server-fault",
+      "call": "read_reply",
+      "input": {"action": {"action": "delta", "cursor": null}, "status": 502, "body": "Bad gateway"},
+      "output": {"failed": {"refused": "unavailable"}}
+    },
+    {
+      "name": "reply/unknown-code",
+      "call": "read_reply",
+      "input": {"action": {"action": "delta", "cursor": null}, "status": 400, "body": "{\"error\":\"something_new\"}"},
+      "output": {"failed": "unreadable"}
+    },
+    {
+      "name": "reply/missing-field",
+      "call": "read_reply",
+      "input": {"action": {"action": "delta", "cursor": null}, "status": 200, "body": "{\"cursor\":\"c1\"}"},
+      "output": {"failed": "unreadable"}
+    },
+    {
+      "name": "event/split-surrogate-in-a-draft",
+      "rows": ["AND-030", "AND-031"],
+      "call": "read_event",
+      "input": "{\"edit_draft\":{\"space\":\"personal\",\"shown\":{\"revision\":\"d1\",\"text\":\"\"},\"text\":\"\\ud83d\"}}",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "event/split-surrogate-in-a-goal",
+      "rows": ["AND-030", "AND-031"],
+      "call": "read_event",
+      "input": "{\"queue_goal\":{\"space\":\"personal\",\"title\":\"가\",\"query\":\"\\udc00\"}}",
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "event/whole-surrogate-pair",
+      "rows": ["AND-030", "AND-031"],
+      "call": "read_event",
+      "input": "{\"edit_draft\":{\"space\":\"personal\",\"shown\":{\"revision\":\"d1\",\"text\":\"\"},\"text\":\"\\ud83d\\ude00\"}}",
+      "output": {"ok": {"edit_draft": {"space": "personal", "shown": {"revision": "d1", "text": ""}, "text": "😀"}}}
+    },
+    {"name": "terms/particles", "call": "terms", "input": "회의에서는 예산을 보고", "output": ["회의", "예산", "보고"]},
+    {"name": "terms/short-words-stay", "call": "terms", "input": "나는 물을", "output": ["나는", "물을"]},
+    {
+      "name": "terms/numbers-stay-whole",
+      "call": "terms",
+      "input": "2026-03-14 1,250,000 09:30 v1.2",
+      "output": ["2026-03-14", "1,250,000", "09:30", "v1.2"]
+    },
+    {"name": "terms/case-and-composition", "call": "terms", "input": "CAFÉ café 가", "output": ["café", "가"]},
+    {
+      "name": "terms/at-most-eight",
+      "call": "terms",
+      "input": "a b c d e f g h i",
+      "output": ["a", "b", "c", "d", "e", "f", "g", "h"]
+    },
+    {"name": "terms/punctuation-only", "call": "terms", "input": "?! …", "output": []},
+    {
+      "name": "rank/text-then-similar-vectors",
+      "rows": ["SWI-021", "AND-046"],
+      "call": "rank",
+      "input": {
+        "query": "예산 회의",
+        "documents": [
+          {"id": "similar", "source": "notes", "title": "분기 지출", "text": "비용", "updated": 0, "vector": [0.9, 0.1]},
+          {"id": "opposite", "source": "notes", "title": "휴가", "text": "바다", "updated": 0, "vector": [-1, 0]},
+          {"id": "text", "source": "notes", "title": "예산 회의", "text": "다음 주", "updated": 0, "vector": [1, 0]}
+        ]
+      },
+      "output": ["text", "similar"]
+    },
+    {
+      "name": "rank/the-query-direction-is-the-sum-of-its-terms",
+      "rows": ["SWI-021", "AND-046"],
+      "call": "rank",
+      "input": {
+        "query": "예산 회의",
+        "documents": [
+          {"id": "budget", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": [1, 0]},
+          {"id": "meeting", "source": "notes", "title": "회의", "text": "", "updated": 0, "vector": [0, 1]},
+          {"id": "both", "source": "notes", "title": "개요", "text": "", "updated": 0, "vector": [1, 1]},
+          {"id": "none", "source": "notes", "title": "여행", "text": "", "updated": 0, "vector": [1, -1]}
+        ]
+      },
+      "output": ["both", "budget", "meeting"]
+    },
+    {
+      "name": "rank/title-before-body",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "body", "source": "notes", "title": "메모", "text": "예산", "updated": 0, "vector": []},
+          {"id": "title", "source": "notes", "title": "예산", "text": "메모", "updated": 0, "vector": []}
+        ]
+      },
+      "output": ["title", "body"]
+    },
+    {
+      "name": "rank/newer-first",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "a", "source": "notes", "title": "예산", "text": "", "updated": 1, "vector": []},
+          {"id": "b", "source": "notes", "title": "예산", "text": "", "updated": 2, "vector": []}
+        ]
+      },
+      "output": ["b", "a"]
+    },
+    {
+      "name": "rank/then-by-id",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "b", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": []},
+          {"id": "a", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": []}
+        ]
+      },
+      "output": ["a", "b"]
+    },
+    {
+      "name": "rank/whole-word-before-part",
+      "call": "rank",
+      "input": {
+        "query": "회의",
+        "documents": [
+          {"id": "part", "source": "notes", "title": "회의록", "text": "", "updated": 0, "vector": []},
+          {"id": "whole", "source": "notes", "title": "회의", "text": "", "updated": 0, "vector": []}
+        ]
+      },
+      "output": ["whole", "part"]
+    },
+    {
+      "name": "rank/words-in-the-body",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "a", "source": "notes", "title": "메모", "text": "예산안", "updated": 0, "vector": []},
+          {"id": "b", "source": "notes", "title": "메모", "text": "예산", "updated": 0, "vector": []},
+          {"id": "c", "source": "notes", "title": "메모", "text": "예산안 예산안 예산안", "updated": 0, "vector": []},
+          {"id": "d", "source": "notes", "title": "메모", "text": "예산 예산안", "updated": 0, "vector": []}
+        ]
+      },
+      "output": ["c", "d", "b", "a"]
+    },
+    {
+      "name": "rank/source-name-matches",
+      "call": "rank",
+      "input": {
+        "query": "notes",
+        "documents": [{"id": "a", "source": "notes", "title": "예산", "text": "메모", "updated": 0, "vector": []}]
+      },
+      "output": ["a"]
+    },
+    {
+      "name": "rank/vectors-of-different-sizes",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "text", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": [1, 0]},
+          {"id": "other", "source": "notes", "title": "지출", "text": "", "updated": 0, "vector": [1, 0, 0]}
+        ]
+      },
+      "output": ["text"]
+    },
+    {
+      "name": "rank/the-length-of-a-vector-does-not-count",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "text", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": [1, 0]},
+          {"id": "long", "source": "notes", "title": "메모", "text": "", "updated": 0, "vector": [10, 10]},
+          {"id": "near", "source": "notes", "title": "메모", "text": "", "updated": 0, "vector": [1, 0.5]},
+          {"id": "zero", "source": "notes", "title": "메모", "text": "", "updated": 0, "vector": [0, 0]}
+        ]
+      },
+      "output": ["text", "near", "long"]
+    },
+    {
+      "name": "rank/nothing-to-look-for",
+      "call": "rank",
+      "input": {
+        "query": " ",
+        "documents": [{"id": "a", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": []}]
+      },
+      "output": []
+    }
+  ]
+}
