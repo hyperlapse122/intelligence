@@ -1,0 +1,9 @@
+# Local only. Nothing deploys this Worker.
+name = "platform-contract"
+main = "build/index.js"
+compatibility_date = "2026-12-17"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "platform-contract"
+database_id = "00000000-0000-0000-0000-000000000000"
