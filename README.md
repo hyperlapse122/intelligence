@@ -21,6 +21,67 @@ python3 -m venv /tmp/intelligence-reader-env
 python -m pip install -r apps/orbit/requirements.txt
 ```
 
+## Project skills
+
+[T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md)
+runs the setup action in [t3.json](t3.json) when it creates a worktree.
+T3 skips setup when an agent creates a worktree below Full access. In that
+case, in existing checkouts, or after `git worktree add`, run the same command
+at the repository root. Use Node.js 26 with npm. The first run needs npm registry
+access unless the CLI is cached. External skills also require Git and access
+to GitHub.
+
+```sh
+npx --yes @sentry/dotagents@3.5.0 --project install
+```
+
+Keep `--project` on every [dotagents](https://github.com/getsentry/dotagents)
+command. The default scope is your home directory. Codex reads
+`.agents/skills/`. Claude Code uses the same files through the generated
+`.claude/skills` symlink.
+
+The project includes `intelligence-checks` for local verification,
+`rust-best-practices` for the Rust workspace, `swift-concurrency` for Apple
+clients and `testing-setup` for Android tests. Orbit uses `python-type-safety`
+and `uv-package-manager`. The .NET wrapper uses `csharp-refactoring`,
+`dotnet-breaking-changes` and `msbuild` for its public API and SDK targets.
+
+For interface work, start with `visual-design-foundations` for typography,
+spacing and color, `design-system-patterns` for tokens and themes,
+`accessibility-compliance` for accessible interactions and `improve-animations`
+for motion reviews. Use `mobile-ios-design` and `swiftui-ui-patterns` for
+SwiftUI, and `mobile-android-design` for Jetpack Compose and Material 3.
+Use `create-design-md` to document the existing interface in `DESIGN.md`
+or update it after design changes. Use `brand` for brand voice, visual
+identity, asset guidelines and consistency reviews.
+
+The planned desktop and web clients have guidance for Tauri v2 development,
+IPC, windows and plugin permissions. The React skills cover TanStack Router,
+Start, Table v9 state and DB. Use `tanstack-query` for server state and
+caching, `tanstack-form` for validation and field state, and `tanstack-virtual`
+for large lists. Use `router-query` for Query integration with Router. These entries
+install guidance only. They do not add application dependencies.
+
+The `cloudflare/skills` entry uses `name = "*"` to install every skill at
+the pinned commit. Review additions and removals before changing its `ref`.
+
+- To update the checks, edit [the source](skills/intelligence-checks/SKILL.md)
+  and rerun setup in each existing worktree.
+- To add a local skill, create `skills/NAME/SKILL.md` and declare it in
+  [agents.toml](agents.toml) following the existing entry. Run setup.
+- To add an external skill, copy an external `[[skills]]` entry. Set `name`,
+  `source` (OWNER/REPO) and `ref` (the full reviewed commit SHA). Set `path`
+  when the skill lives outside the standard directories. Explicit entries
+  also work for repositories where `add` selects plugins first.
+- To update an external skill, review the upstream changes, replace `ref`,
+  rerun setup and check `resolved_commit` in `agents.lock`.
+- To remove a declaration, run
+  `npx --yes @sentry/dotagents@3.5.0 --project remove NAME`.
+
+Commit the manifest and local sources together. Git pins the local skill.
+Dotagents regenerates the ignored `agents.lock` in each worktree.
+Leave generated installations out of Git.
+
 ## Agent harness
 
 See [worker handoff](docs/migration-review.md) and [SeaORM migrations](crates/intelligence-database/README.md).
