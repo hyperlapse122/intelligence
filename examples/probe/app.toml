@@ -21,6 +21,7 @@ probe-uniffi = ["probe-notes"]
 probe-wasm = ["probe-notes"]
 probe-bindgen = []
 
+# The job `probe` in the workflow tests the servers and the page, because it needs a harness.
 [jobs.rust]
 runs-on = "ubuntu-24.04"
 rust = true

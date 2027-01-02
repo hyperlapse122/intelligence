@@ -252,6 +252,60 @@ jobs:
       - *isolate
       - run: docker build -f harness/deploy/Dockerfile .
 
+  # The second app with the harness of the same commit, on both hosts. Orbit is in neither copy.
+  probe:
+    runs-on: ubuntu-24.04
+    env:
+      OWNER: examples/probe
+      RUST: "true"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.23.0
+      - run: |
+          cargo fetch --locked
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+      - run: python3 tools/repo-check filter harness "$RUNNER_TEMP/with-harness"
+      - *isolate
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install --locked worker-build@0.10.0
+      - name: Build the harness
+        run: |
+          cd "$RUNNER_TEMP/with-harness"
+          pnpm install --frozen-lockfile
+          cd harness
+          cargo build --locked -p intelligence-native
+          cd cloud
+          pnpm run build
+          pnpm run db:generate
+      - name: Build the servers and the page
+        run: |
+          pnpm install --frozen-lockfile
+          cargo build --locked -p probe-server --examples
+          (cd examples/probe/crates/worker && worker-build --release -- --locked)
+          cd examples/probe/web
+          pnpm run build:node
+          pnpm run build:cloudflare
+          pnpm run typecheck
+      - name: Test them with the harness
+        working-directory: examples/probe/web
+        run: |
+          harness="$RUNNER_TEMP/with-harness/harness"
+          export HARNESS_NATIVE="$harness/target/debug/intelligence-native"
+          export HARNESS_WORKER="$harness/cloud/.cloudflare/output/v1/workers/default/bundle"
+          export HARNESS_MIGRATIONS="$harness/cloud/migrations"
+          export APP_SERVER="$GITHUB_WORKSPACE/target/debug/examples/same_ids"
+          node --test tests/native.test.mjs tests/workers.test.mjs
+
   # Every test that a closed row names must have passed in a report of these jobs.
   ledger:
     needs: [app, harness, platform, worker]

@@ -200,7 +200,8 @@ class SecondAppTests(PlantedTest):
         for free in ("pull_request", "push", "repository", "discover", "ledger"):
             jobs.pop(free, None)
         self.assertEqual(
-            set(jobs), {"app", "harness", "platform", "worker", "native-image"}
+            set(jobs),
+            {"app", "harness", "platform", "worker", "native-image", "probe"},
         )
         for name, job in jobs.items():
             with self.subTest(job=name):
