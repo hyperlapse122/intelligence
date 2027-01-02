@@ -14,7 +14,9 @@ WorkManager requests a refresh every 30 minutes with network access. Android con
 
 See [offline protocol](../../docs/orbit-architecture.md#offline-sync-and-continuity) for recovery and retention rules.
 
-Use **서버에서 질문하기** for an online answer. A failed queue item remains visible while later valid submissions can proceed. The app removes a queued item only on a matching receipt or explicit local removal. After a draft conflict, verify the displayed server text before replacing it.
+Use **서버에서 질문하기** for an online answer. A failed queue item remains visible while later valid submissions can proceed. While access remains active, the app removes a queued item on a matching receipt or explicit local removal. After a draft conflict, verify the displayed server text before replacing it.
+
+When the device learns that goal access has been disabled, it deletes unsent edits and queued goals for the affected workspace. Disabling read access also disables goals. Sync each device before revoking either permission if you need to keep these changes. Restoring permission cannot recover discarded drafts.
 
 ## Live workspace tools
 

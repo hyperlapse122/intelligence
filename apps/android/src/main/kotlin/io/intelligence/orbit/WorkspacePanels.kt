@@ -30,8 +30,14 @@ internal fun LoadOnline(m: OrbitModel, load: () -> Unit) {
 }
 
 @Composable
-internal fun OrbitChat(m: OrbitModel) {
-    var query by rememberSaveable { mutableStateOf("") }
+internal fun OrbitChat(m: OrbitModel, evidence: Pair<String, String?>) {
+    val draft = rememberSaveable { mutableStateOf("") }
+    key(evidence) { ChatResults(m, draft) }
+}
+
+@Composable
+private fun ChatResults(m: OrbitModel, draft: MutableState<String>) {
+    var query by draft
     var history by remember { mutableStateOf<List<ChatTurn>?>(null) }
     var recent by remember { mutableStateOf(emptyList<ChatTurn>()) }
     val load = {
@@ -198,6 +204,7 @@ internal fun ActivityCenter(
                 data.approvals?.let { count ->
                     if (m.team.isEmpty()) {
                         Text("승인 대기 ${count}건")
+                        if (data.pendingIncomplete) Text("일부 출처를 확인할 수 없어 확인된 승인 요청만 표시합니다.")
                         TextButton(openApprovals) { Text("승인 목록 보기") }
                     }
                 }
@@ -258,11 +265,14 @@ internal fun CapturePanel(m: OrbitModel, allowed: Boolean) {
                 if (file != null) {
                     Heading(file.name)
                     TextButton({ description = ""; m.clearCapture() }, enabled = enabled) { Text("선택 취소") }
-                    OutlinedTextField(description, { description = it.take(CAPTURE_DESCRIPTION_LIMIT); m.changedCapture() },
-                        Modifier.fillMaxWidth(), enabled = enabled,
+                    val tooLong = description.trim().exceedsDescriptionLimit()
+                    OutlinedTextField(description, { description = it; m.changedCapture() },
+                        isError = tooLong,
+                        modifier = Modifier.fillMaxWidth(), enabled = enabled,
                         label = { Text(if (file.requiresDescription) "검색용 설명(필수)" else "검색용 설명(선택)") })
+                    if (tooLong) Text("설명을 2,048자 이내로 줄여 주세요.")
                     Button({ m.submitCapture(description) { description = "" } },
-                        enabled = enabled && m.connected && (!file.requiresDescription || description.isNotBlank())) {
+                        enabled = enabled && m.connected && !tooLong && (!file.requiresDescription || description.isNotBlank())) {
                         Text("개인 자료에 저장")
                     }
                     if (!m.connected) Text("파일을 저장하려면 서버에 연결하세요.")
@@ -329,7 +339,7 @@ internal fun AdminPanel(m: OrbitModel) {
             onDismissRequest = { change = null },
             title = { Text(if (include) "팀에 구성원을 추가할까요?" else "팀에서 구성원을 제외할까요?") },
             text = { Text(if (include) "${user.name} 님에게 ${team.name} 팀 접근 권한을 부여합니다."
-                else "${user.name} 님의 ${team.name} 팀 접근 권한을 해제합니다.") },
+                else "${user.name} 님의 ${team.name} 팀 접근 권한을 해제합니다.\n연결된 기기가 변경을 확인하면 이 팀의 미전송 초안과 전송 대기 목록이 삭제됩니다. 다시 추가해도 복구할 수 없습니다.") },
             confirmButton = {
                 TextButton({
                     change = null

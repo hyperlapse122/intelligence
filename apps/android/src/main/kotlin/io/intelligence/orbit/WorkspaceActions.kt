@@ -48,7 +48,7 @@ internal data class GraphPage(
 }
 
 internal data class GoalActivity(val id: String, val state: String, val spent: Double)
-internal data class WorkspaceActivity(val goals: List<GoalActivity>, val approvals: Int?, val notify: Boolean) {
+internal data class WorkspaceActivity(val goals: List<GoalActivity>, val approvals: Int?, val notify: Boolean, val pendingIncomplete: Boolean) {
     companion object {
         fun from(reply: Obj): WorkspaceActivity {
             val goals = reply.getJSONObject("goals")
@@ -59,6 +59,7 @@ internal data class WorkspaceActivity(val goals: List<GoalActivity>, val approva
                 }.toList(),
                 if (reply.isNull("approvals")) null else reply.getInt("approvals"),
                 reply.getBoolean("notify"),
+                reply.optBoolean("pending_incomplete"),
             )
         }
     }
@@ -90,6 +91,8 @@ internal data class Directory(
 internal const val CAPTURE_LIMIT = 640 * 1024
 internal const val CAPTURE_DESCRIPTION_LIMIT = 2048
 
+internal fun String.exceedsDescriptionLimit() = codePointCount(0, length) > CAPTURE_DESCRIPTION_LIMIT
+
 internal class InvalidCapture(val tooLarge: Boolean = false) : IllegalArgumentException()
 
 internal class CaptureFile private constructor(val name: String, val mime: String, private val bytes: ByteArray) {
@@ -98,7 +101,7 @@ internal class CaptureFile private constructor(val name: String, val mime: Strin
 
     fun arguments(requestId: String, description: String): Obj {
         val note = description.trim()
-        require(note.length <= CAPTURE_DESCRIPTION_LIMIT && (!requiresDescription || note.isNotEmpty()))
+        require(!note.exceedsDescriptionLimit() && (!requiresDescription || note.isNotEmpty()))
         return obj("request_id" to requestId, "description" to note, "name" to name, "mime" to mime,
             "data" to Base64.getEncoder().encodeToString(bytes))
     }

@@ -6,6 +6,13 @@ import org.junit.Test
 import java.util.Base64
 
 class WorkspaceActionsTest {
+    @Test fun descriptionCountsUnicodeScalarsWithoutSplittingEmoji() {
+        val note = "🌏".repeat(2048)
+        val file = CaptureFile.sharedText(" ")
+        assertEquals(note, file.arguments("id", note).getString("description"))
+        assertThrows(IllegalArgumentException::class.java) { file.arguments("id", note + "x") }
+    }
+
     @Test fun capturePreservesBytesAndRequestIdWithinTheUploadLimit() {
         val original = ByteArray(CAPTURE_LIMIT) { (it % 251).toByte() }
         val file = CaptureFile.read("voice.m4a", "audio/mp4", original.inputStream())
@@ -56,6 +63,11 @@ class WorkspaceActionsTest {
         val activity = WorkspaceActivity.from(obj("goals" to obj("g" to JSONArray(listOf("running", 2))),
             "approvals" to null, "notify" to true))
         assertNull(activity.approvals)
+        assertFalse(activity.pendingIncomplete)
+        val partial = WorkspaceActivity.from(obj("goals" to Obj(), "approvals" to 0,
+            "notify" to true, "pending_incomplete" to true))
+        assertTrue(partial.pendingIncomplete)
+        assertEquals(0, partial.approvals)
         assertTrue(activity.notify)
         assertEquals(listOf(GoalActivity("g", "running", 2.0)), activity.goals)
         val source = obj("title" to "문서", "source" to "자료함", "text" to "근거")

@@ -58,6 +58,7 @@ internal class Orbit(
         val url = endpoint(address)
         val response = send(url, obj("action" to "pair", "name" to "Android · " + android.os.Build.MODEL, "code" to code.trim()), null)
         root.put("url", url).put("token", response.getString("token")).put("person", response.getString("person"))
+        root.put("device", response.getString("device"))
         save(root)
         schedule(true)
     }
@@ -88,9 +89,15 @@ internal class Orbit(
         }
         vault.save(stored)
     }
+    private class TransportFailure(cause: java.io.IOException) : java.io.IOException(cause)
+
     fun call(root: Obj, team: String, action: String, args: Obj = Obj()): Obj {
         val body = Obj(args.toString()).put("action", action).put("team", if (team.isEmpty()) Obj.NULL else team)
-        return send(root.getString("url"), body, root.getString("token"))
+        return try {
+            send(root.getString("url"), body, root.getString("token"))
+        } catch (error: java.io.IOException) {
+            throw TransportFailure(error)
+        }
     }
 
     fun delta(root: Obj, team: String, scope: Obj) {
@@ -111,6 +118,7 @@ internal class Orbit(
             throw error
         }
         check(reply.getString("person") == root.getString("person"))
+        if (reply.has("device")) root.put("device", reply.getString("device"))
         val teams = reply.list("teams").strings()
         root.put("teams", JSONArray(teams))
         val scopes = root.child("scopes")
@@ -165,19 +173,26 @@ internal class Orbit(
     }
 
     fun refreshPairedScopes(root: Obj) {
+        var retry: Exception? = null
         fun refresh(team: String) {
             try {
                 sync(root, team)
             } catch (e: Rejected) {
                 // A denied personal delta erases the account. A denied write
                 // or team delta leaves other authorized scopes usable.
-                if (!root.has("token") || e.status !in setOf(400, 403, 409)) throw e
+                if (!root.has("token")) throw e
+                if (e.status >= 500) retry = e
+                else if (e.status !in setOf(400, 403, 409)) throw e
+            } catch (error: TransportFailure) {
+                // A transport error is scoped. Local storage errors must still stop the worker.
+                retry = error
             }
         }
         refresh("")
         for (team in root.list("teams").strings()) {
             if (root.child("scopes").has(team)) refresh(team)
         }
+        retry?.let { throw it }
     }
 
     private fun refreshCorpus(root: Obj, team: String, scope: Obj) {
@@ -205,5 +220,5 @@ class Refresh(context: Context, params: WorkerParameters) : CoroutineWorker(cont
         PushSync.scheduleRegistration(applicationContext)
         Result.success()
     } catch (_: java.io.IOException) { Result.retry() }
-      catch (_: Rejected) { Result.success() }
+      catch (e: Rejected) { if (e.status >= 500) Result.retry() else Result.success() }
 }
