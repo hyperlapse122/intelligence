@@ -116,12 +116,20 @@ struct InsightPanel: View {
         }
     }
 
+    @State private var creationKey = UUID().uuidString
+
     private func goal(_ op: String, _ args: Object) {
-        send(op,args) { result in
+        var request = args
+        if op == "create" {
+            request["request_id"] = creationKey
+        } else if op != "get", let revision = selected["revision"], let spent = selected["spent"], let status = selected["status"] {
+            request["expected"] = [revision, spent, status]
+        }
+        send(op,request) { result in
             selected = result
             rows.removeAll { $0["id"] as? String == result["id"] as? String }
             rows.insert(result,at:0)
-            if op == "create" { query = "" }
+            if op == "create" { creationKey = UUID().uuidString; query = "" }
             feedback = ""
         }
     }
@@ -129,8 +137,11 @@ struct InsightPanel: View {
     @ViewBuilder private var research: some View {
         Section("새 조사") {
             TextField("조사할 질문",text:$query,axis:.vertical).lineLimit(2...6)
+                .onChange(of: query) { creationKey = UUID().uuidString }
             Stepper("예산 \(budget)단위",value:$budget,in:1...100)
             Stepper("기간 \(days)일",value:$days,in:1...365)
+                .onChange(of: days) { creationKey = UUID().uuidString }
+                .onChange(of: budget) { creationKey = UUID().uuidString }
             Button("조사 계획 만들기") { goal("create",["query":query,"budget":budget,"horizon_days":days]) }
                 .disabled(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }

@@ -51,6 +51,7 @@ internal fun ResearchPanel(m: OrbitModel) {
     var query by rememberSaveable { mutableStateOf("") }
     var budget by rememberSaveable { mutableStateOf("16") }
     var days by rememberSaveable { mutableStateOf("30") }
+    val creationKey = rememberSaveable(query, budget, days) { requestID() }
     val load = {
         goals = null
         m.online("autonomy", obj("op" to "list"), { it.list("goals").objects() }) { goals = it }
@@ -70,7 +71,7 @@ internal fun ResearchPanel(m: OrbitModel) {
             Field("예산 (1~100단위)", budget, !m.busy, 3) { budget = it }
             Field("기간 (1~365일)", days, !m.busy, 3) { days = it }
             Button({
-                submit(obj("op" to "create", "query" to query.trim(), "budget" to budget.toInt(),
+                submit(obj("op" to "create", "request_id" to creationKey, "query" to query.trim(), "budget" to budget.toInt(),
                     "horizon_days" to days.toInt())) { query = "" }
             }, enabled = !m.busy && query.isNotBlank() && budget.toIntOrNull() in 1..100 &&
                 days.toIntOrNull() in 1..365) { Text("조사 추가") }
@@ -81,7 +82,8 @@ internal fun ResearchPanel(m: OrbitModel) {
             val id = goal.getString("id")
             val state = goal.getString("status")
             var note by rememberSaveable { mutableStateOf("") }
-            fun change(op: String) = submit(obj("op" to op, "id" to id))
+            val expected = org.json.JSONArray().put(goal.getInt("revision")).put(goal.getInt("spent")).put(state)
+            fun change(op: String) = submit(obj("op" to op, "id" to id, "expected" to expected))
             Heading(goal.getString("query"))
             Text("${goalState(state)} · 예산 ${goal.getInt("spent")}/${goal.getInt("budget")}단위 사용")
             if (goal.optBoolean("stale")) Text("근거 자료가 바뀌었습니다. 계획을 다시 세워 주세요.")
@@ -111,7 +113,7 @@ internal fun ResearchPanel(m: OrbitModel) {
                 if ("feedback" in m.scope.list("features").strings()) {
                     Field("계획에 반영할 의견", note, !m.busy, 512) { note = it }
                     TextButton({
-                        submit(obj("op" to "feedback", "id" to id, "text" to note.trim())) { note = "" }
+                        submit(obj("op" to "feedback", "id" to id, "expected" to expected, "text" to note.trim())) { note = "" }
                     }, enabled = !m.busy && note.isNotBlank()) { Text("의견 반영해 다시 세우기") }
                 }
             }

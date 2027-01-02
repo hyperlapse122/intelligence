@@ -9,6 +9,7 @@ import life_ai
 import life_policy
 import life_store
 from advanced import REQUIRED
+from life import digest, identifier
 
 ACTIVE = {"ready", "running", "paused"}
 LEASE = 300
@@ -208,6 +209,24 @@ def dispatch(app, team, body):
         plans = state.setdefault("autonomy", {}).setdefault(scope, {})
         now = int(time.time())
         if op == "create":
+            request_id = (
+                identifier(body["request_id"]) if "request_id" in body else uuid4().hex
+            )
+            key = digest([scope, request_id])[:32]
+            query = _text(body["query"])
+            budget = _number(body.get("budget", 16), 100)
+            horizon = _number(body.get("horizon_days", 30), 365)
+            if key in plans:
+                prior = plans[key]
+                if (query, budget, horizon) != (
+                    prior["query"],
+                    prior["budget"],
+                    prior.get("horizon_days"),
+                ):
+                    raise FileExistsError("Research request changed")
+                op = "get"
+                body = {"id": key}
+        if op == "create":
             if len(plans) >= 64:
                 for saved in plans.values():
                     _recover(saved, now)
@@ -222,13 +241,13 @@ def dispatch(app, team, body):
                 if retired is None:
                     raise ValueError("Goal storage full")
                 del plans[retired]
-            key = uuid4().hex
             goal = plans[key] = {
                 "id": key,
-                "query": _text(body["query"]),
-                "budget": _number(body.get("budget", 16), 100),
+                "query": query,
+                "budget": budget,
+                "horizon_days": horizon,
                 "spent": 0,
-                "deadline": now + 86400 * _number(body.get("horizon_days", 30), 365),
+                "deadline": now + 86400 * horizon,
                 "feedback": [],
                 "revision": 0,
             }
@@ -243,6 +262,12 @@ def dispatch(app, team, body):
             goal = plans[key]
             _recover(goal, now)
             status = goal["status"]
+            if "expected" in body and body["expected"] != [
+                goal["revision"],
+                goal["spent"],
+                status,
+            ]:
+                raise FileExistsError("Research plan changed")
             if op == "cancel":
                 goal.update(
                     status="cancelled", recommendations=[], steps=[], feedback=[]

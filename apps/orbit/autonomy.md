@@ -47,3 +47,11 @@ lease prevents late results from overwriting a newer plan. The host checks
 evidence again before returning results. When evidence changes, the goal
 stays visible with `stale: true` and its steps and recommendations are
 withheld. Replan to refresh stale evidence.
+
+New clients keep one `request_id` per creation attempt until the server
+acknowledges it. Repeating that ID and inputs in the same scope retrieves
+the original plan while it is retained. Different inputs conflict. Separate
+IDs allow intentionally identical research. A client acting on an existing
+goal sends `expected: [revision, spent, status]`. A stale command returns
+409 before reserving more budget. Reload the goal before another action.
+Older callers without these fields retain the original invocation semantics.

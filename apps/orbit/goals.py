@@ -530,6 +530,8 @@ def run(app, goal_id, *, _scheduled=False):
     """Attempt a goal now. Fresh read results are returned only upon completion."""
     team = _team(app, _identifier(goal_id))
     app.guard("goals", team)
+    if _scheduled:
+        app.guard("schedule", team)
     policy = limits.get(app.config)
     token = uuid4().hex
     with _edit(app, team) as state:
