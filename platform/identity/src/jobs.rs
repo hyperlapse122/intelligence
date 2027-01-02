@@ -2,7 +2,11 @@
 //!
 //! A system task gets its rights from a claimed job row. A queue message carries none: it may only
 //! tell a host to look for due jobs.
-use crate::{Access, Error, Sealed, Store, access::Principal};
+use crate::{
+    Access, Error, Sealed, Store,
+    access::Principal,
+    tables::{PERSON, POLICY, TEAM},
+};
 use platform_store::{
     Column, Feature, Guard, Index, Key, Keyed, Kind, Plan, Row, Select, Space, StoreError, Table,
     Value, staged::Collection,
@@ -89,6 +93,51 @@ impl Job {
             job: self.lease.clone(),
         };
         Access::new(db, who, self.space.clone(), feature)
+    }
+
+    /// Opens the source that this job refreshes, for the person or team that owns the space. The
+    /// row of `connector` whose id is the id of this job is the grant to read the provider. It stops
+    /// when the owner, the feature or the connector changes, and does not depend on who added it.
+    pub async fn open_source<'a>(
+        &self,
+        db: &'a dyn Store,
+        connector: &'static Table,
+        feature: Feature,
+    ) -> Result<Access<'a>, Error> {
+        if !self.task.tables.iter().any(|t| std::ptr::eq(*t, connector)) {
+            return Err(Error::Forbidden("table"));
+        }
+        let id = self.space.as_str();
+        let keys = [
+            Key::new(&PERSON, &self.space, [id]),
+            Key::new(&TEAM, &self.space, [id]),
+            Key::new(&POLICY, &self.space, [feature.0]),
+            Key::new(connector, &self.space, [self.id.as_str()]),
+        ];
+        let selects = keys.iter().map(|key| Keyed::one(key.clone()).into());
+        let rows = db.read(selects.collect()).await?;
+        let mut guards = Vec::new();
+        for (key, rows) in keys.into_iter().zip(&rows) {
+            let Some(row) = rows.first() else { continue };
+            let on = match key.table.name {
+                "person" => row.int("active")? == 1,
+                "policy" => row.int("allowed")? == 1,
+                _ => true,
+            };
+            if on {
+                guards.push(Guard::Version(key, row.version()?));
+            }
+        }
+        // One owner, the feature and the connector.
+        if guards.len() != 3 {
+            return Err(Error::Forbidden("source"));
+        }
+        let who = Principal::Source {
+            task: self.task,
+            job: self.lease.clone(),
+            guards,
+        };
+        Ok(Access::new(db, who, self.space.clone(), feature))
     }
 }
 

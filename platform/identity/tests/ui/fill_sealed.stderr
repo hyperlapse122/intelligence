@@ -6,7 +6,7 @@ error: cannot construct `Sealed` with struct literal syntax due to private field
   |                                |
   |                                private field
   |
-  = note: ...and other private field `step` that was not provided
+  = note: ...and other private fields `audit` and `step` that were not provided
 help: you might have meant to use the `new` associated function
   |
 5 -     let _ = db.commit(Sealed { access: Vec::new(), plan }).await;

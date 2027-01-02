@@ -1,9 +1,10 @@
-use crate::{Rows, Sealed, Store, jobs::Task};
+use crate::{Entry, History, Id, Rows, Sealed, Store, audit::Ledger, jobs::Task};
 use platform_store::{
     Column, Feature, Guard, Key, Keyed, Kind, Op, Plan, Row, RowRule, Select, Space, StoreError,
     Table, Value,
     staged::{self, Collection, SetMove, What},
 };
+use platform_vault::VaultError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -18,7 +19,28 @@ pub enum Error {
     RequestReused,
     /// The source of randomness failed. Nothing was written.
     Random,
+    /// There is no valid proof of who asks. A new sign-in may help. The reason is for the log of
+    /// the host and holds nothing from the request.
+    SignIn(&'static str),
+    /// Too many attempts or requests in this minute.
+    Limited,
+    /// The issuer did not answer, or not as expected.
+    Issuer(&'static str),
+    /// The audit chain was changed from outside.
+    Tampered,
+    /// The deployment is not set up correctly.
+    Settings(&'static str),
+    /// A stored value does not open with the deployment keys.
+    Vault(VaultError),
     Store(StoreError),
+}
+impl From<VaultError> for Error {
+    fn from(error: VaultError) -> Self {
+        match error {
+            VaultError::Random => Self::Random,
+            other => Self::Vault(other),
+        }
+    }
 }
 impl From<StoreError> for Error {
     fn from(error: StoreError) -> Self {
@@ -36,6 +58,12 @@ impl std::fmt::Display for Error {
             Self::Incomplete => f.write_str("the stored item is not complete"),
             Self::RequestReused => f.write_str("the request id belongs to another request"),
             Self::Random => f.write_str("no randomness available"),
+            Self::SignIn(why) => write!(f, "sign in again: {why}"),
+            Self::Limited => f.write_str("too many attempts, wait a minute"),
+            Self::Issuer(what) => write!(f, "the issuer did not answer as expected: {what}"),
+            Self::Tampered => f.write_str("the audit chain was changed"),
+            Self::Settings(why) => write!(f, "wrong settings: {why}"),
+            Self::Vault(error) => error.fmt(f),
             Self::Store(error) => error.fmt(f),
         }
     }
@@ -63,9 +91,14 @@ static RECEIPTS: Table = RECEIPT;
 #[derive(Clone, Debug)]
 pub enum Intent {
     /// A request with an id from its sender and a digest of its content. It takes effect once, and
-    /// a repetition returns the receipt.
-    Request { id: String, digest: String },
-    /// A step that its own guards make safe to repeat.
+    /// a repetition returns the receipt. `action` names it in the audit of a person.
+    Request {
+        id: String,
+        digest: String,
+        action: &'static str,
+    },
+    /// A step that its own guards make safe to repeat. Not for a person, whose every commit has a
+    /// receipt and an audit entry.
     Step,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +108,20 @@ pub struct Receipt {
 }
 
 /// Who acts, with what this principal adds to each commit.
-pub(crate) enum Principal {
+pub(crate) enum Principal<'a> {
+    /// Someone who signed in, with the guards for person, membership, policy and credential.
+    Person {
+        id: Id,
+        guards: Vec<Guard>,
+        app: &'static Task,
+        ledger: Ledger<'a>,
+    },
+    /// A job that refreshes one source, with the guards for the owner and the connector.
+    Source {
+        task: &'static Task,
+        job: Guard,
+        guards: Vec<Guard>,
+    },
     /// A task of the system, opened from its claimed job row.
     System { task: &'static Task, job: Guard },
 }
@@ -83,12 +129,17 @@ pub(crate) enum Principal {
 /// One principal in one space with one feature.
 pub struct Access<'a> {
     db: &'a dyn Store,
-    who: Principal,
+    who: Principal<'a>,
     space: Space,
     feature: Feature,
 }
 impl<'a> Access<'a> {
-    pub(crate) fn new(db: &'a dyn Store, who: Principal, space: Space, feature: Feature) -> Self {
+    pub(crate) fn new(
+        db: &'a dyn Store,
+        who: Principal<'a>,
+        space: Space,
+        feature: Feature,
+    ) -> Self {
         Self {
             db,
             who,
@@ -101,14 +152,34 @@ impl<'a> Access<'a> {
     }
     fn actor(&self) -> String {
         match &self.who {
+            Principal::Person { id, .. } => format!("person:{}", id.as_str()),
+            Principal::Source { task, .. } => format!("source:{}", task.name),
             Principal::System { task, .. } => format!("system:{}", task.name),
+        }
+    }
+    /// What this principal may touch.
+    fn rights(&self) -> &'static Task {
+        match &self.who {
+            Principal::Person { app, .. } => app,
+            Principal::Source { task, .. } | Principal::System { task, .. } => task,
+        }
+    }
+    /// The lease of the job, which a person does not have.
+    fn job(&self) -> Option<&Guard> {
+        match &self.who {
+            Principal::Person { .. } => None,
+            Principal::Source { job, .. } | Principal::System { job, .. } => Some(job),
         }
     }
     /// Checked inside each commit, so a right that ends after the read stops the write.
     fn guards(&self) -> Vec<Guard> {
-        match &self.who {
-            Principal::System { job, .. } => vec![job.clone()],
-        }
+        let more = match &self.who {
+            Principal::Person { guards, .. } | Principal::Source { guards, .. } => {
+                guards.as_slice()
+            }
+            Principal::System { .. } => &[],
+        };
+        self.job().into_iter().chain(more).cloned().collect()
     }
 
     fn check_space(&self, space: &Space) -> Result<(), Error> {
@@ -131,7 +202,7 @@ impl<'a> Access<'a> {
     fn check(&self, table: &Table, space: &Space, write: bool) -> Result<(), Error> {
         self.check_space(space)?;
         self.check_feature(table, write)?;
-        let Principal::System { task, .. } = &self.who;
+        let task = self.rights();
         let mut heads = task.collections.iter().flat_map(|c| [c.head, c.stage]);
         let registered = task.tables.iter().any(|t| std::ptr::eq(*t, table))
             || !write && heads.any(|t| std::ptr::eq(t, table));
@@ -142,9 +213,19 @@ impl<'a> Access<'a> {
         }
     }
     /// A table with access lists is never read without naming the person.
-    fn check_reader(table: &Table, reader: Option<&str>) -> Result<(), Error> {
-        match table.rule {
-            RowRule::Readers { .. } if reader.is_none() => Err(Error::Forbidden("reader")),
+    fn check_reader(&self, table: &Table, reader: Option<&str>) -> Result<(), Error> {
+        match (&table.rule, reader) {
+            (RowRule::Readers { .. }, None) => Err(Error::Forbidden("reader")),
+            (_, Some(reader)) => self.check_self(reader),
+            (_, None) => Ok(()),
+        }
+    }
+    /// A person reads as nobody else, whatever the caller asks for.
+    fn check_self(&self, reader: &str) -> Result<(), Error> {
+        match &self.who {
+            Principal::Person { id, .. } if id.as_str() != reader => {
+                Err(Error::Forbidden("reader"))
+            }
             _ => Ok(()),
         }
     }
@@ -160,8 +241,12 @@ impl<'a> Access<'a> {
         for table in [c.head, c.stage, c.item, c.chunk] {
             self.check_feature(table, write)?;
         }
-        let Principal::System { task, .. } = &self.who;
-        if task.collections.iter().any(|t| std::ptr::eq(*t, c)) {
+        if self
+            .rights()
+            .collections
+            .iter()
+            .any(|t| std::ptr::eq(*t, c))
+        {
             Ok(())
         } else {
             Err(Error::Forbidden("table"))
@@ -182,6 +267,9 @@ impl<'a> Access<'a> {
             let key = guard.key();
             self.check(key.table, &key.space, false)?;
             Self::check_listed(plan, key)?;
+            if let Guard::Reader(_, person) = guard {
+                self.check_self(person)?;
+            }
         }
         Ok(())
     }
@@ -189,7 +277,9 @@ impl<'a> Access<'a> {
         self.check_guards(plan)?;
         for op in &plan.ops {
             match op {
-                Op::Insert(key, _) => self.check(key.table, &key.space, true)?,
+                Op::Insert(key, _) | Op::Count { key, .. } => {
+                    self.check(key.table, &key.space, true)?
+                }
                 Op::Update(key, ..) | Op::Delete(key, _) => {
                     self.check(key.table, &key.space, true)?;
                     Self::check_listed(plan, key)?;
@@ -203,7 +293,7 @@ impl<'a> Access<'a> {
     pub async fn read(&self, selects: Vec<Keyed>) -> Result<Rows, Error> {
         for select in &selects {
             self.check(select.key.table, &select.key.space, false)?;
-            Self::check_reader(select.key.table, select.reader.as_deref())?;
+            self.check_reader(select.key.table, select.reader.as_deref())?;
         }
         let selects = selects.into_iter().map(Select::from).collect();
         Ok(self.db.read(selects).await?)
@@ -224,7 +314,7 @@ impl<'a> Access<'a> {
             return Ok(rows.pop().unwrap_or_default());
         };
         self.check_collection(c, &query.space, false)?;
-        Self::check_reader(c.item, query.reader.as_deref())?;
+        self.check_reader(c.item, query.reader.as_deref())?;
         let head =
             Keyed::one(c.head_key(&query.space, &query.source)).only(&["generation", "floor"]);
         let chunks = match query.what {
@@ -266,10 +356,14 @@ impl<'a> Access<'a> {
         Ok(self.db.commit(sealed).await?)
     }
 
-    /// Commits `plan` together with the guards of this principal and the receipt.
+    /// Commits `plan` together with the guards of this principal, the receipt and, for a person, the
+    /// audit entry.
     pub async fn commit(&self, mut plan: Plan, intent: Intent) -> Result<Receipt, Error> {
         self.check_plan(&plan)?;
-        let Intent::Request { id, digest } = intent else {
+        let Intent::Request { id, digest, action } = intent else {
+            if let Principal::Person { .. } = self.who {
+                return Err(Error::Forbidden("a commit without a request"));
+            }
             self.db.commit(Sealed::new(self.guards(), plan)).await?;
             return Ok(Receipt { replayed: false });
         };
@@ -278,10 +372,11 @@ impl<'a> Access<'a> {
             .set("digest", digest.as_str())
             .set("at", Value::InSeconds(0));
         plan.ops.push(Op::Insert(key.clone(), row));
-        let error = match self.db.commit(Sealed::new(self.guards(), plan)).await {
+        let error = match self.commit_audited(plan, action).await {
             Ok(()) => return Ok(Receipt { replayed: false }),
-            Err(error @ (StoreError::Conflict(_) | StoreError::Unknown)) => error,
-            Err(error) => return Err(error.into()),
+            Err(Error::Forbidden("access")) => StoreError::Conflict("access"),
+            Err(Error::Store(error @ (StoreError::Conflict(_) | StoreError::Unknown))) => error,
+            Err(error) => return Err(error),
         };
         // The earlier delivery moved the versions, so its repetition may fail on any guard.
         let rows = match self.db.read(vec![Keyed::one(key).into()]).await {
@@ -294,24 +389,59 @@ impl<'a> Access<'a> {
             Some(_) => Err(Error::RequestReused),
         }
     }
+    /// Commits of one space take turns at the end of its audit chain. Who comes second writes its
+    /// entry again behind the new end, with the same plan.
+    async fn commit_audited(&self, plan: Plan, action: &str) -> Result<(), Error> {
+        let Principal::Person { ledger, .. } = &self.who else {
+            return Ok(self.db.commit(Sealed::new(self.guards(), plan)).await?);
+        };
+        loop {
+            let entry = Entry {
+                sequence: 0,
+                at: ledger.now,
+                actor: self.actor(),
+                feature: self.feature.0.into(),
+                action: action.into(),
+            };
+            let audit = ledger.append(self.db, &self.space, entry).await?;
+            let sealed = Sealed::new(self.guards(), plan.clone()).with_audit(audit);
+            match self.db.commit(sealed).await {
+                Err(StoreError::Conflict("audit")) => {}
+                other => return Ok(other?),
+            }
+        }
+    }
+    /// What people did in this space with the feature of this access, from the `limit` entries
+    /// after number `after`.
+    pub async fn audit(&self, after: i64, limit: u32) -> Result<History, Error> {
+        match &self.who {
+            Principal::Person { ledger, .. } => {
+                let feature = self.feature.0;
+                ledger
+                    .read(self.db, &self.space, feature, after, limit)
+                    .await
+            }
+            _ => Err(Error::Forbidden("audit")),
+        }
+    }
 
     /// Commits the last step of a job and releases the job in the same commit. With `again` it is
     /// due in that many seconds, without it the job is gone.
     pub async fn finish(self, mut plan: Plan, again: Option<u32>) -> Result<(), Error> {
         self.check_plan(&plan)?;
-        let Principal::System { job, .. } = &self.who;
-        if let Guard::Lease { key, fence, .. } = job {
-            plan.ops.push(match again {
-                Some(seconds) => Op::Update(
-                    key.clone(),
-                    *fence,
-                    Row::new()
-                        .set("due_at", Value::InSeconds(seconds))
-                        .set("lease_until", Value::InSeconds(0)),
-                ),
-                None => Op::Delete(key.clone(), *fence),
-            });
-        }
+        let Some(Guard::Lease { key, fence, .. }) = self.job() else {
+            return Err(Error::Forbidden("job"));
+        };
+        plan.ops.push(match again {
+            Some(seconds) => Op::Update(
+                key.clone(),
+                *fence,
+                Row::new()
+                    .set("due_at", Value::InSeconds(seconds))
+                    .set("lease_until", Value::InSeconds(0)),
+            ),
+            None => Op::Delete(key.clone(), *fence),
+        });
         Ok(self.db.commit(Sealed::new(self.guards(), plan)).await?)
     }
 }
