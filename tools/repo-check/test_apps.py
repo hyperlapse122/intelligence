@@ -197,7 +197,7 @@ class SecondAppTests(PlantedTest):
     def test_every_build_job_is_isolated_before_it_builds(self):
         text = (self.root / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  \S|\Z)", text))
-        for free in ("pull_request", "push", "repository", "discover"):
+        for free in ("pull_request", "push", "repository", "discover", "ledger"):
             jobs.pop(free, None)
         self.assertEqual(set(jobs), {"app", "harness", "worker", "native-image"})
         for name, job in jobs.items():

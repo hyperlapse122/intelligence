@@ -231,8 +231,7 @@ impl Host {
         let person = self
             .directory
             .authenticate(authorization)
-            .ok_or(Error::Unauthorized)?
-            .id();
+            .ok_or(Error::Unauthorized)?;
         let namespace = match scope {
             Scope::Personal => format!("person:{person}"),
             Scope::Team(team) if valid_id(team) => format!("team:{team}"),

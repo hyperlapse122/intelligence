@@ -1,7 +1,8 @@
 # Intelligence database
 
 Start with an empty database or schema. The [initial SeaORM migration](src/migration/m20270101_000001_baseline.rs)
-defines one version for all targets. It does not import previous ledgers,
+is the first version of all targets. The [registry of apps](src/migration/m20270102_000001_apps.rs) follows for the
+run service and the Worker. The baseline does not import previous ledgers,
 alter old tables or delete data. Use a new database name for a fresh start.
 Retain old databases separately if you need to recover their contents.
 
@@ -9,8 +10,8 @@ Retain old databases separately if you need to recover their contents.
 | --- | --- | --- |
 | `sqlite` | Local store constructors call `sqlite` | All local stores in each file, including shared work tables. SeaORM records the version in `seaql_migrations`. |
 | `postgres` | `jobs` | Work tables and conversation ownership in a dedicated tenant database with search path `agent_jobs`. |
-| `postgres` | `native` | Runs, pgvector memory and artifacts in the service schema. Each PostgreSQL schema has its own `seaql_migrations`. |
-| `d1` | `d1::Store::connect` | Runs and memory in the STATE binding. Cloudflare records applied batches in `d1_migrations`. |
+| `postgres` | `native` | Runs, pgvector memory, artifacts and the registry of apps in the service schema. Each PostgreSQL schema has its own `seaql_migrations`. |
+| `d1` | `d1::connect` | Runs, memory and the registry of apps in the STATE binding. Cloudflare records applied batches in `d1_migrations`. |
 
 ## Entity and migration workflow
 
@@ -33,16 +34,16 @@ a backup. There is no destructive down migration.
 
 The [Worker adapter](src/d1/proxy.rs) implements SeaORM's ProxyDatabaseTrait.
 Build the Worker with the d1 feature alone to keep SQLx and the migration
-runner out of Wasm. The [store](src/d1/mod.rs) binds a tenant on connection.
+runner out of Wasm. The [store](src/d1/mod.rs) binds one space.
 It uses composite keys for reads and conditional single-statement writes
 for lease claims and revision changes. It requires no interactive transaction.
 
 Run `pnpm run db:generate` in harness/cloud. The host tool renders the D1
-branch's SeaORM table definitions into an ignored Cloudflare migration file.
-Apply it as described in the [Worker guide](../../cloud/README.md).
+tables of each version into an ignored, numbered Cloudflare migration file.
+Apply them as described in the [Worker guide](../../cloud/README.md).
 No DDL runs on incoming requests. The baseline uses frozen SeaQuery identifiers
 so model edits cannot rewrite it. Append a new numbered migration for schema
-changes. Generation accepts an identical batch and refuses conflicting files
+changes. Generation accepts identical files and refuses conflicting files
 or unexpected SQL in the staging directory. Inspect and move those files to a
 separate directory before regenerating.
 
@@ -56,8 +57,8 @@ to exercise the Wasm proxy through Miniflare.
 
 ## Repository boundaries
 
-The native service and Worker construct their stores from an authenticated
-`Space`. Callers pass an operation ID or object key to the store and cannot
+The native service and Worker construct their stores from an `Access`, which
+only the [registry](src/access.rs) can give out for a signed request. Callers pass an operation ID or object key to the store and cannot
 override its tenant per query. D1 retrieves current memory text by matching
 the ranked vector IDs inside the caller's space. A failed index write is
 retried once with the same ID if the value is still current. Each D1 write

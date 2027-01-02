@@ -9,9 +9,11 @@ pub use native::*;
 #[cfg(feature = "d1")]
 pub mod d1;
 #[cfg(all(feature = "d1", feature = "sqlite"))]
-pub use migration::d1_migration;
+pub use migration::d1_migrations;
 pub use sea_orm as orm;
-#[cfg(any(feature = "d1", feature = "postgres"))]
+#[cfg(feature = "access")]
+pub mod access;
+#[cfg(feature = "access")]
 pub mod inbox;
 #[cfg(feature = "postgres")]
 pub mod job_store;

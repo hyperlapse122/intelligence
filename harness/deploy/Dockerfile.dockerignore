@@ -2,6 +2,10 @@
 !rust-toolchain.toml
 !harness/Cargo.toml
 !harness/Cargo.lock
+!harness/client
+!harness/client/**
+!harness/protocol
+!harness/protocol/**
 !harness/crates
 !harness/crates/**
 **/target

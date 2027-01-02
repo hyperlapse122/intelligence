@@ -2,27 +2,32 @@ mod artifacts;
 mod tools;
 mod trace;
 
-use std::{env, time::Duration};
+use std::{
+    env,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use intelligence_core::routing::Catalog;
-use intelligence_core::space::{AccessError, Directory, Space, revision};
+use harness_protocol::{Action, Call, CreateRun, MAX_BODY_BYTES, SPACE_HEADER, valid_id};
 use intelligence_core::{
     Command, Effect, Run,
     trace::{TraceId, TraceResult},
 };
+use intelligence_core::{routing::Catalog, space::revision};
 use intelligence_database::{
+    access::{Access, Denied, Registry},
     orm::{DatabaseConnection, DatabaseTransaction, DbErr, RuntimeErr, TransactionTrait},
     service_store::Store,
 };
 use reqwest::{Client, Url};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 type ToolStore<'a> = Store<'a, DatabaseTransaction>;
@@ -31,7 +36,7 @@ type ToolStore<'a> = Store<'a, DatabaseTransaction>;
 struct App {
     db: DatabaseConnection,
     http: Client,
-    tenants: Directory,
+    environment: String,
     provider: Url,
     provider_key: Option<String>,
     gateway: bool,
@@ -42,31 +47,10 @@ struct App {
     artifacts: artifacts::Artifacts,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreateRun {
-    route: Option<String>,
-    goal: String,
-}
-
 #[derive(Serialize)]
 struct RunView {
     version: i64,
     run: Run,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    Enqueue,
-    Step,
-    Approve,
-    Reject,
-    Receipt,
-    Cancel,
-    Retry,
-    Steer,
-    Compact,
 }
 
 struct ApiError(StatusCode, String);
@@ -103,36 +87,55 @@ fn required(name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{name} is required"))
 }
 
-fn valid_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+/// Reads the request, lets the registry accept it once and hands the caller to the handler.
+async fn admit(State(app): State<App>, request: Request, next: Next) -> Result<Response, ApiError> {
+    let (mut parts, body) = request.into_parts();
+    let body = axum::body::to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE, "Request too large".into()))?;
+    let version = parts
+        .headers
+        .contains_key(header::IF_MATCH)
+        .then(|| expected_version(&parts.headers))
+        .transpose()?;
+    let access = Registry {
+        db: &app.db,
+        environment: &app.environment,
+    }
+    .admit(
+        parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default(),
+        parts.headers.get(SPACE_HEADER).map(|v| v.as_bytes()),
+        &Call {
+            method: parts.method.as_str(),
+            path: parts.uri.path_and_query().map_or("", |path| path.as_str()),
+            version: version.map(i64::cast_unsigned),
+            body: &body,
+        },
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs()),
+    )
+    .await?;
+    parts.extensions.insert(access);
+    Ok(next.run(Request::from_parts(parts, body.into())).await)
 }
 
-fn tenant<'a>(app: &'a App, headers: &HeaderMap) -> Result<Space<'a>, ApiError> {
-    let auth = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    app.tenants
-        .authorize(
-            auth,
-            headers.get("X-Intelligence-Space").map(|v| v.as_bytes()),
-        )
-        .map_err(|e| match e {
-            AccessError::Unauthorized => {
-                ApiError(StatusCode::UNAUTHORIZED, "Invalid bearer token".into())
-            }
-            AccessError::Mismatch => {
-                ApiError(StatusCode::FORBIDDEN, "Workspace owner mismatch".into())
-            }
-        })
+impl From<Denied> for ApiError {
+    fn from(denied: Denied) -> Self {
+        match denied {
+            Denied::Unauthorized => Self(StatusCode::UNAUTHORIZED, "Invalid app token".into()),
+            Denied::Mismatch => Self(StatusCode::FORBIDDEN, "Workspace owner mismatch".into()),
+            Denied::Storage(error) => error.into(),
+        }
+    }
 }
 
 fn validate_run_id(id: &str) -> Result<(), ApiError> {
-    if !valid_id(id) || matches!(id, "." | "..") {
+    if !valid_id(id) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid run ID".into()));
     }
     Ok(())
@@ -155,7 +158,7 @@ fn endpoint(value: &str) -> Result<Url, String> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let tenants: Directory = serde_json::from_str(&required("INTELLIGENCE_TENANT_TOKENS")?)?;
+    let environment = required("INTELLIGENCE_ENVIRONMENT")?;
     let provider = endpoint(&format!(
         "{}/",
         required("OPENAI_BASE_URL")?.trim_end_matches('/')
@@ -214,7 +217,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         artifacts,
         db: intelligence_database::postgres_connection(&db),
         http,
-        tenants,
+        environment,
         provider,
         provider_key,
         gateway,
@@ -228,10 +231,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         browse_hosts,
     };
     let router = Router::new()
-        .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
-        .route("/readyz", get(ready))
         .route("/runs/{id}", post(create).get(read))
         .route("/runs/{id}/{action}", post(advance))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), admit))
+        .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
+        .route("/readyz", get(ready))
         .layer(axum::middleware::from_fn(trace::request))
         .with_state(app);
     let bind = env::var("INTELLIGENCE_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
@@ -291,18 +295,17 @@ async fn ready(State(app): State<App>) -> Result<StatusCode, ApiError> {
 async fn create(
     State(app): State<App>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(access): Extension<Access>,
     Json(input): Json<CreateRun>,
 ) -> Result<Response, ApiError> {
-    let tenant = tenant(&app, &headers)?;
     validate_run_id(&id)?;
     let mut run = Run::new(input.goal).map_err(|error| ApiError(StatusCode::BAD_REQUEST, error))?;
     run.route = Some(
         app.catalog
-            .select(tenant.id(), input.route.as_deref())
+            .select(access.caller(), input.route.as_deref())
             .ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "Model route denied".into()))?,
     );
-    Store::new(&app.db, tenant)
+    Store::new(&app.db, &access)
         .create(&id, serde_json::to_value(&run).map_err(invalid_state)?)
         .await?;
     Ok(run_response(StatusCode::CREATED, 0, run))
@@ -311,11 +314,10 @@ async fn create(
 async fn read(
     State(app): State<App>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(access): Extension<Access>,
 ) -> Result<Response, ApiError> {
-    let tenant = tenant(&app, &headers)?;
     validate_run_id(&id)?;
-    let row = Store::new(&app.db, tenant)
+    let row = Store::new(&app.db, &access)
         .read(&id)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
@@ -332,163 +334,235 @@ fn invalid_state(_: serde_json::Error) -> ApiError {
     )
 }
 
+struct Advance {
+    id: String,
+    action: Action,
+    access: Access,
+    trace: TraceId,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+}
+
 async fn advance(
     State(app): State<App>,
     Path((id, action)): Path<(String, Action)>,
+    Extension(access): Extension<Access>,
     Extension(trace): Extension<TraceId>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
-    if matches!(action, Action::Step)
+    validate_run_id(&id)?;
+    let streams = action == Action::Step
         && headers
             .get(header::ACCEPT)
-            .is_some_and(|v| v == "application/x-ndjson")
-    {
-        tenant(&app, &headers)?;
-        validate_run_id(&id)?;
-        expected_version(&headers)?;
-        let (tx, rx) = tokio::sync::mpsc::channel::<String>(128);
-        tokio::spawn(async move {
-            let result = advance_inner(app, id, action, trace, headers, body, Some(&tx)).await;
-            let status = match result {
-                Ok(r) => r.status(),
-                Err(e) => e.0,
-            };
-            let _ = tx
-                .send(format!("{}\n", json!({"status":status.as_u16()})))
-                .await;
-        });
-        let events = futures_util::stream::unfold(rx, |mut rx| async move {
-            rx.recv()
-                .await
-                .map(|v| (Ok::<_, std::convert::Infallible>(v), rx))
-        });
-        return Ok((
-            [
-                (header::CONTENT_TYPE, "application/x-ndjson"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            axum::body::Body::from_stream(events),
-        )
-            .into_response());
+            .is_some_and(|v| v == "application/x-ndjson");
+    let request = Advance {
+        id,
+        action,
+        access,
+        trace,
+        headers,
+        body,
+    };
+    if !streams {
+        return app.advance(request, None).await;
     }
-    advance_inner(app, id, action, trace, headers, body, None).await
+    expected_version(&request.headers)?;
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(128);
+    tokio::spawn(async move {
+        let status = match app.advance(request, Some(&tx)).await {
+            Ok(r) => r.status(),
+            Err(e) => e.0,
+        };
+        let _ = tx
+            .send(format!("{}\n", json!({"status":status.as_u16()})))
+            .await;
+    });
+    let events = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|v| (Ok::<_, std::convert::Infallible>(v), rx))
+    });
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        axum::body::Body::from_stream(events),
+    )
+        .into_response())
 }
-async fn advance_inner(
-    app: App,
-    id: String,
-    action: Action,
-    trace: TraceId,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
-    sink: Option<&tokio::sync::mpsc::Sender<String>>,
-) -> Result<Response, ApiError> {
-    let tenant = tenant(&app, &headers)?;
-    validate_run_id(&id)?;
-    if matches!(action, Action::Enqueue) {
-        let store = Store::new(&app.db, tenant);
-        let row = store
-            .read(&id)
+
+impl App {
+    async fn advance(
+        &self,
+        request: Advance,
+        sink: Option<&tokio::sync::mpsc::Sender<String>>,
+    ) -> Result<Response, ApiError> {
+        let Advance {
+            id,
+            action,
+            access,
+            trace,
+            headers,
+            body,
+        } = request;
+        if matches!(action, Action::Enqueue) {
+            let store = Store::new(&self.db, &access);
+            let row = store
+                .read(&id)
+                .await?
+                .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
+            let run: Run = serde_json::from_value(row.state).map_err(invalid_state)?;
+            if !run.accepts_message() {
+                return Err(ApiError(StatusCode::CONFLICT, "Run closed".into()));
+            }
+            let msg: intelligence_core::Incoming = serde_json::from_slice(&body)
+                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid message".into()))?;
+            let position = store
+                .inbox()
+                .enqueue(&id, &msg.message_id, &msg.content)
+                .await?
+                .ok_or_else(|| {
+                    ApiError(
+                        StatusCode::CONFLICT,
+                        "Invalid, conflicting or full inbox".into(),
+                    )
+                })?;
+            return Ok((StatusCode::ACCEPTED, Json(json!({"position":position}))).into_response());
+        }
+        let expected = expected_version(&headers)?;
+        let transaction = self.db.begin().await?;
+        let row = Store::new(&transaction, &access)
+            .lock_run(&id)
             .await?
             .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-        let run: Run = serde_json::from_value(row.state).map_err(invalid_state)?;
-        if !run.accepts_message() {
-            return Err(ApiError(StatusCode::CONFLICT, "Run closed".into()));
+        let version = row.version;
+        if expected != version {
+            return Err(ApiError(
+                StatusCode::PRECONDITION_FAILED,
+                "Run version changed".into(),
+            ));
         }
-        let msg: intelligence_core::Incoming = serde_json::from_slice(&body)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid message".into()))?;
-        let position = store
-            .inbox()
-            .enqueue(&id, &msg.message_id, &msg.content)
-            .await?
-            .ok_or_else(|| {
-                ApiError(
-                    StatusCode::CONFLICT,
-                    "Invalid, conflicting or full inbox".into(),
-                )
-            })?;
-        return Ok((StatusCode::ACCEPTED, Json(json!({"position":position}))).into_response());
-    }
-    let expected = expected_version(&headers)?;
-    let transaction = app.db.begin().await?;
-    let row = Store::new(&transaction, tenant)
-        .lock_run(&id)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-    let version = row.version;
-    if expected != version {
-        return Err(ApiError(
-            StatusCode::PRECONDITION_FAILED,
-            "Run version changed".into(),
-        ));
-    }
-    let mut run: Run = serde_json::from_value(row.state).map_err(invalid_state)?;
-    if matches!(action, Action::Approve | Action::Step | Action::Steer)
-        && !app.catalog.check(tenant.id(), &mut run)
-    {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "Model route changed or denied".into(),
-        ));
-    }
-    if sink.is_some() && !run.can_stream() {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Requires text-only route".into(),
-        ));
-    }
-    let command = match action {
-        Action::Enqueue => unreachable!(),
-        Action::Steer => Command::Steer {
-            instruction: String::from_utf8(body.to_vec())
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid instruction".into()))?,
-        },
-        Action::Compact => Command::Compact,
-        Action::Approve => Command::Approve,
-        Action::Reject => Command::Reject,
-        Action::Receipt => Command::Receipt {
-            output: String::from_utf8(body.to_vec()).map_err(|_| {
-                ApiError(StatusCode::BAD_REQUEST, "Expected a UTF-8 receipt".into())
-            })?,
-        },
-        Action::Cancel => Command::Cancel,
-        Action::Retry => Command::Retry,
-        Action::Step => {
-            if let Some(text) = Store::new(&transaction, tenant)
-                .inbox()
-                .next(&id, run.inbox_cursor)
-                .await?
-            {
-                run.deliver(text);
-            }
-            let effect = run
-                .effect()
-                .ok_or_else(|| ApiError(StatusCode::CONFLICT, "Run has no pending step".into()))?;
-            let started = std::time::Instant::now();
-            match effect {
-                Effect::Model { body } => match app
-                    .complete(&trace, body, run.target().expect("checked route"), sink)
-                    .await
+        let mut run: Run = serde_json::from_value(row.state).map_err(invalid_state)?;
+        if matches!(action, Action::Approve | Action::Step | Action::Steer)
+            && !self.catalog.check(access.caller(), &mut run)
+        {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "Model route changed or denied".into(),
+            ));
+        }
+        if sink.is_some() && !run.can_stream() {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "Requires text-only route".into(),
+            ));
+        }
+        let command = match action {
+            Action::Enqueue => unreachable!(),
+            Action::Steer => Command::Steer {
+                instruction: String::from_utf8(body.to_vec())
+                    .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid instruction".into()))?,
+            },
+            Action::Compact => Command::Compact,
+            Action::Approve => Command::Approve,
+            Action::Reject => Command::Reject,
+            Action::Receipt => Command::Receipt {
+                output: String::from_utf8(body.to_vec()).map_err(|_| {
+                    ApiError(StatusCode::BAD_REQUEST, "Expected a UTF-8 receipt".into())
+                })?,
+            },
+            Action::Cancel => Command::Cancel,
+            Action::Retry => Command::Retry,
+            Action::Step => {
+                if let Some(text) = Store::new(&transaction, &access)
+                    .inbox()
+                    .next(&id, run.inbox_cursor)
+                    .await?
                 {
-                    Ok(response) => {
-                        let mut next = run.clone();
-                        match next.apply(Command::Model { response }) {
-                            Ok(()) => {
+                    run.deliver(text);
+                }
+                let effect = run.effect().ok_or_else(|| {
+                    ApiError(StatusCode::CONFLICT, "Run has no pending step".into())
+                })?;
+                let started = std::time::Instant::now();
+                match effect {
+                    Effect::Model { body } => match self
+                        .complete(&trace, body, run.target().expect("checked route"), sink)
+                        .await
+                    {
+                        Ok(response) => {
+                            let mut next = run.clone();
+                            match next.apply(Command::Model { response }) {
+                                Ok(()) => {
+                                    trace::event(
+                                        &trace,
+                                        "effect.completed",
+                                        "model",
+                                        TraceResult::Success,
+                                        started,
+                                    );
+                                    run = next;
+                                    return persist(transaction, &access, &id, version, run).await;
+                                }
+                                Err(error) => {
+                                    trace::event(
+                                        &trace,
+                                        "effect.completed",
+                                        "model",
+                                        TraceResult::Failure,
+                                        started,
+                                    );
+                                    Command::Fail { error }
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            trace::event(
+                                &trace,
+                                "effect.completed",
+                                "model",
+                                TraceResult::Failure,
+                                started,
+                            );
+                            Command::Fail { error }
+                        }
+                    },
+                    Effect::Tool {
+                        name, arguments, ..
+                    } => {
+                        // A tool failure can abort its PostgreSQL transaction. Keep a
+                        // savepoint so the run can still record the failure.
+
+                        let savepoint = transaction.begin().await?;
+                        match self
+                            .tool(
+                                &trace,
+                                &Store::new(&savepoint, &access),
+                                (&id, version),
+                                &name,
+                                arguments,
+                            )
+                            .await
+                        {
+                            Ok(output) => {
+                                savepoint.commit().await?;
                                 trace::event(
                                     &trace,
                                     "effect.completed",
-                                    "model",
+                                    "tool",
                                     TraceResult::Success,
                                     started,
                                 );
-                                run = next;
-                                return persist(transaction, tenant, &id, version, run).await;
+                                Command::Tool { output }
                             }
                             Err(error) => {
+                                savepoint.rollback().await?;
                                 trace::event(
                                     &trace,
                                     "effect.completed",
-                                    "model",
+                                    "tool",
                                     TraceResult::Failure,
                                     started,
                                 );
@@ -496,74 +570,23 @@ async fn advance_inner(
                             }
                         }
                     }
-                    Err(error) => {
-                        trace::event(
-                            &trace,
-                            "effect.completed",
-                            "model",
-                            TraceResult::Failure,
-                            started,
-                        );
-                        Command::Fail { error }
-                    }
-                },
-                Effect::Tool {
-                    name, arguments, ..
-                } => {
-                    // A tool failure can abort its PostgreSQL transaction. Keep a
-                    // savepoint so the run can still record the failure.
-
-                    let savepoint = transaction.begin().await?;
-                    match app
-                        .tool(
-                            &trace,
-                            &Store::new(&savepoint, tenant),
-                            (&id, version),
-                            &name,
-                            arguments,
-                        )
-                        .await
-                    {
-                        Ok(output) => {
-                            savepoint.commit().await?;
-                            trace::event(
-                                &trace,
-                                "effect.completed",
-                                "tool",
-                                TraceResult::Success,
-                                started,
-                            );
-                            Command::Tool { output }
-                        }
-                        Err(error) => {
-                            savepoint.rollback().await?;
-                            trace::event(
-                                &trace,
-                                "effect.completed",
-                                "tool",
-                                TraceResult::Failure,
-                                started,
-                            );
-                            Command::Fail { error }
-                        }
-                    }
                 }
             }
-        }
-    };
-    run.apply(command)
-        .map_err(|error| ApiError(StatusCode::CONFLICT, error))?;
-    persist(transaction, tenant, &id, version, run).await
+        };
+        run.apply(command)
+            .map_err(|error| ApiError(StatusCode::CONFLICT, error))?;
+        persist(transaction, &access, &id, version, run).await
+    }
 }
 
 async fn persist(
     transaction: DatabaseTransaction,
-    tenant: Space<'_>,
+    access: &Access,
     id: &str,
     version: i64,
     run: Run,
 ) -> Result<Response, ApiError> {
-    let next = Store::new(&transaction, tenant)
+    let next = Store::new(&transaction, access)
         .save(
             id,
             version,

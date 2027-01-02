@@ -2,11 +2,17 @@
 #[cfg(target_arch = "wasm32")]
 mod proxy;
 use crate::entities::cloud::{memory, runs};
+#[cfg(target_arch = "wasm32")]
+pub use proxy::connect;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
     sea_query::{Cond, Expr, OnConflict, Query},
 };
+
+/// Work that no request asks for needs an app that could still sign one. Any key of the app
+/// counts, so that a key change does not leave accepted memory out of the index.
+const APP_HAS_KEY: &str = "substr(tenant, 1, instr(tenant, '_') - 1) IN (SELECT app FROM app_keys)";
 
 pub struct Store {
     db: DatabaseConnection,
@@ -19,15 +25,34 @@ pub enum Change<'a> {
 }
 
 impl Store {
-    #[cfg(target_arch = "wasm32")]
-    pub async fn connect(
-        db: worker::D1Database,
-        space: intelligence_core::space::Space<'_>,
-    ) -> Result<Self, DbErr> {
-        Ok(Self {
-            db: proxy::connect(db).await?,
-            tenant: space.id().into(),
-        })
+    pub fn new(db: DatabaseConnection, access: &crate::access::Access) -> Self {
+        Self {
+            db,
+            tenant: access.space().into(),
+        }
+    }
+    /// Spaces of apps with a registered key and memory that waits for the index, in random order so that
+    /// one that keeps failing cannot hold back the others.
+    pub async fn pending(db: &DatabaseConnection, limit: u64) -> Result<Vec<Self>, DbErr> {
+        use memory::Column::{Indexed, Tenant};
+        let spaces: Vec<String> = memory::Entity::find()
+            .select_only()
+            .column(Tenant)
+            .filter(Indexed.is_null().or(Indexed.eq(false)))
+            .filter(Expr::cust(APP_HAS_KEY))
+            .group_by(Tenant)
+            .order_by_asc(Expr::cust("random()"))
+            .limit(limit)
+            .into_tuple()
+            .all(db)
+            .await?;
+        Ok(spaces
+            .into_iter()
+            .map(|tenant| Self {
+                db: db.clone(),
+                tenant,
+            })
+            .collect())
     }
     pub fn inbox(&self) -> crate::inbox::Inbox<'_, DatabaseConnection> {
         crate::inbox::Inbox {
@@ -158,6 +183,7 @@ impl Store {
             .expr_as(Expr::cust("CAST(rowid AS TEXT)"), "vector_id")
             .filter(Tenant.eq(&self.tenant))
             .filter(Indexed.is_null().or(Indexed.eq(false)))
+            .filter(Expr::cust(APP_HAS_KEY))
             .order_by_asc(Key)
             .into_tuple()
             .one(&self.db)
@@ -225,11 +251,17 @@ mod tests {
     async fn retry_reuses_the_vector_id_and_does_not_replay_superseded_writes() -> Result<(), DbErr>
     {
         let db = sea_orm::Database::connect("sqlite::memory:").await?;
-        db.execute_unprepared(&crate::d1_migration().1).await?;
+        for (_, sql) in crate::d1_migrations() {
+            db.execute_unprepared(&sql).await?;
+        }
         let store = Store {
-            db,
-            tenant: "alice".into(),
+            db: db.clone(),
+            tenant: "alice_home".into(),
         };
+        db.execute_unprepared(
+            "INSERT INTO app_keys (app, id, public_key) VALUES ('alice', 'k1', 'x')",
+        )
+        .await?;
         let mut attempts = Vec::new();
         store
             .remember_indexed("memo", "value", async |id| {
@@ -263,10 +295,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn index_repair_needs_a_registered_key_of_the_app() -> Result<(), DbErr> {
+        let db = sea_orm::Database::connect("sqlite::memory:").await?;
+        for (_, sql) in crate::d1_migrations() {
+            db.execute_unprepared(&sql).await?;
+        }
+        let store = Store {
+            db: db.clone(),
+            tenant: "notes_home".into(),
+        };
+        store.remember("memo", "value").await?;
+        let key = "INSERT INTO app_keys (app, id, public_key) VALUES ('notes', 'k1', 'x')";
+        for (change, allowed) in [
+            (
+                "INSERT INTO apps (id, routes) VALUES ('notes', '[]')",
+                false,
+            ),
+            (key, true),
+            ("UPDATE app_keys SET id = 'k2'", true),
+            ("DELETE FROM app_keys", false),
+        ] {
+            db.execute_unprepared(change).await?;
+            // A search repairs its own space, and the schedule looks for spaces first.
+            assert_eq!(store.pending_index().await?.is_some(), allowed, "{change}");
+            assert_eq!(Store::pending(&db, 1).await?.len(), usize::from(allowed));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn fresh_cloud_schema_preserves_tenant_keys_and_lease_fencing() -> Result<(), DbErr> {
         let db = sea_orm::Database::connect("sqlite::memory:").await?;
-        let (_, sql) = crate::d1_migration();
-        db.execute_unprepared(&sql).await?;
+        for (_, sql) in crate::d1_migrations() {
+            db.execute_unprepared(&sql).await?;
+        }
         let alice = Store {
             db: db.clone(),
             tenant: "alice".into(),

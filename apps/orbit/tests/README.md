@@ -38,7 +38,13 @@ python3 scripts/check_ledger.py --base origin/main [--final] [REPORT ...]
 Every `test:` name must have passed in one of the reports. A renamed test does not count. Neither does a test that was
 skipped or failed in any of the reports. A report without a passed test is an error. Two formats are read:
 
-- **JUnit XML** (`*.xml`). The name is `<classname>::<name>`.
+- **JUnit XML** (`*.xml`). The name is `<classname>::<name>`. Node reports the file instead of a class, so the name of
+  a Node test is `<file>::<title>` with the path from the repository root, for example
+  `harness/tests/native-tests.mjs::a locked timer blocks its session only and rollback allows replay`.
 - **`cargo test` output**, saved with `cargo test 2>&1 | tee report.txt` in a shell with `pipefail`. The name is
   `<test binary>::<test path>`, for example `orbit_rules::merge::tests::same_line_asks`. Cargo does not print the package, so the file name of an
   integration test that a row names must be unique in the repository. Run ignored tests with `--include-ignored`.
+
+The `ledger` job of CI downloads the reports of the other jobs and runs this check. A job of an `app.toml` writes its
+reports into `$RUNNER_TEMP/reports`, and CI uploads that folder for every app. A job without a report there leaves its
+rows unproven, so the check fails. The Apple job writes none yet.

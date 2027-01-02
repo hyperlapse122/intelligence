@@ -2,6 +2,8 @@
 FROM rust:1.101.0-bookworm AS build
 WORKDIR /workspace
 COPY rust-toolchain.toml harness/Cargo.toml harness/Cargo.lock ./
+COPY harness/client ./client
+COPY harness/protocol ./protocol
 COPY harness/crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/workspace/target,sharing=locked \

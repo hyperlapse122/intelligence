@@ -1,5 +1,15 @@
-use intelligence_core::{Command, Effect, Run, Status};
+use intelligence_core::{Command, Effect, Run, Status, routing::Caller};
 use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::LazyLock};
+
+fn caller(space: &str) -> Caller<'_> {
+    static ROUTES: LazyLock<BTreeSet<String>> =
+        LazyLock::new(|| ["default", "analysis", "review"].map(String::from).into());
+    Caller {
+        space,
+        routes: &ROUTES,
+    }
+}
 
 fn model(message: Value) -> Command {
     Command::Model {
@@ -165,18 +175,24 @@ fn catalog_pins_delegates_and_rejects_changed_permissions() {
     let load = |value: Value| Catalog::load(Some(&value.to_string()), "unused".into(), None);
     let catalog = load(json!([entry])).unwrap();
     assert!(load(json!([entry, entry])).is_err());
-    assert!(catalog.select("other", Some("analysis")).is_none());
-    assert!(catalog.select("demo", None).is_none());
+    assert!(catalog.select(caller("other"), Some("analysis")).is_none());
+    assert!(catalog.select(caller("demo"), None).is_none());
+    let unlisted = Caller {
+        space: "demo",
+        routes: &["default".into()].into(),
+    };
+    assert!(catalog.select(unlisted, Some("analysis")).is_none());
     let mut run = Run::new("collect".into()).unwrap();
-    run.route = catalog.select("demo", Some("analysis"));
+    run.route = catalog.select(caller("demo"), Some("analysis"));
     assert_eq!(run.target().unwrap().fallback.as_deref(), Some("backup"));
     run.apply(model(
         json!({"tool_calls":[call("d","delegate",json!({"goal":"consider"}))]}),
     ))
     .unwrap();
     let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
-    assert!(catalog.check("demo", &mut restored));
-    assert!(!catalog.check("other", &mut restored));
+    assert!(catalog.check(caller("demo"), &mut restored));
+    assert!(!catalog.check(caller("other"), &mut restored));
+    assert!(!catalog.check(unlisted, &mut restored));
     assert_eq!(restored.target().unwrap().model, "small");
     let Some(Effect::Model { body }) = restored.effect() else {
         panic!()
@@ -185,7 +201,11 @@ fn catalog_pins_delegates_and_rejects_changed_permissions() {
     assert!(body.get("tools").is_none());
     let mut changed = entry.clone();
     changed["primary"]["fallback"] = json!("different");
-    assert!(!load(json!([changed])).unwrap().check("demo", &mut restored));
+    assert!(
+        !load(json!([changed]))
+            .unwrap()
+            .check(caller("demo"), &mut restored)
+    );
     changed["delegate"]["max_tokens"] = json!(0);
     assert!(load(json!([changed])).is_err());
 }
@@ -225,7 +245,7 @@ fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
     }
     let catalog = load(json!(["memory_get"])).unwrap();
     let mut run = Run::new("read".into()).unwrap();
-    assert!(catalog.check("demo", &mut run));
+    assert!(catalog.check(caller("demo"), &mut run));
     let Some(Effect::Model { body }) = run.effect() else {
         panic!()
     };
@@ -238,13 +258,13 @@ fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
     assert_eq!(snapshot, json!(run));
     run.apply(model(json!({"tool_calls":[get]}))).unwrap();
     let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
-    assert!(catalog.check("demo", &mut restored));
+    assert!(catalog.check(caller("demo"), &mut restored));
     let none = load(json!([])).unwrap();
-    assert!(!none.check("demo", &mut restored));
+    assert!(!none.check(caller("demo"), &mut restored));
     restored.route = None;
-    assert!(!none.check("demo", &mut restored));
+    assert!(!none.check(caller("demo"), &mut restored));
     let mut empty = Run::new("plain".into()).unwrap();
-    assert!(none.check("demo", &mut empty));
+    assert!(none.check(caller("demo"), &mut empty));
     let Some(Effect::Model { body }) = empty.effect() else {
         panic!()
     };
@@ -258,7 +278,7 @@ fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     let catalog =
         |config: Value| Catalog::load(Some(&config.to_string()), "main".into(), None).unwrap();
     let mut run = Run::new("review".into()).unwrap();
-    run.route = catalog(config.clone()).select("alice", Some("review"));
+    run.route = catalog(config.clone()).select(caller("alice"), Some("review"));
     let ask = |name: &str, args: Value| model(json!({"tool_calls":[call("x",name,args)]}));
     run.apply(ask("delegate", json!({"goal":"review"})))
         .unwrap();
@@ -267,8 +287,8 @@ fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     let mut run: Run = serde_json::from_value(json!(run)).unwrap();
     let mut revoked = config.clone();
     revoked[0]["delegate_tools"] = json!([]);
-    assert!(!catalog(revoked).check("alice", &mut run));
-    assert!(catalog(config).check("alice", &mut run));
+    assert!(!catalog(revoked).check(caller("alice"), &mut run));
+    assert!(catalog(config).check(caller("alice"), &mut run));
     assert!(matches!(run.effect(),Some(Effect::Tool{name,..}) if name=="memory_get"));
     run.apply(Command::Tool {
         output: "note".into(),

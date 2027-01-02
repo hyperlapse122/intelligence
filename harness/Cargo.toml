@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["client", "crates/*", "protocol"]
 resolver = "3"
 
 [workspace.package]
@@ -10,6 +10,8 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+harness-client = { path = "client" }
+harness-protocol = { path = "protocol" }
 intelligence-core = { path = "crates/intelligence-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

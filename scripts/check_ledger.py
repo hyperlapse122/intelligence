@@ -91,12 +91,25 @@ def check_base(rows: list[dict[str, str]], base: list[dict[str, str]]) -> list[s
     return errors
 
 
-def read_report(path: Path) -> dict[str, set[str]]:
+def suite_of(case: ElementTree.Element, files: set[str]) -> str | None:
+    """Return the file of a Node test, or the class of another test.
+
+    Node writes an absolute path from the machine that ran the test. Its longest end that
+    is a file of this repository tells two files of the same name apart.
+    """
+    if not (file := case.get("file")):
+        return case.get("classname")
+    parts = file.replace("\\", "/").split("/")
+    ends = ("/".join(parts[start:]) for start in range(len(parts)))
+    return next((end for end in ends if end in files), file)
+
+
+def read_report(path: Path, files: set[str]) -> dict[str, set[str]]:
     """Return the names of the tests by outcome: ok, FAILED or ignored."""
     found: dict[str, set[str]] = {"ok": set(), "FAILED": set(), "ignored": set()}
     if path.suffix == ".xml":
         for case in ElementTree.parse(path).iter("testcase"):
-            name = "::".join(filter(None, (case.get("classname"), case.get("name"))))
+            name = "::".join(filter(None, (suite_of(case, files), case.get("name"))))
             outcomes = {child.tag for child in case}
             if outcomes & {"failure", "error"}:
                 found["FAILED"].add(name)
@@ -116,7 +129,7 @@ def read_report(path: Path) -> dict[str, set[str]]:
     return found
 
 
-def shared_binaries(files: list[str]) -> set[str]:
+def shared_binaries(files: set[str]) -> set[str]:
     """Return the names of integration tests that exist in several packages."""
     names = [
         match[1]
@@ -127,15 +140,16 @@ def shared_binaries(files: list[str]) -> set[str]:
 
 
 def check_reports(
-    rows: list[dict[str, str]], reports: list[Path], shared: set[str]
+    rows: list[dict[str, str]], reports: list[Path], files: set[str]
 ) -> list[str]:
     errors = []
+    shared = shared_binaries(files)
     passed: set[str] = set()
     failed: set[str] = set()
     skipped: set[str] = set()
     for path in reports:
         try:
-            found = read_report(path)
+            found = read_report(path, files)
         except (OSError, UnicodeDecodeError, ElementTree.ParseError) as error:
             errors.append(f"Cannot read report {path}: {error}")
             continue
@@ -201,8 +215,8 @@ def main() -> int:
                 print(f"The merge base with {args.base} has no ledger yet")
             else:
                 errors += check_base(rows, parse(text)[0])
-    shared = shared_binaries(git(args.root, "ls-files").splitlines())
-    errors += check_reports(rows, args.reports, shared)
+    files = set(git(args.root, "ls-files").splitlines())
+    errors += check_reports(rows, args.reports, files)
     still_open = [row["id"] for row in rows if row["state"] == "open"]
     if args.final and still_open:
         errors.append(f"{len(still_open)} rows are open: {' '.join(still_open)}")

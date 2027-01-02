@@ -1,11 +1,4 @@
 use super::*;
-#[derive(Clone, Copy)]
-pub(super) enum Target {
-    Default,
-    Jobs,
-    #[cfg(all(feature = "d1", feature = "sqlite"))]
-    Cloud,
-}
 #[derive(DeriveMigrationName)]
 pub(super) struct Migration {
     pub(super) target: Target,
@@ -13,33 +6,32 @@ pub(super) struct Migration {
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
-        match (m.get_database_backend(), self.target) {
+        match self.target {
             #[cfg(feature = "postgres")]
-            (DbBackend::Postgres, Target::Default) => native::create(m).await,
+            Target::Service => native::create(m).await,
             #[cfg(feature = "postgres")]
-            (DbBackend::Postgres, Target::Jobs) => {
+            Target::Jobs => {
                 common::create(m).await?;
                 postgres::create(m).await
             }
             #[cfg(feature = "sqlite")]
-            (DbBackend::Sqlite, Target::Default) => {
+            Target::Local => {
                 common::create(m).await?;
                 sqlite::create(m).await
             }
             #[cfg(all(feature = "d1", feature = "sqlite"))]
-            (DbBackend::Sqlite, Target::Cloud) => {
+            Target::Cloud => {
                 for table in cloud_tables() {
                     m.create_table(table).await?;
                 }
                 Ok(())
             }
-            _ => Err(DbErr::Migration("Unsupported database target".into())),
         }
     }
 }
 
 #[cfg(all(feature = "d1", feature = "sqlite"))]
-fn cloud_tables() -> [TableCreateStatement; 3] {
+pub(super) fn cloud_tables() -> [TableCreateStatement; 3] {
     // Keep released DDL independent of the live entity models.
     #[derive(DeriveIden)]
     enum Runs {
@@ -93,54 +85,6 @@ fn cloud_tables() -> [TableCreateStatement; 3] {
             )
             .to_owned(),
     ]
-}
-
-/// Cloudflare applies this version as a batch and owns the migration ledger.
-#[cfg(all(feature = "d1", feature = "sqlite"))]
-pub fn d1_migration() -> (String, String) {
-    let sql = cloud_tables()
-        .into_iter()
-        .map(|table| format!("{};\n", table.to_string(SqliteQueryBuilder)))
-        .collect();
-    (
-        Migration {
-            target: Target::Cloud,
-        }
-        .name()
-        .to_owned(),
-        sql,
-    )
-}
-
-#[cfg(all(test, feature = "d1", feature = "sqlite"))]
-#[tokio::test]
-async fn cloudflare_batch_matches_seaorm_up() -> Result<(), DbErr> {
-    use sea_orm::{ConnectionTrait, Database, Statement};
-    let direct = Database::connect("sqlite::memory:").await?;
-    let staged = Database::connect("sqlite::memory:").await?;
-    let migration = Migration {
-        target: Target::Cloud,
-    };
-    migration.up(&SchemaManager::new(&direct)).await?;
-    let (version, sql) = d1_migration();
-    assert_eq!(version, migration.name());
-    staged.execute_unprepared(&sql).await?;
-    let schema = Statement::from_string(
-        DbBackend::Sqlite,
-        "SELECT group_concat(sql, '|') AS ddl FROM (SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name)",
-    );
-    let expected = direct
-        .query_one(schema.clone())
-        .await?
-        .unwrap()
-        .try_get::<String>("", "ddl")?;
-    let actual = staged
-        .query_one(schema)
-        .await?
-        .unwrap()
-        .try_get::<String>("", "ddl")?;
-    assert_eq!(expected, actual);
-    Ok(())
 }
 
 #[cfg(any(feature = "postgres", all(feature = "d1", feature = "sqlite")))]

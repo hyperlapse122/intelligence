@@ -2,17 +2,17 @@
 
 A trusted operator can require an authenticated principal and a short-lived approval for every external tool dispatched through `Runner.execute_approved`. Existing runners keep their prior behavior when the operator supplies neither a policy nor a principal.
 
-This check runs in the Rust operator process. The server still accepts tenant tokens for direct API requests, including server-side tool approvals and receipts. Keep tokens, signing keys, adapter credentials and low-level clients inside the trusted service. Give users access only through the authenticated operator flow.
+This check runs in the Rust operator process. The server still accepts signed app requests directly, including server-side tool approvals and receipts. Keep app keys, approval keys, adapter credentials and low-level clients inside the trusted service. Give users access only through the authenticated operator flow.
 
 ## Configure the operator
 
-Bind each runner to one tenant and the subject returned by the application's authentication layer. Resolve the tenant, endpoint, tenant token, configuration and signing key together. Never take the principal or grants from model arguments. Use a separate random signing key of at least 32 bytes per tenant.
+Bind each runner to one space and the subject returned by the application's authentication layer. Resolve the space, endpoint, app key, configuration and approval key together. `tenant` in the rules and the configuration is the full name of the space, `<app>_<space>`. Never take the principal or grants from model arguments. Use a separate random approval key of at least 32 bytes per space.
 
 The trusted rules loader returns a fresh snapshot on each call. For example, this policy lets Alice approve writes for 60 seconds and reads for five minutes. Bob can approve reads only.
 
 ```json
 {
-  "tenant": "demo",
+  "tenant": "notes_demo",
   "version": "42",
   "grants": {
     "alice": {"file_write": 60, "file_read": 300},
@@ -23,7 +23,7 @@ The trusted rules loader returns a fresh snapshot on each call. For example, thi
 
 Use whole seconds between 1 and 86,400. Missing principals and tools have no grant. Change the version on every policy update, including rollbacks. Update the version when changing resources outside the configuration, such as credentials resolved through environment variables or a mutable image tag.
 
-Create a tenant-specific `Policy::new` with a signing key and a closure that reloads the current rules. Bind the authenticated principal to a `Review`.
+Create a `Policy::new` per space with its approval key and a closure that reloads the current rules. Bind the authenticated principal to a `Review`.
 
 ## Review and dispatch
 

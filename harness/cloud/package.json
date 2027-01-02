@@ -6,7 +6,7 @@
   "scripts": {
     "db:generate": "cargo run --locked -p intelligence-database --example d1-migration --features sqlite,d1 -- migrations",
     "pretest:spaces": "pnpm run db:generate",
-    "test:spaces": "node test-spaces.mjs",
+    "test:spaces": "node --test test-spaces.mjs",
     "build:wasm": "cd ../crates/intelligence-worker && worker-build --release --out-dir ../../cloud/build -- --locked",
     "build": "pnpm run build:wasm && cf build",
     "dev": "pnpm run build:wasm && cf dev"

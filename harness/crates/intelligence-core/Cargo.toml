@@ -7,6 +7,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+harness-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-subtle = "2.6"

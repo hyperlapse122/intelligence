@@ -1,6 +1,6 @@
 # Identity
 
-Part of the [target architecture](README.md). It arrives with PR 04 (app to harness) and PR 08 (people and devices).
+Part of the [target architecture](README.md). App to harness works since PR 04. PR 08 brings people and devices.
 
 | | Personal deployment | Company deployment |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ A stolen secret and token together work until the device is revoked. We accept t
 Each request carries an Ed25519 token for that request: app, environment, space, allowed routes, method, path, body
 digest, run version and request id, at most 300 seconds, single use. After a lost reply the app asks for the status with a
 new token. The harness stores public keys only and builds the space as `<app>_<space>`. Clients never hold a harness
-credential. This removes the static `TENANT_TOKENS` map.
+credential. [App access](../../harness/protocol/README.md) describes the registry and the rotation of keys.
 
 ## Limits
 

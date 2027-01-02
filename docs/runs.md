@@ -15,15 +15,16 @@ Use the workspace crates as path dependencies. The native operator owns local
 I/O and credentials. Only the Worker and its portable dependencies target WASM.
 
 ```rust
-use intelligence_operator::Runner;
+use intelligence_operator::{Runner, Signer};
 
-async fn start(endpoint: &str, token: &str, space: &str) -> anyhow::Result<serde_json::Value> {
-    let runner = Runner::new(endpoint, token, space, "default")?;
+async fn start(endpoint: &str, signer: Signer, space: &str) -> anyhow::Result<serde_json::Value> {
+    let runner = Runner::new(endpoint, signer, space, "default")?;
     runner.create_or_resume("report_42", "Review the monthly totals").await
 }
 ```
 
-Keep the same run ID and goal on retry. Read the current version before any
+Create the `Signer` from the [registered key](../harness/protocol/README.md) of the app.
+It signs each request. Keep the same run ID and goal on retry. Read the current version before any
 transition. Stop on a conflict and re-read before asking for a new decision.
 For metered work use the local job or conversation worker. Calling
 `Runner::step` directly leaves budget enforcement to the host.
@@ -45,7 +46,7 @@ budget. Use `Jobs::run` for one metered run and `Workspace::history` for the tra
 Use inspect, advance and control to manage the job. The local worker uses
 a cancellation token for shutdown. For PostgreSQL use
 [the distributed worker](../harness/deploy/README.md) and keep the same
-tenant, endpoint, principal and routing configuration across replicas.
+space, endpoint, principal and routing configuration across replicas.
 Stop old workers before the [handoff](migration-review.md). Pending jobs can stay in the same database when both workers use the current baseline.
 
 ## Conversation turns
@@ -54,7 +55,12 @@ Use the local Conversations store to submit or schedule a stable operation
 under a session. Wake due turns, advance ready sessions, withdraw pending
 turns and export history before resetting context. The PostgreSQL worker
 uses its own session ownership and database clock. Cloudflare uses
-Durable Object alarms backed by D1. Never share a local operator store
+Durable Object alarms backed by D1. After a [key change](../harness/protocol/README.md#change-a-key) the
+two differ. The PostgreSQL worker is a process of the app and signs every call
+with the key that it is given, so its waiting timers continue as soon as you
+start it with the new key. Withdraw unwanted timers before that. The Worker
+holds no key of the app, so each timer there stops until the app repeats its
+PUT with the new key. Never share a local operator store
 between different people.
 
 ## Scheduled report approval
@@ -67,21 +73,21 @@ goal checks and `intelligence_tools::monitor` for [reminders](monitor.md).
 ## Checks
 
 In `harness`, run `cargo test --workspace --locked --all-features`. For the container
-fixtures run `cargo build --locked -p intelligence-native`, then
+fixtures run `cargo build --locked -p intelligence-native -p intelligence-jobs`, then
 `bash tests/test-native.sh` and `bash tests/test-distributed.sh`.
 The [Cloudflare guide](../harness/cloud/README.md) covers local RPC tests.
 
 ## Model selection and checkpoint compatibility
 
-Both hosts read `MODEL_ROUTES` as a JSON array. The trusted host chooses the
-tenant from its credential directory. The optional space header only checks
-that identity. An alias grants access to its listed tenants and pins both
+Both hosts read `MODEL_ROUTES` as a JSON array. The space
+comes from the [app token](../harness/protocol/README.md#token), which must also allow the
+alias. An alias grants access to the spaces in `tenants` and pins both
 model configurations and the permitted tools in the run.
 
 ```json
 [{
   "alias": "review",
-  "tenants": ["alice"],
+  "tenants": ["notes_alice"],
   "tools": ["memory_get", "delegate"],
   "primary": {"model": "configured-primary", "max_tokens": 1024, "reasoning_effort": "medium"},
   "delegate": {"model": "configured-helper", "max_tokens": 256, "reasoning_effort": "low"}

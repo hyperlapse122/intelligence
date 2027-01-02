@@ -39,14 +39,12 @@ writer. The embedded snapshot is a separate format from D1 and PostgreSQL.
 
 ## Runtime integration
 
-Cloudflare and native use the same Rust directory validation and run engine.
-Use TENANT_TOKENS or INTELLIGENCE_TENANT_TOKENS respectively. Existing storage
-uses the tenant column as the private space ID. Configure a separate operator
-database, file root, credentials and budget per person. The Rust transport
-sends X-Intelligence-Space to reject mismatched workspace credentials.
-The header never grants access. Both runtimes require the actual credential.
+Cloudflare and native use the same run engine. They accept only
+[signed app requests](../../../../../harness/protocol/README.md). The embedded host
+keeps its own directory of bearer tokens. Configure a separate operator
+database, file root, credentials and budget per person.
 
-Before upgrading, check for shared tokens, duplicate JSON keys and native
+Before upgrading the embedded host, check for shared tokens, duplicate JSON keys and
 IDs containing periods or exceeding 64 bytes. The stricter directory rejects
 them. Back up the old stores. Preserve each valid personal ID. Keep shared
 historical data offline until ownership is established. Start new spaces
@@ -55,7 +53,7 @@ automated assignment of shared history is performed.
 
 For private Worker calls bind the deployed harness as AGENT in the trusted
 consumer and import [spaceClient](../../../../../harness/cloud/space-client.ts).
-Resolve the authenticated sender to a server-held credential. Never use a
+Resolve the authenticated sender to a space and sign on the server. Never use a
 sender-supplied space ID. The binding offers start, read, drive and cancel.
 Run `pnpm run build` followed by `pnpm run test:spaces` in harness/cloud with
 Node 26 and the local configuration in its README. This launches two local

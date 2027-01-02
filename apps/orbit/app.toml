@@ -26,12 +26,15 @@ intelligence-life-host = ["intelligence"]
 
 # CI runs each job with bash in a checkout that holds only what this app may use.
 # `rust = true` adds the compiler cache and refuses a lockfile that would change.
+# Test reports go to $RUNNER_TEMP/reports, where the ledger job finds them.
 [jobs.rust]
 runs-on = "ubuntu-24.04"
 rust = true
 run = '''
 for script in apps/orbit/legacy/workspace/*.js; do node --check "$script"; done
-node --test apps/orbit/legacy/tests/test-*.mjs
+node --test --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/reports/web.xml" \
+  apps/orbit/legacy/tests/test-*.mjs
 cargo fmt --all -- --check
 python3 -m venv "$RUNNER_TEMP/source-env"
 "$RUNNER_TEMP/source-env/bin/python" -m pip install -r apps/orbit/legacy/requirements.txt
@@ -46,8 +49,8 @@ export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
 python3 -B -m unittest discover -s apps/orbit/legacy
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --locked
-cargo test --workspace --all-features --locked
+cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/reports/rust.txt"
+cargo test --workspace --all-features --locked 2>&1 | tee "$RUNNER_TEMP/reports/rust-all-features.txt"
 rustup target add wasm32-unknown-unknown
 cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -- -D warnings
 '''
@@ -92,4 +95,5 @@ cd apps/orbit/android
 export JAVA_HOME="$JAVA_HOME_21_X64"
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
 ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+cp build/test-results/testDebugUnitTest/*.xml "$RUNNER_TEMP/reports"
 '''

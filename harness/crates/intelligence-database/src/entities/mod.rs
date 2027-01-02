@@ -1,10 +1,12 @@
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use sea_orm_migration::seaql_migrations;
+#[cfg(feature = "access")]
+pub mod access;
 #[cfg(feature = "d1")]
 pub mod cloud;
 #[cfg(feature = "sqlite")]
 pub mod files;
-#[cfg(any(feature = "d1", feature = "postgres"))]
+#[cfg(feature = "access")]
 pub mod inbox;
 #[cfg(feature = "sqlite")]
 pub mod learning;

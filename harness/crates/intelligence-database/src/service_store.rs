@@ -14,10 +14,10 @@ pub struct Store<'a, C> {
 }
 
 impl<'a, C: ConnectionTrait> Store<'a, C> {
-    pub fn new(db: &'a C, space: intelligence_core::space::Space<'a>) -> Self {
+    pub fn new(db: &'a C, access: &'a crate::access::Access) -> Self {
         Self {
             db,
-            tenant: space.id(),
+            tenant: access.space(),
         }
     }
     pub fn inbox(&self) -> crate::inbox::Inbox<'_, C> {

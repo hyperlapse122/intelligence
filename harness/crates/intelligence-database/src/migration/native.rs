@@ -67,8 +67,12 @@ pub(super) async fn create(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 pub(super) async fn validate(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use crate::entities::access::{app_keys, app_requests, apps};
     use sea_orm::{EntityTrait, QuerySelect};
     let db = manager.get_connection();
+    apps::Entity::find().limit(0).all(db).await?;
+    app_keys::Entity::find().limit(0).all(db).await?;
+    app_requests::Entity::find().limit(0).all(db).await?;
     crate::entities::inbox::Entity::find()
         .limit(0)
         .all(db)

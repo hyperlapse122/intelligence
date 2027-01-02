@@ -1,7 +1,7 @@
 # Cloudflare Worker
 
 This deployment runs the Rust agent loop on Workers. D1 stores each run and its
-version under the authenticated tenant. R2 stores artifacts under that tenant's
+version under the space of the signed request. R2 stores artifacts under that tenant's
 prefix. D1 stores exact memory values, and OpenAI embeddings via AI Gateway and Vectorize provide
 similarity search with the tenant as the namespace. The `search` and
 `memory_search` tools query that namespace. Browser Run returns markdown from
@@ -20,9 +20,9 @@ pnpm exec cf d1 migrations apply "$INTELLIGENCE_D1_ID" --local
 pnpm run dev
 ```
 
-Put a JSON mapping of tenant IDs to unique, randomly generated bearer tokens in
-the `TENANT_TOKENS` entry of an ignored `.dev.vars` file. Each token needs at
-least 32 bytes. Use a different token per environment. The local Worker can
+Set `INTELLIGENCE_ENVIRONMENT=local` before the start and
+[register an app](../protocol/README.md#let-an-app-in) in the local D1
+database. The local Worker can
 create, read and cancel runs with simulated D1 and R2. Set
 `INTELLIGENCE_REMOTE_BINDINGS=1` and an authorized Cloudflare account to exercise
 Vectorize and Browser Run against designated resources.
@@ -34,13 +34,13 @@ Create a D1 database named `intelligence-state`, an R2 bucket named
 Use 768 dimensions with cosine similarity for `text-embedding-3-small`.
 Re-embed prior D1 entries before switching search traffic. Keep vectors from
 different models in separate indexes even when dimensions match. Export
-`INTELLIGENCE_D1_ID` and run `pnpm run db:generate` from this directory. Apply the generated batch to a fresh D1 database with
+`INTELLIGENCE_D1_ID` and run `pnpm run db:generate` from this directory. Apply the generated files to a fresh D1 database with
 `pnpm exec cf d1 migrations apply "$INTELLIGENCE_D1_ID"`.
 
 Set `CLOUDFLARE_ACCOUNT_ID`, `AI_GATEWAY_ID` and `OPENAI_MODEL` for the Worker
-build. Set `AI_GATEWAY_ID=intelligence` and keep authentication and BYOK-only mode enabled. Configure the OpenAI provider
-key under its default key alias. Set the Worker secrets `AI_GATEWAY_TOKEN` and
-`TENANT_TOKENS`. Set `BROWSER_ORIGINS` to a comma-separated list of HTTPS
+build. Set `INTELLIGENCE_ENVIRONMENT` to the name of the deployment. Set `AI_GATEWAY_ID=intelligence` and keep authentication and BYOK-only mode enabled. Configure the OpenAI provider
+key under its default key alias. Set the Worker secret `AI_GATEWAY_TOKEN` and
+[register each app](../protocol/README.md#let-an-app-in). Set `BROWSER_ORIGINS` to a comma-separated list of HTTPS
 origins you authorize. An empty value disables browsing. Browser Run uses the
 Worker binding and applies a same-origin request filter. Memory changes can take
 time to appear in Vectorize search.
@@ -61,10 +61,9 @@ uploading it, run `pnpm exec cf deploy --prebuilt --dry-run` from this directory
 | `POST /runs/{id}/retry` | Retry a failed run. |
 | `POST /runs/{id}/cancel` | Cancel a run. |
 
-Send `Authorization: Bearer <token>` for all run requests. IDs may contain
-letters, digits, underscores and hyphens, with a maximum of 64 bytes. Send
-`Content-Length` on creation. Successful run responses contain `version` and
-`run`. For actions on an existing run, pass its version as a quoted
+Sign every run request with an [app token](../protocol/README.md#token). IDs may contain
+letters, digits, underscores and hyphens, with a maximum of 64 bytes. Successful run
+responses contain `version` and `run`. For actions on an existing run, pass its version as a quoted
 `If-Match` value, such as `If-Match: "0"`. A version mismatch returns 412.
 Concurrent changes and actions that cannot proceed in the current state return
 409. Read the saved run before retrying either response.
@@ -76,38 +75,41 @@ artifact writes replace the same tenant-scoped key on retry.
 
 ## Background execution
 
-After creating a run, send an authenticated `POST /runs/{id}/drive` without
+After creating a run, send a signed `POST /runs/{id}/drive` without
 a body. A 202 response means the SQLite-backed RunDriver Agent scheduled a
 wake. Each wake reads D1 and attempts one versioned step. It stops when the
 run leaves Ready. Call drive again after approval, a receipt, or a manual retry.
-The Agent stores the tenant name and run ID. It resolves the bearer token from
-the current Worker secret at wake time. External actions require the trusted
+The Agent stores the run ID and the app, key and routes of the drive request. Each
+wake checks that the key is still registered and stops otherwise. External actions require the trusted
 operator client described in the [run guide](../../docs/runs.md).
 
-See [model selection](../../docs/runs.md#model-selection-and-checkpoint-compatibility) for tenant grants, delegate models and checkpoint checks.
+See [model selection](../../docs/runs.md#model-selection-and-checkpoint-compatibility) for space grants, delegate models and checkpoint checks.
 
 ## Conversation timers
 
-Use the tenant bearer token with
+Send a signed request with the `default` route to
 `PUT /conversations/{session}/timers/{operation}` and a JSON body such as
 `{"input":"Review totals","due":1900000000}`. The timestamp is Unix seconds.
 Use GET on the same path for the run ID, state and final answer. DELETE
-withdraws a scheduled input. Changed terms under an existing ID return 409.
+withdraws a scheduled or stopped input. Changed terms under an existing ID return 409.
 The default route handles these turns. Use the existing run controls to
 resolve approval waits and external receipts.
 
 A session Agent stores inputs, pinned goals and results in SQLite. It arms
 the earliest deadline, polls active runs at roughly ten-second intervals
 and schedules a five-minute backstop while work remains. These wakeups
-consume resources even for distant deadlines. Keep the same tenant ID
-and do not remove its token while a run is active. Avoid registering the
-same work in both operator and Agent queues.
+consume resources even for distant deadlines. Before you
+remove a key, repeat the PUT with the new one. A due timer whose last PUT was
+signed with a removed key gets the state `stopped`, and the later timers of the
+session run. The same PUT with a registered key continues it. Avoid registering
+the same work in both operator and Agent queues.
 
 Run `pnpm run test:spaces` after building the Worker locally. The fixture pre-cancels the run before scheduling.
 
 ## Trusted Service Binding client
 
-Use `spaceClient(binding, authorization)` in the calling Worker. It exposes
+Use `spaceClient(binding, sign)` in the calling Worker. `sign` gets each request
+and returns its [app token](../protocol/README.md#token). The client exposes
 `start`, `read`, `drive`, `cancel`, `approve`, `reject`, `retry`, `compact` and
 `receipt`. Bind each client to a verified user. Restrict review methods to
 authorized reviewers. Send the version of the reviewed snapshot for every
@@ -123,18 +125,17 @@ and out-of-space IDs, and sends no text metadata with new vector writes.
 For text-only routes, use `await client.stream(id, version)` to receive
 newline-delimited JSON. Use `client.steer(id, version, instruction)` to
 replace a ready run's goal between steps. See [live responses](../../docs/runs.md#live-responses-and-revised-instructions).
-The fresh D1 baseline includes the nullable memory.indexed marker. Do not
-point this build at a database created with the earlier baseline.
+Apply every migration before you deploy. Do not point this build at a
+database created before the SeaORM baseline.
 
 ## Scheduled index recovery
 
 Set `INDEX_REPAIR_CRON` in the build environment to a Cloudflare cron expression
 such as `*/5 * * * *` to register the scheduled handler on the next deployment.
 Omit it to leave periodic processing disabled. No public repair route is
-exposed. Each tick attempts one pending memory per configured space, in
-batches of four spaces. The handler uses the existing BYOK embedding
+exposed. Each tick attempts one pending memory in each of up to 100 spaces of
+apps with a registered key, four at a time. The handler uses the existing BYOK embedding
 connection. Failed writes remain pending for later ticks. Size the schedule
 and number of spaces for the Worker's subrequest and inference budgets.
 
 For queued input see [the run inbox](../../docs/runs.md#queue-a-follow-up-during-inference).
-Use the new baseline with both the run_inbox table and memory.indexed column.

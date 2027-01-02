@@ -150,10 +150,15 @@ impl Schedule {
     }
 }
 #[cfg(test)]
+fn signer() -> crate::Signer {
+    crate::Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap()
+}
+
+#[cfg(test)]
 #[tokio::test]
 async fn schedule_authority_and_restart() -> Result<()> {
     let db = SqlitePool::connect("sqlite::memory:").await?;
-    let runner = Runner::new("https://example.invalid", &"a".repeat(32), "one", "default")?;
+    let runner = Runner::new("https://example.invalid", signer(), "one", "default")?;
     let s = Schedule::open(db.clone(), &runner, "me").await?;
     s.propose(&Terms {
         id: "daily".into(),
@@ -192,11 +197,11 @@ async fn schedule_authority_and_restart() -> Result<()> {
 #[tokio::test]
 async fn another_route_cannot_claim_an_occurrence_or_review_it() -> Result<()> {
     let db = SqlitePool::connect("sqlite::memory:").await?;
-    let runner = Runner::new("https://example.invalid", &"a".repeat(32), "one", "alpha")?;
+    let runner = Runner::new("https://example.invalid", signer(), "one", "alpha")?;
     let alpha = Schedule::open(db.clone(), &runner, "sam").await?;
-    let other = Runner::new("https://example.invalid", &"a".repeat(32), "one", "beta")?;
+    let other = Runner::new("https://example.invalid", signer(), "one", "beta")?;
     let beta = Schedule::open(db.clone(), &other, "sam").await?;
-    let foreign = Runner::new("https://example.invalid", &"a".repeat(32), "two", "alpha")?;
+    let foreign = Runner::new("https://example.invalid", signer(), "two", "alpha")?;
     assert!(Schedule::open(db, &foreign, "sam").await.is_err());
 
     alpha

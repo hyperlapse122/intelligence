@@ -35,7 +35,7 @@ let written;
 const SEARCH = {
   async upsert([vector]) {
     attempts++;
-    if (vector.namespace !== "alice" || vector.values.length !== 768 || vector.metadata) {
+    if (vector.namespace !== "alpha_home" || vector.values.length !== 768 || vector.metadata) {
       throw new Error("Unexpected vector payload");
     }
     if (attempts === 1) {
@@ -45,7 +45,7 @@ const SEARCH = {
     if (vector.id !== written) throw new Error("Changed vector ID on retry");
   },
   async query(_, options) {
-    if (attempts !== 3 || options.namespace !== "alice") throw new Error("Invalid index retry");
+    if (attempts !== 3 || options.namespace !== "alpha_home") throw new Error("Invalid index retry");
     return {matches: [
       {id:"memory-999",score:0.99,metadata:{text:"foreign"}},
       {id:written,score:0.8,metadata:{text:"stale"}},

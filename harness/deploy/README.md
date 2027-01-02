@@ -1,6 +1,6 @@
 # Native run service
 
-The Rust service stores run state, artifacts, and tenant memory in PostgreSQL
+The Rust service stores run state, artifacts, and the memory of each space in PostgreSQL
 with pgvector. Several replicas can share a database. Each step takes a row
 lock before calling a provider or tool. PostgreSQL commits tool writes and the
 run update together. If a process dies during a provider call, the next
@@ -11,7 +11,7 @@ attempt can repeat the call and incur another provider charge.
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection URL. Install pgvector on the server and enable the `vector` extension in the database. The service creates its tables at startup. |
-| `INTELLIGENCE_TENANT_TOKENS` | JSON object that maps tenant IDs to distinct bearer tokens. Generate a random token of at least 32 visible ASCII characters for each tenant. |
+| `INTELLIGENCE_ENVIRONMENT` | Name of this deployment, such as `production`. Tokens for another name are refused. |
 | `OPENAI_BASE_URL` | Use `https://gateway.ai.cloudflare.com/v1/<account-id>/intelligence/openai` for BYOK, or a private OpenAI-compatible endpoint for on-premises operation. |
 | `OPENAI_MODEL` | Chat completion model. |
 | `OPENAI_EMBEDDING_MODEL` | Embedding model. Semantic search uses rows written with this model and the matching embedding dimension. |
@@ -23,7 +23,8 @@ attempt can repeat the call and incur another provider charge.
 | `INTELLIGENCE_BIND` | Listen address. The binary defaults to `127.0.0.1:8080`. The image defaults to `0.0.0.0:8080`. |
 
 Use `docker compose -f harness/deploy/compose.yaml up --build` from the repository
-root with the tenant and provider variables set. Compose includes a PostgreSQL
+root with the environment and provider variables set. Then
+[register an app](../protocol/README.md#let-an-app-in). Compose includes a PostgreSQL
 database with local development credentials and a named data volume.
 
 ## S3-compatible artifacts
@@ -62,9 +63,9 @@ to the cluster.
 
 ## HTTP API
 
-Supply `Authorization: Bearer <token>` for every run request. The token
-selects the tenant. Run IDs allow up to 128 ASCII letters, digits, hyphens,
-underscores, and dots, except the special path segments `.` and `..`.
+Sign every run request with an [app token](../protocol/README.md#token). It
+names the space. Run IDs allow up to 64 ASCII letters, digits, hyphens and
+underscores.
 
 | Request | Effect |
 | --- | --- |
@@ -83,15 +84,15 @@ the `ETag` header. Send that ETag as `If-Match` to advance, approve, retry, or
 cancel. A missing version yields 428. A stale version yields 412. A busy run,
 duplicate create, or unavailable transition yields 409.
 
-Memory and artifacts share keys across runs within their tenant. A put replaces
+Memory and artifacts share keys across runs within their space. A put replaces
 the current value for its key. Semantic memory search returns up to five rows
 by cosine distance. Browse and search return bounded responses to the model.
 
 Use the [run guide](../../docs/runs.md) to drive work, reject proposals,
-and reconcile external receipts. Only a trusted operator should hold a tenant
-token. The native server does not run operator-side adapters inside its pod.
+and reconcile external receipts. Only a trusted app server should hold a signing
+key. The native server does not run operator-side adapters inside its pod.
 
-See [model selection](../../docs/runs.md#model-selection-and-checkpoint-compatibility) for tenant grants, delegate models and checkpoint checks.
+See [model selection](../../docs/runs.md#model-selection-and-checkpoint-compatibility) for space grants, delegate models and checkpoint checks.
 
 ## Distributed jobs
 
@@ -101,16 +102,19 @@ The optional [worker Deployment](jobs.yaml) runs two gVisor replicas.
 Use a registry image pinned by digest when preparing a cluster rollout.
 Keep the native API and model credentials in the native service.
 
-Provision a dedicated PostgreSQL database per tenant. The worker role creates
+Provision a dedicated PostgreSQL database per space. The worker role creates
 the `agent_jobs` schema on first use. [SeaORM](../crates/intelligence-database/README.md) manages table versions. Configure the same
 `intelligence-jobs` Secret for every replica and the trusted submitting process.
 
 | Variable | Value |
 | --- | --- |
 | JOB_DATABASE_URL | Direct PostgreSQL connection string with verified TLS. Session locks require a stable session. Transaction pooling is incompatible. |
-| JOB_TENANT | Tenant matching the API token and database owner record |
-| JOB_ENDPOINT | Stable HTTPS API base URL trusted by the container. The sample HTTP ClusterIP needs a TLS front end. |
-| JOB_TOKEN | Tenant API token |
+| JOB_APP | Registered app id |
+| JOB_SPACE | The app's own name for the space. The database belongs to `<app>_<space>`. |
+| JOB_ENVIRONMENT | `INTELLIGENCE_ENVIRONMENT` of the run service |
+| JOB_KEY_ID | Id of the registered key |
+| JOB_ENDPOINT | Stable HTTPS API origin without a path, trusted by the container. The sample HTTP ClusterIP needs a TLS front end. |
+| JOB_KEY | [Secret of the app](../protocol/README.md#let-an-app-in). The worker signs every request with it. |
 | JOB_DAILY_MICROS | Shared daily allowance in positive integer micro-units |
 | JOB_CALL_MICROS | Per-call reservation in the same units. The default worker conservatively retains this charge when rates are absent. |
 | JOB_MODEL_RATES | Optional JSON map from model to prompt and completion rates, for example `{"model":[10,20]}` |
@@ -140,8 +144,8 @@ container termination on an isolated local network.
 Use [the conversation Deployment](conversations.yaml) alongside the group
 workers. It uses the same image and a separate Secret named
 `intelligence-conversations` with the same required variables as distributed
-jobs. Set `JOB_MODE=conversations` as in the manifest. Use a dedicated tenant
-database and identical endpoint, principal and route across replicas. The
+jobs. Set `JOB_MODE=conversations` as in the manifest. Use a dedicated
+database per space and identical endpoint, principal and route across replicas. The
 first advance binds that identity. The daily ledger is shared with detached
 groups in the same database. Each replica processes up to JOB_CONCURRENCY sessions concurrently
 and scans again five seconds after a pass.

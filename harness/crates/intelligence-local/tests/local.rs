@@ -5,7 +5,7 @@ use axum::{
     routing::{get, post},
 };
 use intelligence_local::*;
-use intelligence_transport::Runner;
+use intelligence_transport::{Runner, Signer};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -21,7 +21,12 @@ async fn serve(app: Router) -> Result<String> {
 }
 fn jobs(ws: &Workspace, url: &str, route: &str) -> Result<Jobs> {
     Jobs::new(
-        Runner::new(url, &"x".repeat(32), "tenant", route)?,
+        Runner::new(
+            url,
+            Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+            "tenant",
+            route,
+        )?,
         Some("operator"),
         Budget::new(ws.clone(), 500, 50, Default::default(), false)?,
     )
@@ -49,7 +54,9 @@ async fn backoff_survives_reopen_and_owner_changes_are_rejected() -> Result<()> 
     .await?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workspace");
-    let ws = Workspace::open(&path, "tenant").await?.with_clock(|| 100.);
+    let ws = Workspace::open(&path, "test_tenant")
+        .await?
+        .with_clock(|| 100.);
     let first = jobs(&ws, &url, "default")?;
     first
         .submit("a", &["broken".into()], "combine", 60, 10)
@@ -72,7 +79,7 @@ async fn backoff_survives_reopen_and_owner_changes_are_rejected() -> Result<()> 
     assert!(Workspace::open(&path, "other").await.is_err());
     let now = Arc::new(AtomicU64::new(102));
     let clock = now.clone();
-    let restored = Workspace::open(&path, "tenant")
+    let restored = Workspace::open(&path, "test_tenant")
         .await?
         .with_clock(move || clock.load(SeqCst) as f64);
     let other = jobs(&restored, &url, "different")?;
@@ -112,7 +119,7 @@ async fn stale_step_cannot_run_after_pause_and_resume() -> Result<()> {
     ))
     .await?;
     let dir = tempfile::tempdir()?;
-    let ws = Workspace::open(dir.path().join("db"), "tenant").await?;
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant").await?;
     let owner = jobs(&ws, &url, "default")?;
     owner
         .submit("a", &["first".into()], "combine", 60, 10)
@@ -152,7 +159,7 @@ async fn paused_deadline_and_external_receipt_block_ack() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let clock = Arc::new(AtomicU64::new(100));
     let now = clock.clone();
-    let ws = Workspace::open(dir.path().join("db"), "tenant")
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant")
         .await?
         .with_clock(move || now.load(SeqCst) as f64);
     let owner = jobs(&ws, &url, "default")?;
@@ -188,7 +195,7 @@ async fn timer_context_reset_and_archive() -> Result<()> {
     ))
     .await?;
     let dir = tempfile::tempdir()?;
-    let ws = Workspace::open(dir.path().join("db"), "tenant")
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant")
         .await?
         .with_clock(|| 100.);
     let owner = jobs(&ws, &url, "default")?;
@@ -196,7 +203,7 @@ async fn timer_context_reset_and_archive() -> Result<()> {
     let run = c.submit("chat", "op", "first", "reject", None).await?;
     assert_eq!(
         run,
-        "e36eddda0ba42564d1cb53fa9a7301f566ee9b6996230147a3dad42351959b1f"
+        "84ce3919021fb05912d5efb5ba0df23afcc39fc65ecbd866c74550e15eecb623"
     );
     assert!(
         c.submit("chat", "other", "x", "reject", None)
@@ -223,7 +230,7 @@ async fn timer_context_reset_and_archive() -> Result<()> {
 #[tokio::test]
 async fn timers_place_by_due_time_then_submission_order() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let ws = Workspace::open(dir.path().join("db"), "tenant")
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant")
         .await?
         .with_clock(|| 100.);
     let c = Conversations(ws);
@@ -243,7 +250,7 @@ async fn reservation_is_atomic_and_goal_limits_survive_daily_rollover() -> Resul
     let dir = tempfile::tempdir()?;
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
-    let ws = Workspace::open(dir.path().join("db"), "tenant")
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant")
         .await?
         .with_clock(move || now.load(SeqCst) as f64);
     sqlx::raw_sql("INSERT INTO goals(id,terms,cap,state) VALUES('g','{}',50,'active'); INSERT INTO goal_runs(run,goal,attempt,prompt) VALUES('r','g',1,'test');").execute(ws.pool()).await?;
@@ -281,7 +288,7 @@ async fn reopen_workspace_without_rekeying_jobs_or_turns() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workspace.db");
     {
-        let ws = Workspace::open(&path, "tenant").await?;
+        let ws = Workspace::open(&path, "test_tenant").await?;
         let owner = jobs(&ws, "http://127.0.0.1:12345", "default")?;
         owner
             .submit("legacy", &["first".into()], "combine", 60, 10)
@@ -290,7 +297,7 @@ async fn reopen_workspace_without_rekeying_jobs_or_turns() -> Result<()> {
             .submit("chat", "op", "first", "reject", None)
             .await?;
     }
-    let ws = Workspace::open(&path, "tenant").await?;
+    let ws = Workspace::open(&path, "test_tenant").await?;
     let owner = jobs(&ws, "http://127.0.0.1:12345", "default")?;
     let existing = owner
         .submit("legacy", &["first".into()], "combine", 60, 10)
@@ -298,7 +305,7 @@ async fn reopen_workspace_without_rekeying_jobs_or_turns() -> Result<()> {
 
     assert_eq!(
         existing.group,
-        "job_887b1f6ba5efd6fe8a90faf9717e935aa6231ca24cea9c27"
+        "job_29a0d6fdb7b9431ef11229fe5658066e514928c9c020baeb"
     );
     let c = Conversations(ws);
     c.submit("chat", "op", "first", "reject", None).await?;
@@ -323,7 +330,7 @@ async fn shutdown_drains_inflight_request_before_restart() -> Result<()> {
     ))
     .await?;
     let dir = tempfile::tempdir()?;
-    let ws = Workspace::open(dir.path().join("db"), "tenant").await?;
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant").await?;
     let owner = jobs(&ws, &url, "default")?;
     owner
         .submit("a", &["first".into()], "combine", 60, 10)
