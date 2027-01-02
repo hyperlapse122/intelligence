@@ -4,6 +4,17 @@
 //! what the other changed, or both changed the order and only one order can hold, a person
 //! decides. Nothing here looks at meaning: two lines that contradict each other merge, and the
 //! list of changes is what shows it.
+//!
+//! A line that is gone in one place and a new line in another can be one line that was moved and
+//! reworded, and no rule about words can tell for sure. So what happens depends on what a wrong
+//! guess would cost:
+//! - In a place that became a choice, a side took a line away without a replacement there, and
+//!   added a new line elsewhere. An answer about that place alone could keep both versions of the
+//!   line, so the person chooses between the two complete drafts. A side that replaced its lines in
+//!   that place keeps the choice about them.
+//! - Both sides took the line away, and one of them added a new line elsewhere. Nothing is lost
+//!   when they merge, and the list shows it. Two people who tick off the same item must not be
+//!   asked each time. Only a new line that looks like the old one asks.
 
 mod diff;
 mod ending;
@@ -113,9 +124,10 @@ pub fn merge(base: &str, mine: &str, theirs: &str) -> Result<Merge, MergeError> 
     if mine == base {
         return unmerged(theirs);
     }
-    let conflict = Conflict {
-        segments: line::merge(&ending::split_all([base, mine, theirs])),
+    let Some(segments) = line::merge(&ending::split_all([base, mine, theirs])) else {
+        return Ok(Merge::Conflicted(Conflict::whole(base, mine, theirs)));
     };
+    let conflict = Conflict { segments };
     if conflict.choices() > 0 {
         return Ok(Merge::Conflicted(conflict));
     }
@@ -155,7 +167,10 @@ pub fn resolve(
 impl Conflict {
     /// One choice between the two complete versions.
     pub fn whole(base: &str, mine: &str, theirs: &str) -> Self {
-        let [base, mine, theirs] = [base, mine, theirs].map(ending::split);
+        let [base, mine, theirs] = [base, mine, theirs].map(|draft| {
+            let lines = ending::split(draft).into_iter();
+            lines.map(|line| line.as_written([None; 3])).collect()
+        });
         Self {
             segments: vec![Segment::Choice {
                 base,

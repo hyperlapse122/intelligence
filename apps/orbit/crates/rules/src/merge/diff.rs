@@ -235,6 +235,15 @@ fn result(region: &Region, side: usize) -> Vec<Source> {
     }
 }
 
+/// The region of each unit of the base, mine and theirs.
+fn regions_of(regions: &[Region]) -> [Vec<usize>; 3] {
+    [BASE, MINE, THEIRS].map(|side| {
+        let all = regions.iter().enumerate();
+        all.flat_map(|(index, region)| region.at[side].clone().map(move |_| index))
+            .collect()
+    })
+}
+
 /// A unit of the base that one side took from its place and added elsewhere with other words.
 pub struct EditedMove {
     pub side: usize,
@@ -249,12 +258,8 @@ pub struct EditedMove {
 impl EditedMove {
     /// The regions of the two ends, when answering only one of them would keep both versions of
     /// the unit. Two ends that nobody is asked about can stay apart.
-    fn split(&self, regions: &[Region]) -> Option<(usize, usize)> {
-        let region_of = |side: usize, unit: usize| {
-            let holds = |region: &Region| region.at[side].contains(&unit);
-            regions.iter().position(holds)
-        };
-        let (gone, added) = (region_of(BASE, self.from)?, region_of(self.side, self.to)?);
+    fn split(&self, regions: &[Region], region_of: &[Vec<usize>; 3]) -> Option<(usize, usize)> {
+        let (gone, added) = (region_of[BASE][self.from], region_of[self.side][self.to]);
         let (own, origin) = match self.side {
             MINE => (Outcome::Mine, Origin::Mine),
             _ => (Outcome::Theirs, Origin::Theirs),
@@ -282,24 +287,68 @@ pub fn join_moves(
     edited: &[EditedMove],
 ) {
     loop {
+        let region_of = regions_of(regions);
         let mut spans = split_moves(regions, units, has_content);
-        spans.extend(contradicted_orders(regions, units, has_content, edited));
-        spans.extend(edited.iter().filter_map(|edited| edited.split(regions)));
+        spans.extend(contradicted_orders(
+            regions,
+            &region_of,
+            units,
+            has_content,
+            edited,
+        ));
+        let split = |edited: &EditedMove| edited.split(regions, &region_of);
+        spans.extend(edited.iter().filter_map(split));
         if !join(regions, spans) {
             return;
         }
     }
 }
 
-fn split_moves(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(usize, usize)> {
-    // How often each unit is in the base, mine, theirs, and in the result: at least and at most,
-    // whatever the answer to each conflict is.
-    let mut counts = vec![[0usize; 5]; has_content.len()];
-    for (slot, side) in units.iter().enumerate() {
-        for unit in side {
-            counts[*unit as usize][slot] += 1;
+/// How often each unit is in the base, mine and theirs.
+pub fn counts(units: &Units, size: usize) -> [Vec<usize>; 3] {
+    [BASE, MINE, THEIRS].map(|side| {
+        let mut counts = vec![0; size];
+        for unit in &units[side] {
+            counts[*unit as usize] += 1;
         }
-    }
+        counts
+    })
+}
+
+/// Whether a side took a unit out of a conflict without a replacement there, and has a new unit
+/// elsewhere. That can be the same unit in other words, and then an answer could keep both.
+pub fn has_unclear_move(regions: &[Region], units: &Units, has_content: &[bool]) -> bool {
+    let counts = counts(units, has_content.len());
+    [(MINE, THEIRS), (THEIRS, MINE)]
+        .into_iter()
+        .any(|(side, other)| {
+            let count = |units: &[u32], is_wanted: &dyn Fn(usize) -> bool| {
+                let units = units.iter().map(|unit| *unit as usize);
+                units
+                    .filter(|unit| has_content[*unit] && is_wanted(*unit))
+                    .count()
+            };
+            let is_gone = |unit: usize| counts[side][unit] < counts[BASE][unit];
+            let is_new = |unit: usize| counts[BASE][unit] == 0;
+            // An answer for the other side keeps what both added.
+            let is_own = |unit: usize| is_new(unit) && counts[other][unit] == 0;
+            let all = count(&units[side], &is_own);
+            let mut conflicts = regions
+                .iter()
+                .filter(|region| region.outcome == Outcome::Conflict);
+            conflicts.any(|region| {
+                let here = &units[side][region.at[side].clone()];
+                let gone = count(&units[BASE][region.at[BASE].clone()], &is_gone);
+                gone > count(here, &is_new) && all > count(here, &is_own)
+            })
+        })
+}
+
+fn split_moves(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(usize, usize)> {
+    let [base, mine, theirs] = counts(units, has_content.len());
+    // How often each unit is in the result: at least and at most, whatever the answer to each
+    // conflict is.
+    let mut left_of = vec![[0usize; 2]; has_content.len()];
     for region in regions {
         let mut left: HashMap<u32, [usize; 2]> = HashMap::new();
         for side in [MINE, THEIRS] {
@@ -309,13 +358,15 @@ fn split_moves(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(
             }
         }
         for (unit, [mine, theirs]) in left {
-            counts[unit as usize][3] += mine.min(theirs);
-            counts[unit as usize][4] += mine.max(theirs);
+            left_of[unit as usize][0] += mine.min(theirs);
+            left_of[unit as usize][1] += mine.max(theirs);
         }
     }
     let is_broken = |unit: u32| {
-        let [base, mine, theirs, least, most] = counts[unit as usize];
-        has_content[unit as usize]
+        let unit = unit as usize;
+        let [least, most] = left_of[unit];
+        let (base, mine, theirs) = (base[unit], mine[unit], theirs[unit]);
+        has_content[unit]
             && (most > mine.max(theirs)
                 || (mine == base && most > theirs)
                 || (theirs == base && most > mine)
@@ -340,6 +391,7 @@ fn split_moves(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(
 /// Two lines that one side put in a new order and that the result has in the old one.
 fn contradicted_orders(
     regions: &[Region],
+    region_of: &[Vec<usize>; 3],
     units: &Units,
     has_content: &[bool],
     edited: &[EditedMove],
@@ -349,6 +401,18 @@ fn contradicted_orders(
     if !places.iter().all(is_reordered) {
         return Vec::new();
     }
+    // The first and the last region that a line of the base is in, on any side.
+    let reach: Vec<(usize, usize)> = (0..units[BASE].len())
+        .map(|line| {
+            let own = region_of[BASE][line];
+            let moved = [MINE, THEIRS]
+                .into_iter()
+                .filter_map(|side| Some(region_of[side][places[side - 1][line]?]));
+            moved.fold((own, own), |(first, last), region| {
+                (first.min(region), last.max(region))
+            })
+        })
+        .collect();
     let mut spans = Vec::new();
     for answer in [MINE, THEIRS] {
         // Where the lines of mine and theirs are in the result, and in which region.
@@ -387,17 +451,8 @@ fn contradicted_orders(
                     if at_b.is_none() || at_a <= at_b || !is_contradicted(side, a, b) {
                         continue;
                     }
-                    let of_pair = |region: &Region| {
-                        [a, b].into_iter().any(|line| {
-                            region.at[BASE].contains(&line)
-                                || [MINE, THEIRS].into_iter().any(|side| {
-                                    places[side - 1][line]
-                                        .is_some_and(|line| region.at[side].contains(&line))
-                                })
-                        })
-                    };
-                    let first = regions.iter().position(of_pair);
-                    spans.extend(first.zip(regions.iter().rposition(of_pair)));
+                    let (first, last) = (reach[a].0.min(reach[b].0), reach[a].1.max(reach[b].1));
+                    spans.push((first, last));
                 }
             }
         }
@@ -425,20 +480,21 @@ fn places(
     };
     let (in_base, _) = only(BASE);
     let (on_side, place) = only(side);
+    let mut moved = vec![None; units[BASE].len()];
+    for edited in edited.iter().rev() {
+        if edited.side == side && edited.is_closest {
+            moved[edited.from] = Some(edited.to);
+        }
+    }
     let mut out = Vec::new();
     for region in regions {
         let is_aligned = region.at[BASE].len() == region.at[side].len();
         for line in region.at[BASE].clone() {
             let unit = units[BASE][line] as usize;
             let aligned = region.at[side].start + line - region.at[BASE].start;
-            let moved = edited
-                .iter()
-                .find(|edited| edited.side == side && edited.from == line && edited.is_closest);
             out.push(match (in_base[unit], on_side[unit]) {
                 (1, 1) if has_content[unit] => Some(place[unit]),
-                (1, 0) => moved
-                    .map(|edited| edited.to)
-                    .or(is_aligned.then_some(aligned)),
+                (1, 0) => moved[line].or(is_aligned.then_some(aligned)),
                 _ => None,
             });
         }

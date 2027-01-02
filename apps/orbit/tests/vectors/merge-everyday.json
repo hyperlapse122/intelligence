@@ -3183,12 +3183,11 @@
         "ok": {
           "conflicted": {
             "segments": [
-              {"agreed": {"lines": ["남김"]}},
               {
                 "choice": {
-                  "base": ["마감: 화요일", "세부 확인", "주문 발송"],
-                  "mine": ["세부 확인", "주문 발송", "마감: 목요일"],
-                  "theirs": ["마감: 수요일", "세부 확인", "주문 발송"]
+                  "base": ["남김", "마감: 화요일", "세부 확인", "주문 발송"],
+                  "mine": ["남김", "세부 확인", "주문 발송", "마감: 목요일"],
+                  "theirs": ["남김", "마감: 수요일", "세부 확인", "주문 발송"]
                 }
               }
             ]
@@ -4090,7 +4089,7 @@
       }
     },
     {
-      "name": "two-moves-make-two-choices",
+      "name": "two-moves-in-two-choices-offer-the-complete-versions",
       "rows": ["AND-024"],
       "call": "merge",
       "input": {
@@ -4102,9 +4101,13 @@
         "ok": {
           "conflicted": {
             "segments": [
-              {"choice": {"base": ["예산 100", "회의"], "mine": ["회의", "예산 200"], "theirs": ["예산 300", "회의"]}},
-              {"agreed": {"lines": ["점심"]}},
-              {"choice": {"base": ["비용 100", "저녁"], "mine": ["저녁", "비용 200"], "theirs": ["비용 300", "저녁"]}}
+              {
+                "choice": {
+                  "base": ["예산 100", "회의", "점심", "비용 100", "저녁"],
+                  "mine": ["회의", "예산 200", "점심", "저녁", "비용 200"],
+                  "theirs": ["예산 300", "회의", "점심", "비용 300", "저녁"]
+                }
+              }
             ]
           }
         }
@@ -4317,6 +4320,214 @@
               {"after": "끝!", "before": "끝", "change": "edited", "line": 1, "lines": 1, "origin": "theirs"}
             ],
             "text": "가나\n끝!"
+          }
+        }
+      }
+    },
+    {
+      "name": "amount-with-cents-moved-vs-edited",
+      "call": "merge",
+      "input": {"base": "장보기\n$100\n우유\n빵", "mine": "장보기\n우유\n빵\n$125.50", "theirs": "장보기\n$150\n우유\n빵"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["장보기", "$100", "우유", "빵"],
+                  "mine": ["장보기", "우유", "빵", "$125.50"],
+                  "theirs": ["장보기", "$150", "우유", "빵"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "amount-with-cents-moved-vs-edited/mine",
+      "call": "resolve",
+      "input": {
+        "base": "장보기\n$100\n우유\n빵",
+        "mine": "장보기\n우유\n빵\n$125.50",
+        "theirs": "장보기\n$150\n우유\n빵",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "장보기\n우유\n빵\n$125.50"}}
+    },
+    {
+      "name": "amount-with-cents-moved-vs-edited/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "장보기\n$100\n우유\n빵",
+        "mine": "장보기\n우유\n빵\n$125.50",
+        "theirs": "장보기\n$150\n우유\n빵",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "장보기\n$150\n우유\n빵"}}
+    },
+    {
+      "name": "date-in-another-form-moved-vs-edited",
+      "call": "merge",
+      "input": {"base": "장보기\n2026-01-20\n우유\n빵", "mine": "장보기\n우유\n빵\n1/21/2026", "theirs": "장보기\n2026-01-22\n우유\n빵"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["장보기", "2026-01-20", "우유", "빵"],
+                  "mine": ["장보기", "우유", "빵", "1/21/2026"],
+                  "theirs": ["장보기", "2026-01-22", "우유", "빵"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "date-in-another-form-moved-vs-edited/mine",
+      "call": "resolve",
+      "input": {
+        "base": "장보기\n2026-01-20\n우유\n빵",
+        "mine": "장보기\n우유\n빵\n1/21/2026",
+        "theirs": "장보기\n2026-01-22\n우유\n빵",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "장보기\n우유\n빵\n1/21/2026"}}
+    },
+    {
+      "name": "date-in-another-form-moved-vs-edited/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "장보기\n2026-01-20\n우유\n빵",
+        "mine": "장보기\n우유\n빵\n1/21/2026",
+        "theirs": "장보기\n2026-01-22\n우유\n빵",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "장보기\n2026-01-22\n우유\n빵"}}
+    },
+    {
+      "name": "reworded-line-moved-vs-edited",
+      "call": "merge",
+      "input": {
+        "base": "본관 회의\n우유 사기\n빵 사기\n청소하기",
+        "mine": "우유 사기\n빵 사기\n청소하기\n별관 회의",
+        "theirs": "신관 회의\n우유 사기\n빵 사기\n청소하기"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["본관 회의", "우유 사기", "빵 사기", "청소하기"],
+                  "mine": ["우유 사기", "빵 사기", "청소하기", "별관 회의"],
+                  "theirs": ["신관 회의", "우유 사기", "빵 사기", "청소하기"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "reworded-line-moved-vs-edited/mine",
+      "call": "resolve",
+      "input": {
+        "base": "본관 회의\n우유 사기\n빵 사기\n청소하기",
+        "mine": "우유 사기\n빵 사기\n청소하기\n별관 회의",
+        "theirs": "신관 회의\n우유 사기\n빵 사기\n청소하기",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "우유 사기\n빵 사기\n청소하기\n별관 회의"}}
+    },
+    {
+      "name": "reworded-line-moved-vs-edited/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "본관 회의\n우유 사기\n빵 사기\n청소하기",
+        "mine": "우유 사기\n빵 사기\n청소하기\n별관 회의",
+        "theirs": "신관 회의\n우유 사기\n빵 사기\n청소하기",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "신관 회의\n우유 사기\n빵 사기\n청소하기"}}
+    },
+    {
+      "name": "a-line-that-looks-like-the-moved-one-is-no-answer",
+      "call": "merge",
+      "input": {
+        "base": "회의 본관\n우유 사기\n빵 사기\n청소하기",
+        "mine": "우유 사기\n빵 사기\n회의 준비물\n청소하기\n별관 모임",
+        "theirs": "회의 신관\n우유 사기\n빵 사기\n청소하기"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["회의 본관", "우유 사기", "빵 사기", "청소하기"],
+                  "mine": ["우유 사기", "빵 사기", "회의 준비물", "청소하기", "별관 모임"],
+                  "theirs": ["회의 신관", "우유 사기", "빵 사기", "청소하기"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a-line-that-looks-like-the-moved-one-is-no-answer/mine",
+      "call": "resolve",
+      "input": {
+        "base": "회의 본관\n우유 사기\n빵 사기\n청소하기",
+        "mine": "우유 사기\n빵 사기\n회의 준비물\n청소하기\n별관 모임",
+        "theirs": "회의 신관\n우유 사기\n빵 사기\n청소하기",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "우유 사기\n빵 사기\n회의 준비물\n청소하기\n별관 모임"}}
+    },
+    {
+      "name": "a-line-that-looks-like-the-moved-one-is-no-answer/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "회의 본관\n우유 사기\n빵 사기\n청소하기",
+        "mine": "우유 사기\n빵 사기\n회의 준비물\n청소하기\n별관 모임",
+        "theirs": "회의 신관\n우유 사기\n빵 사기\n청소하기",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "회의 신관\n우유 사기\n빵 사기\n청소하기"}}
+    },
+    {
+      "name": "reworded-line-moved-vs-deleted",
+      "call": "merge",
+      "input": {"base": "본관 회의\n우유 사기\n빵 사기\n청소하기", "mine": "우유 사기\n빵 사기\n청소하기\n별관 회의", "theirs": "우유 사기\n빵 사기\n청소하기"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "", "before": "본관 회의", "change": "deleted", "line": 0, "lines": 0, "origin": "both"},
+              {"after": "별관 회의", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "mine"}
+            ],
+            "text": "우유 사기\n빵 사기\n청소하기\n별관 회의"
+          }
+        }
+      }
+    },
+    {
+      "name": "added-line-with-another-ending-vs-edit",
+      "call": "merge",
+      "input": {"base": "하나\r\n둘\r\n셋", "mine": "하나\r\n둘\r\n셋\n넷", "theirs": "하나\r\n둘\r\n셋!"},
+      "output": {
+        "ok": {
+          "merged": {
+            "notices": [
+              {"after": "셋!", "before": "셋", "change": "edited", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "넷", "before": "", "change": "inserted", "line": 3, "lines": 1, "origin": "mine"}
+            ],
+            "text": "하나\r\n둘\r\n셋!\n넷"
           }
         }
       }

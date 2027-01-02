@@ -221,6 +221,34 @@ proptest! {
         prop_assert_eq!(merged.text, draft(&|by| by != 0));
     }
 
+    /// One side adds lines with other endings below a last line that has none yet. The other side
+    /// edits lines, and its last line says nothing about endings.
+    #[test]
+    fn an_edit_changes_no_ending_that_the_other_side_added(
+        lines in vec((any::<bool>(), any::<bool>()), 1..8),
+        added in vec(any::<bool>(), 1..4),
+    ) {
+        let draft = |is_edited: bool, added: &[bool]| -> String {
+            let last = lines.len() - 1;
+            let own = lines.iter().enumerate().map(|(at, (crlf, by_theirs))| {
+                let edit = if is_edited && *by_theirs { " 고침" } else { "" };
+                (format!("{at}번 줄{edit}"), if at < last { Some(*crlf) } else { added.first().copied() })
+            });
+            let new = (0..added.len()).map(|at| (format!("새 {at}"), added.get(at + 1).copied()));
+            let end = |crlf| match crlf {
+                None => "",
+                Some(true) => "\r\n",
+                Some(false) => "\n",
+            };
+            own.chain(new).map(|(text, crlf)| text + end(crlf)).collect()
+        };
+        let base = draft(false, &[]);
+        let Merge::Merged(merged) = merge(&base, &draft(false, &added), &draft(true, &[])).unwrap() else {
+            panic!("a conflict");
+        };
+        prop_assert_eq!(merged.text, draft(true, &added));
+    }
+
     #[test]
     fn a_draft_that_only_one_side_changed_stays_as_it_is([base, mine, _] in drafts()) {
         let whole = Merge::Merged(Merged { text: mine.clone(), notices: vec![] });
@@ -543,6 +571,110 @@ mod followed {
                         prop_assert!(order(own) != Some(false) || !found, "{a:?} {b:?} in {text:?}");
                         let undone = is_merged && order(other) == Some(false) && found;
                         prop_assert!(!undone, "{a:?} {b:?} in {text:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Drafts in which every line keeps the number at its end. An edit leaves the first word too, which
+/// makes the line look like the old one, or nothing else, so that no rule about words can follow it.
+mod reworded {
+    use super::*;
+
+    const WORDS: [&str; 7] = ["회의", "우유", "예산", "청소", "서류", "전화", "여행"];
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Edit(usize, bool),
+        Delete(usize),
+        Move(usize, usize),
+        MoveAndEdit(usize, usize, bool),
+    }
+
+    fn ops() -> impl Strategy<Value = Vec<Op>> {
+        let at = 0..64usize;
+        let op = prop_oneof![
+            (at.clone(), any::<bool>()).prop_map(|(at, is_alike)| Op::Edit(at, is_alike)),
+            at.clone().prop_map(Op::Delete),
+            (at.clone(), at.clone()).prop_map(|(from, to)| Op::Move(from, to)),
+            (at.clone(), at, any::<bool>())
+                .prop_map(|(from, to, is_alike)| Op::MoveAndEdit(from, to, is_alike)),
+        ];
+        vec(op, 1..5)
+    }
+
+    fn apply(base: &[String], ops: &[Op], side: &str) -> Vec<String> {
+        let mut lines = base.to_vec();
+        for (count, op) in ops.iter().enumerate() {
+            let size = lines.len();
+            let edited = |line: &str, is_alike: bool| {
+                let start = if is_alike {
+                    line.split(' ').next().unwrap()
+                } else {
+                    "고쳐"
+                };
+                format!("{start} {side}{count} {}", number(line))
+            };
+            match *op {
+                _ if size == 0 => {}
+                Op::Edit(at, is_alike) => lines[at % size] = edited(&lines[at % size], is_alike),
+                Op::Delete(at) => {
+                    lines.remove(at % size);
+                }
+                Op::Move(from, to) => {
+                    let line = lines.remove(from % size);
+                    lines.insert(to % size, line);
+                }
+                Op::MoveAndEdit(from, to, is_alike) => {
+                    let line = edited(&lines.remove(from % size), is_alike);
+                    lines.insert(to % size, line);
+                }
+            }
+        }
+        lines
+    }
+
+    fn number(line: &str) -> &str {
+        line.rsplit(' ').next().unwrap()
+    }
+
+    fn versions<'a>(lines: &'a [String], wanted: &str) -> Vec<&'a String> {
+        let lines = lines.iter();
+        lines.filter(|line| number(line) == wanted).collect()
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// The question shows a line that one side took away and did not replace there. The answer
+        /// for the other side then has the line once and as that side wrote it.
+        #[test]
+        fn an_answer_has_a_line_of_the_question_as_that_side_wrote_it(
+            size in 1..=WORDS.len(), mine in ops(), theirs in ops(),
+        ) {
+            let base: Vec<String> = WORDS[..size].iter().enumerate().map(|(at, word)| format!("{word} 원래 {at}")).collect();
+            let sides = [apply(&base, &mine, "나"), apply(&base, &theirs, "남")];
+            let texts = [base.join("\n"), sides[0].join("\n"), sides[1].join("\n")];
+            let result = run(&texts);
+            let Merge::Conflicted(conflict) = &result else {
+                return Ok(());
+            };
+            for (is_mine, pick, own) in [(true, Pick::Mine, &sides[0]), (false, Pick::Theirs, &sides[1])] {
+                let text = lines(&picked(&result, &texts, pick).text);
+                for segment in &conflict.segments {
+                    let Segment::Choice { base, mine, theirs, .. } = segment else { continue };
+                    // A side that replaced its lines in this place is asked about them here only.
+                    let other = if is_mine { theirs } else { mine };
+                    let gone = base.iter().filter(|line| !other.contains(line)).count();
+                    let new = other.iter().filter(|line| !base.contains(line)).count();
+                    if new >= gone {
+                        continue;
+                    }
+                    for line in base {
+                        let (found, wanted) = (versions(&text, number(line)), versions(own, number(line)));
+                        prop_assert_eq!(found, wanted, "{} in {:?}", line, text);
                     }
                 }
             }

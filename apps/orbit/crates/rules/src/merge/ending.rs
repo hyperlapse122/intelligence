@@ -1,22 +1,24 @@
-//! Line endings are invisible, so they are merged apart from the text and are not listed. A line
-//! that ends with a carriage return and a line feed keeps the carriage return.
+//! Line endings are invisible, so they are merged apart from the text and are not listed.
+
+/// A line and what ends it. In a segment, a line that ends with a carriage return and a line feed
+/// keeps the carriage return.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Line {
+    pub text: String,
+    is_crlf: bool,
+    /// Nothing ends the last line of a draft. It gets the ending before it, in case another line
+    /// follows it in the merged text, but the ending of any other line says more.
+    is_last: bool,
+}
 
 /// The drafts as lines. When one side changed every line ending, the whole merge uses its ending.
-pub fn split_all(drafts: [&str; 3]) -> [Vec<String>; 3] {
+pub fn split_all(drafts: [&str; 3]) -> [Vec<Line>; 3] {
     let [base, mine, theirs] = drafts.map(only_ending);
     let changed = |side: Option<bool>| side.filter(|side| base.is_some_and(|base| base != *side));
     let mut sides = drafts.map(split);
-    // A side of one line says nothing about endings.
-    if let Some(ending) = sides[0].last().map(|line| is_crlf(line)) {
-        for side in &mut sides[1..] {
-            if let [line] = side.as_mut_slice() {
-                *line = with_ending(text(line), ending);
-            }
-        }
-    }
-    if let Some(crlf) = changed(mine).or(changed(theirs)) {
+    if let Some(is_crlf) = changed(mine).or(changed(theirs)) {
         for line in sides.iter_mut().flatten() {
-            *line = with_ending(text(line), crlf);
+            line.is_crlf = is_crlf;
         }
     }
     sides
@@ -29,25 +31,27 @@ fn only_ending(draft: &str) -> Option<bool> {
     (breaks > 0 && (crlf == 0 || crlf == breaks)).then_some(crlf > 0)
 }
 
-/// The last line has no ending. It gets the one before it, in case another line follows it in
-/// the merged text.
-pub fn split(draft: &str) -> Vec<String> {
-    let mut lines: Vec<String> = draft.split('\n').map(str::to_owned).collect();
-    if let [.., before, last] = lines.as_mut_slice()
-        && is_crlf(before)
-        && !is_crlf(last)
-    {
-        last.push('\r');
-    }
-    lines
+pub fn split(draft: &str) -> Vec<Line> {
+    let count = draft.split('\n').count();
+    let mut before = false;
+    let lines = draft.split('\n').enumerate().map(|(at, line)| {
+        let is_last = at + 1 == count;
+        before = line.ends_with('\r') || (is_last && before);
+        Line {
+            text: text(line).to_owned(),
+            is_crlf: before,
+            is_last,
+        }
+    });
+    lines.collect()
 }
 
 /// The lines of a text that a person typed in place of `line`.
 pub fn split_like(typed: &str, line: Option<&String>) -> Vec<String> {
-    let crlf = line.is_some_and(|line| is_crlf(line));
-    split(typed)
-        .iter()
-        .map(|typed| with_ending(text(typed), crlf))
+    let is_crlf = line.is_some_and(|line| line.ends_with('\r'));
+    let typed = split(typed).into_iter();
+    typed
+        .map(|typed| with_ending(&typed.text, is_crlf))
         .collect()
 }
 
@@ -56,25 +60,35 @@ pub fn join(lines: &[String]) -> String {
     text(&joined).to_owned()
 }
 
-/// The line without its ending.
+/// The line of a segment without its ending.
 pub fn text(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
 
-fn is_crlf(line: &str) -> bool {
-    line.ends_with('\r')
+fn with_ending(text: &str, is_crlf: bool) -> String {
+    format!("{text}{}", if is_crlf { "\r" } else { "" })
 }
 
-fn with_ending(text: &str, crlf: bool) -> String {
-    format!("{text}{}", if crlf { "\r" } else { "" })
-}
+impl Line {
+    /// The line as its side wrote it. `same` are the lines in this place on all sides.
+    pub fn as_written(&self, same: [Option<&Self>; 3]) -> String {
+        if self.is_last {
+            self.merged(&self.text, same)
+        } else {
+            with_ending(&self.text, self.is_crlf)
+        }
+    }
 
-/// `text` with the ending of the side that changed it.
-pub fn merge(text: &str, [base, mine, theirs]: [&str; 3]) -> String {
-    let changed = if is_crlf(mine) == is_crlf(base) {
-        theirs
-    } else {
-        mine
-    };
-    with_ending(text, is_crlf(changed))
+    /// `text` in place of this line, with the ending of the side that changed the ending.
+    pub fn merged(&self, text: &str, [base, mine, theirs]: [Option<&Self>; 3]) -> String {
+        let known =
+            |line: Option<&Self>| line.filter(|line| !line.is_last).map(|line| line.is_crlf);
+        let base = known(base);
+        let mut sides = [known(mine), known(theirs)].into_iter().flatten();
+        let is_crlf = match base {
+            Some(base) => sides.find(|side| *side != base).unwrap_or(base),
+            None => sides.max().unwrap_or(self.is_crlf),
+        };
+        with_ending(text, is_crlf)
+    }
 }
