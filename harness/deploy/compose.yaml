@@ -1,3 +1,5 @@
+# Names the volume. Without it the name follows the directory.
+name: native
 services:
   native:
     build:

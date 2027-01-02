@@ -48,7 +48,7 @@ separate directory before regenerating.
 
 ## Verification
 
-Run `cargo test --locked -p intelligence-database --all-features --all-targets` for fresh
+In `harness`, run `cargo test --locked -p intelligence-database --all-features --all-targets` for fresh
 initialization, competing writers, rollback, tenant isolation and lease
 fencing. Run the [container checks](../../../docs/migration-review.md#local-verification)
 for PostgreSQL. In harness/cloud, run `pnpm run build` and `pnpm run test:spaces`

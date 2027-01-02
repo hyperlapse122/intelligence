@@ -132,8 +132,9 @@ Pull requests and pushes to main run these checks on Ubuntu with both
 default features and all features enabled. Keep `--cap-lints` out of the
 Cargo configuration of both workspaces so it cannot weaken inherited lints. Use
 `cargo fmt --all` to correct formatting. If a manifest change makes the lockfile
-stale, run `cargo check --workspace`, review the Cargo.lock diff and commit
-it with the manifest. Fix any Clippy diagnostic or failing test before pushing.
+stale, run `cargo check --workspace` in the workspace of that manifest (the
+repository root or `harness`), review the Cargo.lock diff and commit it with the
+manifest. Fix any Clippy diagnostic or failing test before pushing.
 
 ## Add a library
 
@@ -154,8 +155,8 @@ The glob in `harness/Cargo.toml` picks up the new crate. The publish line inheri
 the workspace's `false` value. The lints section applies the workspace ban on unsafe code.
 If the policy check names a manifest, check both settings in that file.
 Declare shared dependencies under `[workspace.dependencies]` in that file
-and opt in from each consumer. Run `cargo check --workspace` and the checks
-above before committing.
+and opt in from each consumer. Run `cargo check --workspace` in `harness`
+and the checks above before committing.
 
 ## Platform boundaries
 

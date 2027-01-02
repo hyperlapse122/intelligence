@@ -131,13 +131,13 @@ generation checks. See the [decision log](decisions.tsv).
 
 ### Repeat the checks
 
-Run the [workspace checks](../../README.md#check-a-change), then run the
-standalone consumer as described in the API guide. Use a disposable
+Run the [workspace checks](../../README.md#check-a-change). Use a disposable
 TEST_DATABASE_URL for the jobs suite. With local Node and a preloaded
-node:24-bookworm-slim image, run the optional fixture tests separately.
+node:24-bookworm-slim image, run the optional fixture tests separately. Start in the repository root.
 
 ```sh
 cargo test --locked -p intelligence --test services --test memory
+cd harness
 cargo test --locked -p intelligence-jobs
 cargo test --locked --all-features -p intelligence-integrations --test reviews node_guest_plugin_and_resume -- --ignored
 TEST_DOCKER_SOCKET=/var/run/docker.sock cargo test --locked --all-features -p intelligence-tools --lib docker_isolation_and_limits -- --ignored

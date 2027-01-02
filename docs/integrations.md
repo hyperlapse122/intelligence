@@ -92,4 +92,4 @@ The adapter checks open and closed issues, skips pull requests and returns a mat
 
 ## Verification
 
-Run `cargo test --locked -p intelligence-integrations` with local service simulators.
+In `harness`, run `cargo test --locked -p intelligence-integrations` with local service simulators.

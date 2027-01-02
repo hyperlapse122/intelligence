@@ -1,6 +1,5 @@
 **
 !rust-toolchain.toml
-!harness
 !harness/Cargo.toml
 !harness/Cargo.lock
 !harness/crates

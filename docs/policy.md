@@ -35,7 +35,7 @@ The signature binds the principal, endpoint, run ID, complete review snapshot, o
 
 The server's version check prevents another claim of the same pending version. The local journal joins `operator_approvals` to `receipts` by `key`. A failed final check leaves the run in External with an empty receipt. An interrupted external call can leave the same record. Inspect the service outcome before resolving the run. Never redispatch solely because a receipt is empty.
 
-Run `cargo test --locked -p intelligence-integrations` for local checks.
+In `harness`, run `cargo test --locked -p intelligence-integrations` for local checks.
 
 ## Recover a claimed effect
 

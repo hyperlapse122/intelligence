@@ -7,7 +7,7 @@ Add an absolute, persistent `call_store` file path, a separate `webhook_secret` 
 Generate a reviewed announcement via the authenticated `intelligence` gateway.
 The bridge plays the same announcement for each authorized call on the instance.
 
-Run `cargo run --locked -p intelligence-voice --bin voice-bridge`. Set INTELLIGENCE_VOICE_CONFIG to the path of the private settings file. Supply CLOUDFLARE_ACCOUNT_ID and AI_GATEWAY_TOKEN via the secret store. Set INTELLIGENCE_VOICE_ANNOUNCEMENT to the reviewed text.
+In `harness`, run `cargo run --locked -p intelligence-voice --bin voice-bridge`. Set INTELLIGENCE_VOICE_CONFIG to the path of the private settings file. Supply CLOUDFLARE_ACCOUNT_ID and AI_GATEWAY_TOKEN via the secret store. Set INTELLIGENCE_VOICE_ANNOUNCEMENT to the reviewed text.
 
 Keep BYOK-only mode enabled and configure the default ElevenLabs key. The gateway
 returns 8 kHz μ-law audio. The bridge sends a random playback mark after the
@@ -20,7 +20,7 @@ The bridge checks [signed requests](https://platform.koreaaitel.com/docs/webhook
 
 If a dial response is lost, use `intelligence_integrations::recover_kat` from the trusted operator. A missing result leaves the operation unresolved. Reconcile with the carrier before any new attempt. Never automatically redial.
 
-Run `cargo test --locked -p intelligence-voice` for local checks.
+In `harness`, run `cargo test --locked -p intelligence-voice` for local checks.
 
 ## Live Korean dialogue
 

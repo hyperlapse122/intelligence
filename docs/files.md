@@ -35,7 +35,7 @@ Supply bytes selected by the operator to `extract`. The filename only selects th
 - XLSX includes sheet names, cell addresses and raw values. It skips hidden sheets, hidden rows and formula cells. It can include hidden columns. Formatting, dates and formulas do not render as they would in a spreadsheet.
 - Imports accept up to 2 MiB of input. Office archives allow 256 entries and 8 MiB of expanded content. The parser rejects document type declarations and reads only internal parts in memory. Text exceeding 8,192 UTF-8 bytes fails without truncation.
 
-Run `cargo test --locked -p intelligence-storage` for local checks.
+In `harness`, run `cargo test --locked -p intelligence-storage` for local checks.
 
 ## Delegate a draft
 
