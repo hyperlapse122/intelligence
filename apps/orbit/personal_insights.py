@@ -149,6 +149,10 @@ def _save(records, item):
             if other != key
         ):
             raise ValueError("Trip overlaps another saved trip")
+    # A browser can return 60.0 as 60. Keep unchanged measurements
+    # byte-stable for outstanding previews on other devices.
+    if kind == "health" and entries.get(key) == item:
+        return entries[key]
     entries[key] = item
     return item
 
@@ -234,9 +238,13 @@ def _summary(records, plans, day, home_zone):
 
     def measured(item):
         stamp = item.get("measured_at")
-        return item["date"], datetime.fromisoformat(
-            stamp
-        ).timestamp() if stamp else float("-inf")
+        if not stamp:
+            return (item["date"],)
+        # datetime truncates to microseconds. Compare the offset-aware
+        # second and the full fractional part without floating-point loss.
+        second = datetime.fromisoformat(stamp).replace(microsecond=0)
+        fraction = re.search(r"\.\d+", stamp)
+        return item["date"], second, Decimal(fraction[0]) if fraction else Decimal(0)
 
     for item in sorted(entries("health"), key=measured):
         if item["date"] <= day_text:
@@ -443,9 +451,38 @@ def _health_batch(state, records, items, legacy_ids, body):
         ]
         return digest([body["version"], separate, sources])
 
+    # A restored row can be byte-for-byte identical to a previous one.
+    # Keep one confirmed batch receipt per record, scoped to its generation.
+    markers = [digest([row["kind"], row["id"]]) for row in items]
+    confirmations = state.get("health_import_receipts", {})
+
+    def confirmation():
+        return digest(
+            [receipt(), [(marker, deleted.get(marker, 0)) for marker in markers]]
+        )
+
     if "version" in body and body["version"] != version:
         if prior == items and (
-            not legacy_ids or {receipts.get(k) for k in legacy_ids} == {receipt()}
+            confirmation() in {confirmations.get(marker) for marker in markers}
+            or (
+                # Earlier clients could lose the response to an initial
+                # insert before the server stored confirmation receipts.
+                # Acknowledge only that exact all-new preview without writing.
+                not legacy_ids
+                and not matches
+                and not separate
+                and all(
+                    marker not in confirmations and not deleted.get(marker)
+                    for marker in markers
+                )
+                and body["version"]
+                == digest([[row, None, 0] for row, _, _ in bindings])
+            )
+            or (
+                legacy_ids
+                and not any(marker in confirmations for marker in markers)
+                and {receipts.get(k) for k in legacy_ids} == {receipt()}
+            )
         ):
             return _record_response(items, deleted)
         raise FileExistsError("Preview outdated")
@@ -459,11 +496,25 @@ def _health_batch(state, records, items, legacy_ids, body):
                 deleted.get(marker, 0) + 1
             )
             state.get("personal_delete_receipts", {}).pop(marker, None)
-    if matches:
-        state.setdefault("health_link_receipts", {}).update(
-            dict.fromkeys(matches, receipt())
-        )
-    if "version" not in body:
+    if "version" in body:
+        # Each changed row witnesses the whole batch. A no-op overlap must
+        # not evict a previous receipt. A no-op's own preview remains valid.
+        changed = [
+            marker
+            for marker, old, new in zip(markers, prior, items, strict=True)
+            if old != new
+        ]
+        if changed:
+            for marker, old, new in zip(markers, prior, items, strict=True):
+                if old is not None and old != new:
+                    deleted = state.setdefault("deleted_personal_ids", {})
+                    deleted[marker] = deleted.get(marker, 0) + 1
+                    state.get("personal_save_receipts", {}).pop(marker, None)
+                    state.get("personal_delete_receipts", {}).pop(marker, None)
+            state.setdefault("health_import_receipts", {}).update(
+                dict.fromkeys(changed, confirmation())
+            )
+    else:
         for old, new in zip(prior, items, strict=True):
             if old is None and digest([new["kind"], new["id"]]) in deleted:
                 raise FileExistsError("Preview required to restore a measurement")
@@ -548,14 +599,37 @@ def dispatch(app, team, body):
                 raise ValueError("Invalid record generation")
         if op == "save":
             current = records.get(item["kind"], {}).get(item["id"])
-            generation = deleted.get(digest([item["kind"], item["id"]]), 0)
+            marker = digest([item["kind"], item["id"]])
+            generation = deleted.get(marker, 0)
+            receipt = digest(
+                [expected_generation, "expected" in body, body.get("expected"), item]
+            )
+
+            def response(record, version):
+                if body.get("include_generation") is True:
+                    return {"record": record, "generation": version}
+                return record
+
             if current is None and generation:
                 raise FileExistsError("Record deleted. Choose a new ID")
             if generation != expected_generation:
-                raise FileExistsError("Record restored. Refresh before editing")
+                if (
+                    current == item
+                    and generation == expected_generation + 1
+                    and state.get("personal_save_receipts", {}).get(marker) == receipt
+                ):
+                    return response(current, generation)
+                raise FileExistsError("Record changed. Refresh before editing")
             if "expected" in body and current != body["expected"] and current != item:
                 raise FileExistsError("Record changed")
-            return _save(records, item)
+            saved = _save(records, item)
+            if current is not None and current != saved:
+                # Keep the persisted generation key compatible with older
+                # snapshots. Every edit must also invalidate stale A→B→A saves.
+                state.setdefault("deleted_personal_ids", {})[marker] = generation + 1
+                state.setdefault("personal_save_receipts", {})[marker] = receipt
+                state.get("personal_delete_receipts", {}).pop(marker, None)
+            return response(saved, state.get("deleted_personal_ids", {}).get(marker, 0))
         if op == "delete":
             current = records.get(kind, {}).get(key)
             marker = digest([kind, key])
@@ -586,6 +660,7 @@ def dispatch(app, team, body):
                 state.setdefault("deleted_personal_ids", {})[marker] = (
                     deleted.get(marker, 0) + 1
                 )
+                state.get("personal_save_receipts", {}).pop(marker, None)
                 # Keep only the last confirmed deletion, without retaining its contents.
                 if "expected" in body:
                     state.setdefault("personal_delete_receipts", {})[marker] = digest(

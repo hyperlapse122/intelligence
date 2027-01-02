@@ -15,12 +15,30 @@ names and outcomes.
 | `op` | Request fields | Result |
 | --- | --- | --- |
 | `list` | Optional `kind` | `items` in kind and ID order |
-| `save` | `record` | Saved record. A matching kind and ID replace the full prior record. |
-| `delete` | `kind`, `id` | `deleted` reports whether the record existed. Remove a habit's logs before removing the habit. Orbit retains goals linked to proposals. |
+| `save` | `record`, `expected`, `generation` | Saved record. A matching kind and ID replace the full prior record. |
+| `delete` | `kind`, `id`, `expected`, `generation` | `deleted` reports whether the record existed. Remove a habit's logs before removing the habit. Orbit retains goals linked to proposals. |
 | `preview_health` | `text` or `records` | Validated `items` from a UTF-8 file. No records are saved. |
 | `import_health` | `records` | `items` containing the saved records. Submit 1 to 500 distinct health or exercise records in a single batch. Stable IDs let you retry the batch. Invalid records reject the batch. |
 | `summary` | Optional `date` | Personal insights as of the date. The default is today in the account's time zone. |
 | `plan` | `goal_id`, `date`, `time`, optional `minutes` and `operation` | A plan with the operation ID in `id`, the exact Life proposal in `change`, and its `goal_id`, `date`, `time`, `minutes`, `location`, and `zone`. |
+
+## Concurrent edits
+
+Use the record returned by `list` as `expected` and its entry in
+`generations` under `kind:id` as `generation`. A missing entry means zero.
+For a new record send a null expectation and generation zero. Each edit
+that changes a record, including an import replacement, advances its
+generation. Deletion advances it again. Replaying the last acknowledged
+edit returns the same record without another increment. On HTTP 409,
+reload and review the latest value before submitting another change.
+
+For a staged upgrade, update Apple clients before the Orbit host. The client
+requests `include_generation: true` on saves. An updated host returns
+`record` and `generation` together. The client also accepts the older
+record-only response and keeps its current generation on older hosts.
+Older Apple clients on an updated host must reload the list after each edit
+before editing or deleting again. A stale generation returns HTTP 409
+even when two intervening edits restored the original text.
 
 ## Record fields
 

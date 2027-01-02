@@ -163,6 +163,57 @@ class DeviceTests(unittest.TestCase):
         )
         self.assertEqual(self.post(tablet, "personal_insights", op="list")["items"], [])
 
+    def test_upgraded_client_receives_authoritative_save_version(self):
+        phone = self.enroll("Apple")
+        original = {"kind": "habit", "id": "walk", "name": "Walk"}
+        changed = original | {"name": "Walk outside"}
+
+        def save(record, expected, generation):
+            return self.post(
+                phone,
+                "personal_insights",
+                op="save",
+                record=record,
+                expected=expected,
+                generation=generation,
+                include_generation=True,
+            )
+
+        self.assertEqual(save(original, None, 0), {"record": original, "generation": 0})
+        for _ in range(2):
+            result = save(changed, original, 0)
+            self.assertEqual(result, {"record": changed, "generation": 1})
+        self.assertEqual(save(changed, changed, 1), result)
+        self.assertEqual(save(original, changed, 1)["generation"], 2)
+
+    def test_old_edit_cannot_overwrite_a_deliberate_revert(self):
+        phone, tablet = self.enroll("Phone"), self.enroll("Tablet")
+
+        def call(device, op, **args):
+            return self.post(device, "personal_insights", op=op, **args)
+
+        original = {"kind": "habit", "id": "walk", "name": "Walk"}
+        edited = original | {"name": "Walk outside"}
+        call(phone, "save", record=original, expected=None)
+        for _ in range(2):
+            call(phone, "save", record=edited, expected=original, generation=0)
+        self.assertEqual(call(tablet, "list")["generations"]["habit:walk"], 1)
+        call(tablet, "save", record=original, expected=edited, generation=1)
+        call(phone, "save", record=edited, expected=original, generation=0, status=409)
+        call(
+            phone,
+            "delete",
+            kind="habit",
+            id="walk",
+            expected=original,
+            generation=0,
+            status=409,
+        )
+        self.assertEqual(
+            call(tablet, "list"),
+            {"items": [original], "generations": {"habit:walk": 2}},
+        )
+
     def test_restored_measurement_requires_current_delete_generation(self):
         phone, tablet = self.enroll("Phone"), self.enroll("Tablet")
 
@@ -205,6 +256,15 @@ class DeviceTests(unittest.TestCase):
                 ),
                 changed,
             )
+        call(
+            tablet,
+            "delete",
+            generation=generation,
+            status=409,
+            **(deletion | {"expected": changed}),
+        )
+        generation = call(tablet, "list")["generations"]["health:mass"]
+        self.assertEqual(generation, 2)
         deletion["expected"] = changed
         self.assertTrue(
             call(tablet, "delete", generation=generation, **deletion)["deleted"]
