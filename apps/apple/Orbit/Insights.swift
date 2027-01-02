@@ -242,6 +242,8 @@ struct InsightPanel: View {
         }
     }
 
+    @State private var planOperations: [String:String] = [:]
+
     @ViewBuilder private var personal: some View {
         Section("기준일") {
             DatePicker("날짜",selection:$day,displayedComponents:.date)
@@ -271,8 +273,14 @@ struct InsightPanel: View {
                         DatePicker("제안할 날짜와 시간",selection:$day)
                         Stepper("\(duration)분",value:$duration,in:1...1440)
                         Button("일정 승인 요청") {
-                            send("plan",["goal_id":id,"date":insightDate(day),"time":insightDate(day,time:true),"minutes":duration]) { plan in
-                                notice = "승인 요청에 일정을 추가했습니다. " + (plan["zone"] as? String ?? "")
+                            let key = [id,insightDate(day),insightDate(day,time:true),String(duration)].joined(separator:"|")
+                            let operation = planOperations[key] ?? requestID()
+                            planOperations[key] = operation
+                            send("plan",["operation":operation,"goal_id":id,"date":insightDate(day),"time":insightDate(day,time:true),"minutes":duration]) { plan in
+                                planOperations[key] = nil
+                                notice = plan["pending"] as? Bool == true
+                                    ? "승인 요청에서 일정을 확인하세요. " + (plan["zone"] as? String ?? "")
+                                    : "이미 처리한 요청입니다. 다시 제안하려면 일정을 확인해 주세요."
                             }
                         }
                     }

@@ -211,12 +211,16 @@ async function personal_insights() {
     $("#recordKind").onchange = (e) => {
       entries(e.target.value);
     };
-    if (goals.length)
+    let operation;
+    if (goals.length) {
+      $("#planGoal").oninput = () => { operation = undefined; };
       form("#planGoal", async (v) => {
-        const p = await request("plan", { ...v, minutes: Number(v.minutes) });
-        $("#proposed").textContent = "승인 요청에서 확인하세요. " + planText(p);
+        const p = await request("plan", { ...v, minutes: Number(v.minutes), operation: operation ??= crypto.randomUUID() });
+        operation = undefined;
+        $("#proposed").textContent = p.pending ? "승인 요청에서 확인하세요. " + planText(p) : "이미 처리한 요청입니다. 다시 제안하려면 일정을 확인해 주세요.";
         $("#daily")?.replaceChildren();
       });
+    }
     if (can("analyze")) form("#summaryDate", summary);
     form("#importHealth", async ({ file }) => {
       const rev = epoch;

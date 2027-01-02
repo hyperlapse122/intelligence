@@ -96,7 +96,9 @@ settings for summaries, notifications, and export approvals.
 
 Resubmit the same goal, date, time, and duration to retrieve the same plan.
 An explicit `operation` sets the proposal ID and binds it to those inputs.
-Use a new operation ID to submit again after rejection.
+Use a new operation ID to submit again after rejection. The response includes
+`pending` from the live approval queue. Matching pending requests return
+the existing proposal. A retry of a decided request reports `pending: false`.
 
 A preview includes a per-row `existing` flag and a `version` of the
 affected records. Return that version with `import_health` to guard

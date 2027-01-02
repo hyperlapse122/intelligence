@@ -28,6 +28,7 @@ class InsightTest {
         val fields = mapOf("date" to "2027-01-02", "time" to "15:00", "minutes" to "30", "goal_id" to "walk")
         val request = requireNotNull(personalRequest("plan", "unused", fields))
         assertEquals("plan", request.getString("op"))
+        assertEquals("unused", request.getString("operation"))
         assertEquals("walk", request.getString("goal_id"))
         assertEquals(30, request.get("minutes"))
         assertFalse(request.has("record"))
