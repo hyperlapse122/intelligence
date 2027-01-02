@@ -1,4 +1,4 @@
-use intelligence::{Command, Effect, Error, Host, Status};
+use intelligence::{Command, Effect, End, Error, Host, Status};
 use serde_json::{Value, json};
 
 const DIRECTORY: &str = r#"{"a":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#;
@@ -13,12 +13,12 @@ fn start() -> Host {
 }
 fn call(name: &str, args: Value) -> Command {
     Command::Model {
-        response: json!({"choices":[{"message":{"tool_calls":[{"id":"a","type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]}),
+        reply: End::Answered(json!({"tool_calls":[{"id":"a","type":"function","function":{"name":name,"arguments":args.to_string()}}]})).into(),
     }
 }
 fn answer(text: &str) -> Command {
     Command::Model {
-        response: json!({"choices":[{"message":{"content":text}}]}),
+        reply: End::Answered(json!({"content":text})).into(),
     }
 }
 
@@ -135,8 +135,10 @@ fn delegation_bounds_recursion_and_returns_the_finding() -> Result<(), Error> {
     let mut s = host.connect(AUTH)?;
     let child = call("delegate", json!({"goal":"verify date"}));
     s.apply("s", "job", 0, child.clone())?;
-    assert!(s.apply("s", "job", 1, child).is_err());
-    s.apply("s", "job", 1, answer("April 5"))?;
+    s.apply("s", "job", 1, child)?;
+    assert!(matches!(s.get("s", "job")?.run.status, Status::Failed(_)));
+    s.apply("s", "job", 2, Command::Retry)?;
+    s.apply("s", "job", 3, answer("April 5"))?;
     assert!(
         matches!(s.get("s","job")?.run.effect(),Some(Effect::Model{body}) if body["messages"][3]["content"]=="April 5")
     );
@@ -218,7 +220,7 @@ fn reset_excludes_old_answers_but_keeps_operation_deduplication() -> Result<(), 
 fn partial_failure_retries_only_the_unfinished_read() -> Result<(), Error> {
     let mut host = start();
     let mut s = host.connect(AUTH)?;
-    let mut response = json!({"choices":[{"message":{"tool_calls":[]}}]});
+    let mut message = json!({"tool_calls":[]});
     for (id, name, args) in [
         (
             "a",
@@ -227,9 +229,10 @@ fn partial_failure_retries_only_the_unfinished_read() -> Result<(), Error> {
         ),
         ("b", "search", json!({"query":"related"})),
     ] {
-        response["choices"][0]["message"]["tool_calls"].as_array_mut().unwrap().push(json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}));
+        message["tool_calls"].as_array_mut().unwrap().push(json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}));
     }
-    s.apply("s", "job", 0, Command::Model { response })?;
+    let reply = End::Answered(message).into();
+    s.apply("s", "job", 0, Command::Model { reply })?;
     s.apply("s", "job", 1, Command::Approve)?;
     s.apply(
         "s",

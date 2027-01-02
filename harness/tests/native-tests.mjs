@@ -139,12 +139,21 @@ const host = {
   dump: () => inDatabase(['pg_dump', '-U', 'postgres', '--data-only', '--inserts']),
   logs: () => printed,
   restart: () => restart(undefined, 'SIGKILL'),
+  stream: async (who, id) => (await openStream(who, id, 0)).text(),
   // The first removal comes with the start.
   expire: () => restart(),
 };
 signInTests(host);
 sealedRunTests(host);
 providerTests(host);
+
+async function openStream(who, id, version) {
+  const step = { method: 'POST', path: '/runs/' + id + '/step', version };
+  return fetch(endpoint + step.path, { method: step.method, signal: AbortSignal.timeout(10000), headers: {
+    Authorization: await authorization(who, step), Accept: 'application/x-ndjson',
+    'X-Intelligence-Seal': await runKey(who, id), 'If-Match': '"' + version + '"',
+  } });
+}
 
 async function request(id, {
   app = 'alpha', space, goal, route = 'default', action, version, receipt,
@@ -450,13 +459,7 @@ for (const provider of ['anthropic','openrouter']) test('text stream of '+provid
   await restart([{alias:'text',tenants:['alpha_home'],primary:target,delegate:target,tools:[]}]);
   const start=await request(live,{goal:'before',route:'text'});
   const changed=await request(live,{action:'steer',receipt:'after',version:start.version});
-  const open=async (id,version)=>{
-    const step={method:'POST',path:'/runs/'+id+'/step',version};
-    return fetch(endpoint+step.path,{method:step.method,headers:{
-      Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson',
-      'X-Intelligence-Seal':await runKey(identities.alpha,id),'If-Match':'"'+version+'"'
-    },signal:AbortSignal.timeout(10000)});
-  };
+  const open=(id,version)=>openStream(identities.alpha,id,version);
   const stream=await open(live,changed.version);
   assert.deepEqual((await stream.text()).trim().split('\n').map(JSON.parse),[{delta:'after'},{status:200}]);
   assert.equal((await request(live)).run.status.Completed,'after');

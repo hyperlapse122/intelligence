@@ -131,7 +131,7 @@ fn team_only_search_respects_selection_order_and_global_limit() -> Result<(), Er
 
 #[test]
 fn team_editors_cannot_approve_each_others_private_actions() -> Result<(), Error> {
-    use intelligence::{Command, Status};
+    use intelligence::{Command, End, Status};
     let mut host = Host::open(DIRECTORY, "{}")?;
     let mut teams = Teams::open("{}")?;
     for person in ["a", "b"] {
@@ -144,11 +144,12 @@ fn team_editors_cannot_approve_each_others_private_actions() -> Result<(), Error
     let mut alice = host.connect(A)?;
     alice.schedule("life", "save", "save my preference", 0)?;
     alice.next("life", 0)?;
-    let response = serde_json::json!({"choices":[{"message":{"tool_calls":[{
+    let message = serde_json::json!({"tool_calls":[{
         "id":"c","type":"function","function":{"name":"memory_put",
         "arguments":r#"{"key":"preference","value":"private"}"#}
-    }]}}]});
-    alice.apply("life", "save", 0, Command::Model { response })?;
+    }]});
+    let reply = End::Answered(message).into();
+    alice.apply("life", "save", 0, Command::Model { reply })?;
     assert_eq!(
         host.connect(B)?.apply("life", "save", 1, Command::Approve),
         Err(Error::Missing)

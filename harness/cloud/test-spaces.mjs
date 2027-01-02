@@ -70,7 +70,7 @@ const providers = mockProviders({
     assert.deepEqual([authorization,key,version],[undefined,undefined,provider==="anthropic"?"2026-10-21":undefined]);
     assert.deepEqual(Object.entries(headers).filter(([name])=>name.startsWith("cf-aig-")).sort(),[
       ["cf-aig-authorization","Bearer gateway-token-4d1f"],["cf-aig-byok-alias","default"],
-      ["cf-aig-collect-log","false"],["cf-aig-skip-cache","true"]]);
+      ["cf-aig-collect-log","false"],["cf-aig-no-wholesale","true"],["cf-aig-skip-cache","true"]]);
   },
   reply: (goal,messages,body) => ({content:body.stream?"hello":"ok"}),
 });
@@ -110,6 +110,7 @@ const host = {
     mf = new Miniflare(options);
     await host.connect();
   },
+  stream: async (who,id) => (await consume(who,"/stream/"+id)).text(),
   async expire() {
     const {outcome} = await host.harness.scheduled({scheduledTime:new Date(),cron:"*/5 * * * *"});
     assert.equal(outcome,"ok");

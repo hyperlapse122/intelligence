@@ -36,7 +36,6 @@ use reqwest::{Client, Url};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
-use tools::CallError;
 
 /// How often abandoned runs are removed. They are unreadable through the API at once.
 const EXPIRE_EVERY: Duration = Duration::from_secs(300);
@@ -592,12 +591,8 @@ impl App {
         let (kind, result, write) = match effect {
             Effect::Model { body } => {
                 let target = run.target().expect("checked route");
-                let result = match self.complete(trace, body, target, sink).await {
-                    Ok(response) => Ok(Command::Model { response }),
-                    Err(CallError::Lost) => Ok(Command::Lose),
-                    Err(CallError::Failed(error)) => Err(error),
-                };
-                ("model", result, None)
+                let reply = self.complete(trace, body, target, sink).await;
+                ("model", reply.map(|reply| Command::Model { reply }), None)
             }
             Effect::Tool {
                 name, arguments, ..
@@ -612,7 +607,6 @@ impl App {
                 }
             }
         };
-        let lost = matches!(result, Ok(Command::Lose));
         let mut next = run.clone();
         let result = result.and_then(|command| next.apply(command));
         // The write of a tool and the run change together, and only for the holder of the claim.
@@ -645,7 +639,7 @@ impl App {
             trace,
             "effect.completed",
             kind,
-            if result.is_ok() && !lost {
+            if result.is_ok() && !matches!(next.status, Status::Failed(_) | Status::Unknown) {
                 TraceResult::Success
             } else {
                 TraceResult::Failure

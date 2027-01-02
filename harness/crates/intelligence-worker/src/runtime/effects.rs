@@ -1,7 +1,7 @@
 use intelligence_core::space::valid_id;
 use intelligence_core::{
     Command, Effect,
-    provider::{EMBEDDINGS, Provider, embedding},
+    provider::{EMBEDDINGS, End, Provider, Reply, embedding},
     stream::Completion,
     trace::{HEADER, TraceId, TraceResult},
 };
@@ -20,6 +20,7 @@ use worker::{
 
 const MAX_TOOL_TEXT: usize = 16 * 1024;
 const MAX_INDEX_TEXT: usize = 2 * 1024;
+const MAX_REPLY: usize = 256 * 1024;
 /// What the Vectorize index was created with.
 const DIMENSIONS: u32 = 768;
 const MAX_REPAIRED_SPACES: u64 = 100;
@@ -38,58 +39,14 @@ pub async fn execute(
             if !sink.is_undefined() {
                 body["stream"] = json!(true);
             }
+            let sink = (!sink.is_undefined()).then_some(&sink);
             let provider = target.provider;
-            let mut model = target.model.as_str();
-            // Fetch does not tell whether a request without an answer arrived, so it may have.
-            let Some(mut response) = complete(env, trace, "model.primary", provider, &body).await?
-            else {
-                return Ok(Command::Lose);
-            };
-            if let Some(fallback) = target.fallback_for(response.status_code()) {
-                model = fallback;
+            let mut reply = complete(env, trace, "model.primary", provider, &body, sink).await?;
+            if let Some(fallback) = target.fallback_for(&reply) {
                 body["model"] = json!(fallback);
-                let Some(answer) = complete(env, trace, "model.fallback", provider, &body).await?
-                else {
-                    return Ok(Command::Lose);
-                };
-                response = answer;
+                reply = complete(env, trace, "model.fallback", provider, &body, sink).await?;
             }
-            let status = response.status_code();
-            if !(200..300).contains(&status) {
-                if Provider::uncertain(status) {
-                    return Ok(Command::Lose);
-                }
-                let error = read_error(&mut response).await;
-                return Ok(Command::Fail {
-                    error: provider.failure(status, &error),
-                });
-            }
-            if !sink.is_undefined() {
-                let mut chunks = response.stream()?;
-                let mut decoder = Completion::new(provider);
-                while let Some(chunk) = chunks.next().await {
-                    let Ok(chunk) = chunk else {
-                        return Ok(Command::Lose);
-                    };
-                    let delta = decoder.push(&chunk).map_err(Error::from)?;
-                    if !delta.is_empty() {
-                        call(&sink, "emit", &[JsValue::from_str(&delta)]).await?;
-                    }
-                }
-                return Ok(decoder
-                    .finish()
-                    .map_or(Command::Lose, |response| Command::Model { response }));
-            }
-            let Ok(text) = response.text().await else {
-                return Ok(Command::Lose);
-            };
-            let reply = serde_json::from_str(&text)?;
-            Ok(match provider.decode(model, &reply) {
-                Ok(response) => Command::Model { response },
-                Err(error) => Command::Fail {
-                    error: error.into(),
-                },
-            })
+            Ok(Command::Model { reply })
         }
         Effect::Tool {
             name, arguments, ..
@@ -160,28 +117,57 @@ async fn tool(
     }
 }
 
-/// `None` when no answer arrived.
+/// One request to one model. An error means that nothing was sent.
 async fn complete(
     env: &Env,
     trace: &TraceId,
     operation: &'static str,
     provider: Provider,
     body: &Value,
-) -> Result<Option<worker::Response>> {
-    let body = provider.encode(body).map_err(Error::from)?;
+    sink: Option<&JsValue>,
+) -> Result<Reply> {
+    let request = provider.encode(body).map_err(Error::from)?;
     let (url, headers) = gateway(env, provider, provider.completions())?;
-    Ok(post_json(trace, operation, &url, headers, &body).await.ok())
+    // Fetch does not tell whether a request without an answer arrived, so it may have.
+    let Ok(mut response) = post_json(trace, operation, &url, headers, &request).await else {
+        return Ok(End::Uncertain.into());
+    };
+    let status = response.status_code();
+    let success = (200..300).contains(&status);
+    let Some(sink) = sink.filter(|_| success) else {
+        let limit = if success { MAX_REPLY } else { MAX_TOOL_TEXT };
+        let bytes = read_body(&mut response, limit).await;
+        let model = body["model"].as_str().unwrap_or_default();
+        return Ok(provider.reply(model, status, &bytes));
+    };
+    let mut decoder = Completion::new(provider);
+    let mut listening = true;
+    if let Ok(mut chunks) = response.stream() {
+        // The decoder knows whether the answer was whole when the connection ended.
+        while !decoder.ended()
+            && let Some(Ok(chunk)) = chunks.next().await
+        {
+            let delta = decoder.push(&chunk);
+            // A reader that left gets the whole answer from the saved run.
+            if listening && !delta.is_empty() {
+                let delta = JsValue::from_str(&delta);
+                listening = call(sink, "emit", &[delta]).await.is_ok();
+            }
+        }
+    }
+    Ok(decoder.finish())
 }
 
-/// The start of a refusal, which names its kind. A longer one is cut and then has no kind.
-async fn read_error(response: &mut worker::Response) -> Vec<u8> {
+/// Nothing unless all of it arrived, because a part reads like an answer that got lost.
+async fn read_body(response: &mut worker::Response, limit: usize) -> Vec<u8> {
     let mut body = Vec::new();
-    if let Ok(mut chunks) = response.stream() {
-        while let Some(Ok(chunk)) = chunks.next().await {
-            body.extend(chunk);
-            if body.len() > MAX_TOOL_TEXT {
-                break;
-            }
+    let Ok(mut chunks) = response.stream() else {
+        return body;
+    };
+    while let Some(chunk) = chunks.next().await {
+        match chunk {
+            Ok(chunk) if body.len() + chunk.len() <= limit => body.extend(chunk),
+            _ => return Vec::new(),
         }
     }
     body
@@ -203,6 +189,8 @@ fn gateway(env: &Env, provider: Provider, path: &str) -> Result<(String, Headers
         &format!("Bearer {}", env.secret("AI_GATEWAY_TOKEN")?),
     )?;
     headers.set("cf-aig-byok-alias", "default")?;
+    // Without a stored key the gateway would pay for the call with the credits of the account.
+    headers.set("cf-aig-no-wholesale", "true")?;
     headers.set("cf-aig-skip-cache", "true")?;
     headers.set("cf-aig-collect-log", "false")?;
     let name = match provider {

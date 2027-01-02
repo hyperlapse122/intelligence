@@ -13,7 +13,10 @@ mod pending;
 mod reminders;
 use directory::Directory;
 use intelligence_core::space::valid_id;
-pub use intelligence_core::{Command, Effect, PendingAction, Run, Status};
+pub use intelligence_core::{
+    Command, Effect, PendingAction, Run, Status,
+    provider::{End, Reply},
+};
 pub use memory::{MemoryEntry, MemorySource};
 pub use pending::Pending;
 pub use reminders::Reminder;

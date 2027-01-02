@@ -5,14 +5,17 @@ pub mod routing;
 pub mod space;
 pub mod stream;
 pub mod trace;
+pub mod usage;
+use provider::{End, Reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use usage::Usage;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
     Model {
-        response: Value,
+        reply: Reply,
     },
     Tool {
         output: String,
@@ -80,6 +83,8 @@ struct Call {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ChildRead {
     call: Call,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
     output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replay: Option<Value>,
@@ -108,14 +113,6 @@ pub struct Run {
     pub usage: Vec<Usage>,
     messages: Vec<Value>,
     pending: VecDeque<Call>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Usage {
-    pub model: Option<String>,
-    pub prompt_tokens: Option<u64>,
-    pub completion_tokens: Option<u64>,
-    pub total_tokens: Option<u64>,
 }
 
 const EXTERNAL: [(&str, &[&str]); 17] = [
@@ -351,7 +348,7 @@ impl Run {
                             key: format!("child-{}-{}", self.steps, read.id),
                         });
                     };
-                    let mut turn = json!({"role":"assistant","content":null,"tool_calls":[{"id":read.id,"type":"function","function":{"name":read.name,"arguments":read.args.to_string()}}]});
+                    let mut turn = json!({"role":"assistant","content":child.text,"tool_calls":[{"id":read.id,"type":"function","function":{"name":read.name,"arguments":read.args.to_string()}}]});
                     if let Some(replay) = &child.replay {
                         turn["replay"] = replay.clone();
                     }
@@ -450,91 +447,27 @@ impl Run {
             {
                 self.finish_tool(output)?;
             }
-            (Ready, Command::Model { response })
-                if self.pending.front().is_none_or(|c| c.name == "delegate") =>
-            {
-                let msg = &response["choices"][0]["message"];
-                let usage = response["usage"]["total_tokens"].as_u64();
-                if response["choices"][0]["finish_reason"] == "length" {
-                    return Err("truncated completion".into());
-                }
-                if self.pending.is_empty() {
-                    if let Some(calls) = msg["tool_calls"].as_array().filter(|v| !v.is_empty()) {
-                        if calls.len() > 16 || json!(calls).to_string().len() > 65536 {
-                            return Err("too many tool calls or arguments".into());
-                        }
-                        let parsed = calls
-                            .iter()
-                            .map(parse_call)
-                            .collect::<Result<VecDeque<_>, _>>()?;
-                        if parsed.iter().any(|c| !self.permits(&c.name)) {
-                            return Err("Tool denied by route".into());
-                        }
-                        if parsed
-                            .iter()
-                            .enumerate()
-                            .any(|(i, c)| parsed.iter().take(i).any(|p| p.id == c.id))
-                        {
-                            return Err("duplicate tool call".into());
-                        }
-                        let replay = replay(msg)?;
-                        self.pending = parsed;
-                        let mut turn =
-                            json!({"role":"assistant","content":null,"tool_calls":calls});
-                        if let Some(replay) = replay {
-                            turn["replay"] = replay;
-                        }
-                        self.messages.push(turn);
-                        self.next();
-                    } else {
-                        self.status = Completed(answer(msg)?);
-                    }
-                } else {
-                    if !msg["function_call"].is_null()
-                        || self.child.as_ref().is_some_and(|r| r.output.is_none())
-                    {
-                        return Err("Invalid delegate response".into());
-                    }
-                    if !msg["tool_calls"].is_null() {
-                        let calls = msg["tool_calls"].as_array().ok_or("Invalid child tools")?;
-                        if self.child.is_some()
-                            || calls.len() != 1
-                            || calls[0].to_string().len() > 65536
-                        {
-                            return Err("Delegate read limit".into());
-                        }
-                        let call = parse_call(&calls[0])?;
-                        if !self
-                            .route
-                            .as_ref()
-                            .is_some_and(|r| r.delegate_permits(&call.name))
-                        {
-                            return Err("Delegate tool denied".into());
-                        }
-                        self.child = Some(ChildRead {
-                            call,
-                            output: None,
-                            replay: replay(msg)?,
-                        });
-                    } else {
-                        self.finish_tool(answer(msg)?)?;
-                        self.child = None;
-                    }
-                }
-                self.usage.push(Usage {
-                    model: response["model"]
-                        .as_str()
-                        .map(|s| s.chars().take(128).collect()),
-                    prompt_tokens: response["usage"]["prompt_tokens"].as_u64(),
-                    completion_tokens: response["usage"]["completion_tokens"].as_u64(),
-                    total_tokens: usage,
-                });
-                if let Some(count) = usage {
-                    self.tokens = self.tokens.saturating_add(count);
-                } else {
-                    self.unmetered_requests += 1;
-                }
+            (Ready, Command::Model { reply }) if self.calls_model() => {
+                let Reply { usage, end } = reply;
+                let total = usage.total_tokens;
                 self.steps += 1;
+                self.tokens = self.tokens.saturating_add(total.unwrap_or(0));
+                if matches!(end, End::Answered(_) | End::Rejected(_)) {
+                    self.unmetered_requests += u32::from(total.is_none());
+                    self.usage.push(usage);
+                }
+                let accepted = match end {
+                    End::Answered(message) => self.accept(&message),
+                    End::Rejected(error) | End::Failed(error) | End::Busy(error) => Err(error),
+                    End::Uncertain => {
+                        self.unmetered_requests += 1;
+                        self.status = Unknown;
+                        Ok(())
+                    }
+                };
+                if let Err(error) = accepted {
+                    self.status = Failed(error.chars().take(512).collect());
+                }
             }
             _ => return Err("command incompatible with run state".into()),
         }
@@ -543,6 +476,72 @@ impl Run {
         {
             self.status = Exhausted
         }
+        Ok(())
+    }
+
+    /// Takes the whole message of the model or nothing of it.
+    fn accept(&mut self, msg: &Value) -> Result<(), String> {
+        let calls = match &msg["tool_calls"] {
+            Value::Null => &[][..],
+            calls => calls.as_array().ok_or("invalid tool calls")?,
+        };
+        if calls.is_empty() {
+            let answer = text(msg)?.ok_or("missing or oversized answer")?;
+            if self.pending.is_empty() {
+                self.status = Status::Completed(answer);
+            } else {
+                self.finish_tool(answer)?;
+                self.child = None;
+            }
+            return Ok(());
+        }
+        if calls.len() > 16 || json!(calls).to_string().len() > 65536 {
+            return Err("too many tool calls or arguments".into());
+        }
+        let (text, replay) = (text(msg)?, replay(msg)?);
+        let mut parsed = calls
+            .iter()
+            .map(parse_call)
+            .collect::<Result<VecDeque<_>, _>>()?;
+        if !self.pending.is_empty() {
+            let (Some(call), None) = (parsed.pop_front(), &self.child) else {
+                return Err("Delegate read limit".into());
+            };
+            if !parsed.is_empty() {
+                return Err("Delegate read limit".into());
+            }
+            if !self
+                .route
+                .as_ref()
+                .is_some_and(|r| r.delegate_permits(&call.name))
+            {
+                return Err("Delegate tool denied".into());
+            }
+            self.child = Some(ChildRead {
+                call,
+                text,
+                output: None,
+                replay,
+            });
+            return Ok(());
+        }
+        if parsed.iter().any(|c| !self.permits(&c.name)) {
+            return Err("Tool denied by route".into());
+        }
+        if parsed
+            .iter()
+            .enumerate()
+            .any(|(i, c)| parsed.iter().take(i).any(|p| p.id == c.id))
+        {
+            return Err("duplicate tool call".into());
+        }
+        self.pending = parsed;
+        let mut turn = json!({"role":"assistant","content":text,"tool_calls":calls});
+        if let Some(replay) = replay {
+            turn["replay"] = replay;
+        }
+        self.messages.push(turn);
+        self.next();
         Ok(())
     }
 
@@ -611,10 +610,10 @@ fn replay(msg: &Value) -> Result<Option<Value>, String> {
     }
 }
 
-fn answer(msg: &Value) -> Result<String, String> {
-    msg["content"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
-        .map(String::from)
-        .ok_or_else(|| "missing or oversized answer".into())
+/// Providers refuse a blank text in a later request.
+fn text(msg: &Value) -> Result<Option<String>, String> {
+    match msg["content"].as_str().filter(|s| !s.trim().is_empty()) {
+        Some(text) if text.len() > 65536 => Err("missing or oversized answer".into()),
+        text => Ok(text.map(String::from)),
+    }
 }

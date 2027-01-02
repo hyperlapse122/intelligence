@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use intelligence_core::provider::{EMBEDDINGS, Provider, embedding};
+use intelligence_core::provider::{EMBEDDINGS, End, Provider, Reply, embedding};
 use intelligence_core::stream::Completion;
 use intelligence_core::trace::{HEADER, TraceId, TraceResult};
 use intelligence_database::{
@@ -47,30 +47,6 @@ struct Embeddings {
 #[derive(Deserialize)]
 struct Embedding {
     embedding: Vec<f32>,
-}
-
-pub(super) enum CallError {
-    /// The model may have answered and charged for it, but the answer did not arrive.
-    Lost,
-    Failed(String),
-}
-impl From<&str> for CallError {
-    fn from(error: &str) -> Self {
-        Self::Failed(error.into())
-    }
-}
-impl From<String> for CallError {
-    fn from(error: String) -> Self {
-        Self::Failed(error)
-    }
-}
-impl From<CallError> for String {
-    fn from(error: CallError) -> Self {
-        match error {
-            CallError::Lost => "Upstream response interrupted".into(),
-            CallError::Failed(error) => error,
-        }
-    }
 }
 
 /// What a tool changes in the database, saved together with the run.
@@ -124,7 +100,7 @@ async fn response_bytes(request: RequestBuilder, limit: usize) -> Result<Vec<u8>
         .send()
         .await
         .map_err(|_| "Upstream request failed")?;
-    Ok(read_bounded(response, limit).await?)
+    read_bounded(response, limit).await
 }
 
 async fn upstream(
@@ -141,16 +117,23 @@ async fn upstream(
     response.map_err(|_| "Upstream request failed".into())
 }
 
-async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
+async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     if !response.status().is_success() {
-        return Err(format!("Upstream returned HTTP {}", response.status().as_u16()).into());
+        return Err(format!(
+            "Upstream returned HTTP {}",
+            response.status().as_u16()
+        ));
     }
     read_body(response, limit).await
 }
 
-async fn read_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
+async fn read_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Upstream response interrupted")?
+    {
         if body.len() + chunk.len() > limit {
             return Err("Upstream response exceeded the size limit".into());
         }
@@ -184,13 +167,15 @@ impl App {
         })
     }
 
+    /// One request to one model. An error means that nothing was sent.
     async fn model_call(
         &self,
         id: &TraceId,
         operation: &'static str,
         provider: Provider,
         body: &Value,
-    ) -> Result<reqwest::Response, CallError> {
+        sink: Option<&tokio::sync::mpsc::Sender<String>>,
+    ) -> Result<Reply, String> {
         let start = Instant::now();
         let request = self
             .provider_request(provider, provider.completions(), &provider.encode(body)?)?
@@ -200,13 +185,40 @@ impl App {
             TraceResult::Http(response.status().as_u16())
         });
         trace::event(id, "http.upstream", operation, result, start);
-        response.map_err(|error| {
-            if error.is_connect() || error.is_builder() {
-                "Upstream request failed".into()
-            } else {
-                CallError::Lost
+        let mut response = match response {
+            Ok(response) => response,
+            Err(error) if error.is_connect() || error.is_builder() => {
+                return Err("Upstream request failed".into());
             }
-        })
+            Err(_) => return Ok(End::Uncertain.into()),
+        };
+        let status = response.status();
+        let Some(sink) = sink.filter(|_| status.is_success()) else {
+            let limit = if status.is_success() {
+                PROVIDER_LIMIT
+            } else {
+                TOOL_LIMIT
+            };
+            // An answer that did not arrive whole reads like none at all.
+            let bytes = read_body(response, limit).await.unwrap_or_default();
+            let model = body["model"].as_str().unwrap_or_default();
+            return Ok(provider.reply(model, status.as_u16(), &bytes));
+        };
+        let mut decoder = Completion::new(provider);
+        let mut listening = true;
+        // The decoder knows whether the answer was whole when the connection ended.
+        while !decoder.ended()
+            && let Ok(Some(chunk)) = response.chunk().await
+        {
+            let delta = decoder.push(&chunk);
+            // A reader that left or fell behind gets the whole answer from the saved run.
+            if listening && !delta.is_empty() {
+                listening = sink
+                    .try_send(format!("{}\n", json!({"delta":delta})))
+                    .is_ok();
+            }
+        }
+        Ok(decoder.finish())
     }
 
     pub(super) async fn complete(
@@ -215,46 +227,19 @@ impl App {
         mut body: Value,
         target: &intelligence_core::routing::Target,
         sink: Option<&tokio::sync::mpsc::Sender<String>>,
-    ) -> Result<Value, CallError> {
+    ) -> Result<Reply, String> {
         let provider = target.provider;
         target.prepare(&mut body)?;
         body["stream"] = json!(sink.is_some());
-        let mut model = target.model.as_str();
-        let mut response = self
-            .model_call(id, "model.primary", provider, &body)
+        let reply = self
+            .model_call(id, "model.primary", provider, &body, sink)
             .await?;
-        if let Some(fallback) = target.fallback_for(response.status().as_u16()) {
-            model = fallback;
-            body["model"] = json!(fallback);
-            response = self
-                .model_call(id, "model.fallback", provider, &body)
-                .await?;
-        }
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            if Provider::uncertain(status) {
-                return Err(CallError::Lost);
-            }
-            let body = read_body(response, TOOL_LIMIT).await.unwrap_or_default();
-            return Err(provider.failure(status, &body).into());
-        }
-        if let Some(sink) = sink {
-            let mut decoder = Completion::new(provider);
-            let mut listening = true;
-            while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
-                let delta = decoder.push(&chunk)?;
-                // A reader that left or fell behind gets the whole answer from the saved run.
-                if listening && !delta.is_empty() {
-                    listening = sink
-                        .try_send(format!("{}\n", json!({"delta":delta})))
-                        .is_ok();
-                }
-            }
-            return decoder.finish().map_err(|_| CallError::Lost);
-        }
-        let bytes = read_bounded(response, PROVIDER_LIMIT).await?;
-        let reply = serde_json::from_slice(&bytes).map_err(|_| "Invalid completion response")?;
-        Ok(provider.decode(model, &reply)?)
+        let Some(fallback) = target.fallback_for(&reply) else {
+            return Ok(reply);
+        };
+        body["model"] = json!(fallback);
+        self.model_call(id, "model.fallback", provider, &body, sink)
+            .await
     }
 
     /// The vector with the model that made it, or `None` in a deployment without embeddings.

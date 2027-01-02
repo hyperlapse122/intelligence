@@ -1,9 +1,9 @@
-use intelligence::{Command, Effect, Error, Host, Status};
+use intelligence::{Command, Effect, End, Error, Host, Status};
 use serde_json::json;
 
 fn tool(name: &str, args: serde_json::Value) -> Command {
     Command::Model {
-        response: json!({"choices":[{"message":{"tool_calls":[{"id":"c","type":"function","function":{"name":name,"arguments":args.to_string()}}]}}],"usage":{"total_tokens":1}}),
+        reply: End::Answered(json!({"tool_calls":[{"id":"c","type":"function","function":{"name":name,"arguments":args.to_string()}}]})).into(),
     }
 }
 

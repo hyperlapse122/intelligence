@@ -1,5 +1,8 @@
 //! Tenant grants stay in host configuration. Only the selected models enter a checkpoint.
-use crate::{Run, provider::Provider};
+use crate::{
+    Run,
+    provider::{End, Provider, Reply},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,14 +120,18 @@ impl Target {
         }
         Ok(())
     }
-    /// Another model at the same provider, after a status that says the first one did not run.
-    /// A route never moves a prompt to a second provider by itself.
-    pub fn fallback_for(&self, status: u16) -> Option<&str> {
-        match status {
-            429 | 503 | 529 => self.fallback.as_deref(),
-            _ => None,
-        }
+    /// Another model at the same provider. A route never moves a prompt to a second provider by
+    /// itself.
+    pub fn fallback_for(&self, reply: &Reply) -> Option<&str> {
+        matches!(reply.end, End::Busy(_))
+            .then_some(self.fallback.as_deref())
+            .flatten()
     }
+
+    /// Reasoning counts as output, and models that always reason need thousands of tokens for it.
+    /// A call may take two minutes, in which a fast model writes about this much, and a run ends at
+    /// 100,000 tokens.
+    const MAX_TOKENS: u32 = 16_384;
 
     fn valid(&self) -> bool {
         let model = |value: &str| {
@@ -134,7 +141,7 @@ impl Target {
                     .all(|b| b.is_ascii_alphanumeric() || b"-_./:@".contains(&b))
         };
         model(&self.model)
-            && (1..=2048).contains(&self.max_tokens)
+            && (1..=Self::MAX_TOKENS).contains(&self.max_tokens)
             && self
                 .fallback
                 .as_ref()

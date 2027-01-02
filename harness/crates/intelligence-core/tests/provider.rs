@@ -1,6 +1,6 @@
 use intelligence_core::{
     Command, Effect, Run,
-    provider::{Provider, embedding},
+    provider::{End, Provider, Reply, embedding},
     routing::Route,
     stream::Completion,
 };
@@ -33,14 +33,16 @@ fn tool_reply() -> Value {
         {"type":"tool_use","id":"b","name":"artifact_get","input":{"key":"k"}}],
         "usage":{"input_tokens":5,"cache_read_input_tokens":90,"cache_creation_input_tokens":3,"output_tokens":7}})
 }
+fn read(provider: Provider, model: &str, reply: &Value) -> Command {
+    let reply = provider.reply(model, 200, reply.to_string().as_bytes());
+    assert!(matches!(reply.end, End::Answered(_)), "{reply:?}");
+    Command::Model { reply }
+}
 fn looped(provider: Provider, reply: Value) -> Run {
     let name = json!(provider);
     let mut run = routed(name.as_str().unwrap());
     request(&run);
-    run.apply(Command::Model {
-        response: provider.decode("m", &reply).unwrap(),
-    })
-    .unwrap();
+    run.apply(read(provider, "m", &reply)).unwrap();
     while matches!(run.effect(), Some(Effect::Tool { .. })) {
         run.apply(Command::Tool {
             output: "out".into(),
@@ -89,8 +91,9 @@ fn editing_history_drops_all_reasoning() {
         let body = request(&run);
         assert!(!body.to_string().contains("signature"));
         assert_eq!(
-            body["messages"][1]["content"][0],
-            json!({"type":"tool_use","id":"a","name":"memory_get","input":{"key":"k"}})
+            json!(body["messages"][1]["content"].as_array().unwrap()[..2]),
+            json!([{"type":"text","text":"Reading."},
+                {"type":"tool_use","id":"a","name":"memory_get","input":{"key":"k"}}])
         );
     }
     let mut run = looped(Provider::Anthropic, tool_reply());
@@ -100,10 +103,7 @@ fn editing_history_drops_all_reasoning() {
         "an appended message changes no earlier one"
     );
     let answer = json!({"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"","signature":"end"},{"type":"text","text":"done"}]});
-    run.apply(Command::Model {
-        response: Provider::Anthropic.decode("m", &answer).unwrap(),
-    })
-    .unwrap();
+    run.apply(read(Provider::Anthropic, "m", &answer)).unwrap();
     run.deliver("more".into());
     let body = request(&run);
     assert!(!body.to_string().contains("signature"));
@@ -118,10 +118,8 @@ fn compaction_drops_reasoning_only_when_it_removes_messages() {
     let mut run = looped(Provider::Anthropic, tool_reply());
     assert!(run.apply(Command::Compact).is_err());
     assert!(request(&run).to_string().contains("signature"));
-    run.apply(Command::Model {
-        response: Provider::Anthropic.decode("m", &tool_reply()).unwrap(),
-    })
-    .unwrap();
+    run.apply(read(Provider::Anthropic, "m", &tool_reply()))
+        .unwrap();
     while matches!(run.effect(), Some(Effect::Tool { .. })) {
         run.apply(Command::Tool {
             output: "out".into(),
@@ -136,18 +134,17 @@ fn compaction_drops_reasoning_only_when_it_removes_messages() {
 fn delegate_follow_up_starts_like_its_first_request() {
     let mut run = routed("anthropic");
     let reply = |name: &str, input: Value| {
-        Provider::Anthropic.decode("d", &json!({"stop_reason":"tool_use","content":[
-        {"type":"thinking","thinking":"","signature":"d=="},{"type":"tool_use","id":"x","name":name,"input":input}]})).unwrap()
+        read(
+            Provider::Anthropic,
+            "d",
+            &json!({"stop_reason":"tool_use","content":[
+            {"type":"thinking","thinking":"","signature":"d=="},{"type":"text","text":"Looking."},
+            {"type":"tool_use","id":"x","name":name,"input":input}]}),
+        )
     };
-    run.apply(Command::Model {
-        response: reply("delegate", json!({"goal":"sub"})),
-    })
-    .unwrap();
+    run.apply(reply("delegate", json!({"goal":"sub"}))).unwrap();
     let first = request(&run);
-    run.apply(Command::Model {
-        response: reply("memory_get", json!({"key":"k"})),
-    })
-    .unwrap();
+    run.apply(reply("memory_get", json!({"key":"k"}))).unwrap();
     run.apply(Command::Tool {
         output: "out".into(),
     })
@@ -157,76 +154,166 @@ fn delegate_follow_up_starts_like_its_first_request() {
     assert_eq!(first["messages"][0], second["messages"][0]);
     assert_eq!(second["messages"][1]["content"][0]["signature"], "d==");
     assert_eq!(second["tool_choice"], json!({"type":"none"}));
+    run.apply(Command::Fail { error: "x".into() }).unwrap();
+    run.apply(Command::Retry).unwrap();
+    let text = json!({"type":"text","text":"Looking."});
+    assert_eq!(request(&run)["messages"][1]["content"][0], text);
 }
 
 #[test]
 fn openrouter_returns_the_reasoning_of_the_same_model_only() {
     let details = json!([{"type":"reasoning.encrypted","data":"zz"}]);
-    let reply = json!({"model":"up/m","choices":[{"finish_reason":"tool_calls","message":{"content":null,"reasoning_details":details,
-        "tool_calls":[{"id":"a","type":"function","function":{"name":"memory_get","arguments":"{\"key\":\"k\"}"}}]}}],"usage":{"total_tokens":9}});
-    let run = looped(Provider::OpenRouter, reply);
-    let body = request(&run);
-    assert_eq!(body["reasoning"], json!({"effort":"high"}));
-    assert_eq!(body["max_completion_tokens"], 512);
-    assert_eq!(body["messages"][2]["reasoning_details"], details);
-    assert!(!body.to_string().contains("replay"));
-    let Some(Effect::Model { mut body }) = run.effect() else {
-        panic!()
-    };
-    run.target().unwrap().prepare(&mut body).unwrap();
-    body["model"] = json!("n");
-    assert!(
-        !Provider::OpenRouter
-            .encode(&body)
-            .unwrap()
-            .to_string()
-            .contains("reasoning_details")
-    );
+    // The details are exact, so the text beside them is not sent as well.
+    for (reasoning, field) in [
+        (
+            json!({"reasoning_details":details,"reasoning":"why"}),
+            "reasoning_details",
+        ),
+        (json!({"reasoning":"why"}), "reasoning"),
+        (
+            json!({"reasoning":"why","reasoning_details":[]}),
+            "reasoning",
+        ),
+        (
+            json!({"reasoning":null,"reasoning_content":"why"}),
+            "reasoning_content",
+        ),
+    ] {
+        let mut message = json!({"content":"Reading.","tool_calls":[
+            {"id":"a","type":"function","function":{"name":"memory_get","arguments":"{\"key\":\"k\"}"}}]});
+        for (name, value) in reasoning.as_object().unwrap() {
+            message[name] = value.clone();
+        }
+        let sent = message.clone();
+        let reply = json!({"model":"up/m","choices":[{"finish_reason":"tool_calls","message":message}],"usage":{"total_tokens":9}});
+        let run = looped(Provider::OpenRouter, reply);
+        let body = request(&run);
+        assert_eq!(body["reasoning"], json!({"effort":"high"}));
+        assert_eq!(body["max_completion_tokens"], 512);
+        let plain =
+            json!({"role":"assistant","content":"Reading.","tool_calls":sent["tool_calls"]});
+        let mut want = plain.clone();
+        want[field] = sent[field].clone();
+        assert_eq!(body["messages"][2], want);
+        let Some(Effect::Model { mut body }) = run.effect() else {
+            panic!()
+        };
+        run.target().unwrap().prepare(&mut body).unwrap();
+        body["model"] = json!("n");
+        let other = Provider::OpenRouter.encode(&body).unwrap();
+        assert_eq!(other["messages"][2], plain);
+    }
+}
+
+fn end(reply: Reply) -> Value {
+    json!(reply.end)
+}
+fn rejected(reason: &str) -> Value {
+    json!({"Rejected":reason})
 }
 
 #[test]
-fn stop_reasons_and_late_errors() {
+fn stop_reasons() {
     for (reason, want) in [
-        ("end_turn", Ok("stop")),
-        ("stop_sequence", Ok("stop")),
-        ("max_tokens", Ok("length")),
-        ("model_context_window_exceeded", Ok("length")),
-        ("refusal", Err("The model declined the request")),
-        ("pause_turn", Err("Unknown stop reason")),
-        ("schema_enforcement_failed", Err("Unknown stop reason")),
-        ("new", Err("Unknown stop reason")),
+        ("max_tokens", "truncated completion"),
+        ("model_context_window_exceeded", "truncated completion"),
+        ("refusal", "The model declined the request"),
+        ("pause_turn", "Unknown stop reason"),
+        ("schema_enforcement_failed", "Unknown stop reason"),
+        ("new", "Unknown stop reason"),
     ] {
-        let got = Provider::Anthropic.decode(
-            "m",
-            &json!({"content":[{"type":"text","text":"t"}],"stop_reason":reason}),
-        );
-        assert_eq!(
-            got.map(|v| v["choices"][0]["finish_reason"].clone()),
-            want.map(|v| json!(v))
-        );
+        let body = json!({"model":"m","content":[],"stop_reason":reason,"usage":{"input_tokens":2,"output_tokens":3}});
+        let reply = Provider::Anthropic.reply("m", 200, body.to_string().as_bytes());
+        assert_eq!(reply.usage.total_tokens, Some(5));
+        assert_eq!(end(reply), rejected(want));
     }
-    for reply in [
-        json!({"error":{"code":502}}),
-        json!({"choices":[{"error":{"code":502},"finish_reason":"error"}]}),
-        json!({"choices":[{"finish_reason":"content_filter","message":{"content":"x"}}]}),
+    for reason in ["end_turn", "stop_sequence"] {
+        let body = json!({"content":[{"type":"text","text":"t"}],"stop_reason":reason});
+        read(Provider::Anthropic, "m", &body);
+    }
+    for (reason, want) in [
+        ("length", "truncated completion"),
+        ("content_filter", "The model declined the request"),
+        ("new", "Unknown stop reason"),
     ] {
-        assert!(Provider::OpenRouter.decode("m", &reply).is_err());
+        let body = json!({"choices":[{"finish_reason":reason,"message":{"content":"x"}}],"usage":{"total_tokens":5}});
+        let reply = Provider::OpenRouter.reply("m", 200, body.to_string().as_bytes());
+        assert_eq!(reply.usage.total_tokens, Some(5));
+        assert_eq!(end(reply), rejected(want));
     }
-    let body = br#"{"type":"error","error":{"type":"overloaded_error","message":"secret prompt"}}"#;
-    assert_eq!(
-        Provider::Anthropic.failure(529, body),
-        "Upstream returned HTTP 529 (overloaded_error)"
-    );
-    assert_eq!(
-        Provider::OpenRouter.failure(502, b"<html>"),
-        "Upstream returned HTTP 502"
-    );
-    assert!([408, 504, 524].into_iter().all(Provider::uncertain));
-    assert!(
-        ![400, 401, 429, 500, 502, 503, 529]
-            .into_iter()
-            .any(Provider::uncertain)
-    );
+}
+
+#[test]
+fn only_an_error_status_says_that_no_model_ran() {
+    use Provider::{Anthropic, OpenRouter};
+    let uncertain = json!("Uncertain");
+    for (provider, body) in [
+        (OpenRouter, json!({"error":{"code":502}})),
+        (
+            OpenRouter,
+            json!({"choices":[{"error":{"code":502},"finish_reason":"error","message":{}}]}),
+        ),
+        (
+            OpenRouter,
+            json!({"choices":[{"finish_reason":"error","message":{"content":"x"}}]}),
+        ),
+        (
+            OpenRouter,
+            json!({"error":{"code":400},"choices":[{"finish_reason":"stop","message":{"content":"x"}}]}),
+        ),
+        (OpenRouter, json!({"choices":[]})),
+        (
+            Anthropic,
+            json!({"type":"error","error":{"type":"api_error"}}),
+        ),
+    ] {
+        let reply = provider.reply("m", 200, body.to_string().as_bytes());
+        assert_eq!(end(reply), uncertain, "{body}");
+    }
+    for provider in [Anthropic, OpenRouter] {
+        for status in [408, 504, 524] {
+            assert_eq!(end(provider.reply("m", status, b"")), uncertain);
+        }
+        for body in [&b""[..], b"<html>", br#"{"content":[{"type":"te"#] {
+            assert_eq!(end(provider.reply("m", 200, body)), uncertain);
+            for status in [400, 401, 429, 500, 502, 503, 529] {
+                let end_of = if [429, 503, 529].contains(&status) {
+                    "Busy"
+                } else {
+                    "Failed"
+                };
+                let want = json!({end_of:format!("Upstream returned HTTP {status}")});
+                assert_eq!(end(provider.reply("m", status, body)), want);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_error_shows_a_documented_kind_only() {
+    use Provider::{Anthropic, OpenRouter};
+    let error = |provider: Provider, kind: &str| {
+        let body = match provider {
+            Anthropic => json!({"error":{"type":kind,"message":"secret prompt"}}),
+            OpenRouter => {
+                json!({"error":{"message":"secret prompt","metadata":{"error_type":kind}}})
+            }
+        };
+        end(provider.reply("m", 500, body.to_string().as_bytes()))
+    };
+    for (provider, kind) in [
+        (Anthropic, "overloaded_error"),
+        (OpenRouter, "provider_overloaded"),
+    ] {
+        let want = json!({"Failed":format!("Upstream returned HTTP 500 ({kind})")});
+        assert_eq!(error(provider, kind), want);
+        for other in ["odd_private_kind", "", "Overloaded_Error"] {
+            let want = json!({"Failed":"Upstream returned HTTP 500"});
+            assert_eq!(error(provider, other), want);
+        }
+    }
+    assert_eq!(error(Anthropic, "timeout_error"), json!("Uncertain"));
+    assert_eq!(error(OpenRouter, "timeout"), json!("Uncertain"));
 }
 
 fn events(list: &[Value]) -> String {
@@ -244,65 +331,133 @@ fn anthropic_stream() {
         json!({"type":"later"}),
         json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"안녕"}}),
     ];
-    let end = |reason: &str| {
+    let stop = json!({"type":"message_stop"});
+    let tail = |reason: &str| {
         vec![
+            json!({"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":9,"input_tokens":null}}),
             json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":20}}),
-            json!({"type":"message_stop"}),
+            json!({"type":"message_delta","delta":{},"usage":{"output_tokens":21}}),
+            stop.clone(),
         ]
     };
-    let run = |tail: Vec<Value>| {
+    let run = |tail: Vec<Value>, after: &str| {
         let mut c = Completion::new(Provider::Anthropic);
         let mut text = String::new();
-        for b in events(&[head.to_vec(), tail].concat()).as_bytes() {
-            text += &c.push(&[*b])?;
+        for b in (events(&[head.to_vec(), tail].concat()) + after).as_bytes() {
+            text += &c.push(&[*b]);
         }
-        c.finish().map(|v| (text, v))
+        (text, c.finish())
     };
-    let (text, reply) = run(end("end_turn")).unwrap();
-    assert_eq!(text, "안녕");
-    assert_eq!(
-        reply["usage"],
-        json!({"prompt_tokens":10,"completion_tokens":20,"total_tokens":30})
+    // Nothing after the end marker matters, and the marker may lack its line break.
+    for after in ["", "data: {\"type\":\"error\"}\n", "data: {\"broken"] {
+        let (text, reply) = run(tail("end_turn"), after);
+        assert_eq!(text, "안녕");
+        assert_eq!(
+            (
+                reply.usage.prompt_tokens,
+                reply.usage.completion_tokens,
+                reply.usage.cache_read_tokens
+            ),
+            (Some(10), Some(21), Some(6))
+        );
+        assert!(matches!(reply.end, End::Answered(m) if m["content"] == "안녕"));
+    }
+    let mut c = Completion::new(Provider::Anthropic);
+    c.push(
+        events(&[head.to_vec(), tail("end_turn")].concat())
+            .trim_end()
+            .as_bytes(),
     );
-    assert_eq!(run(vec![]).unwrap_err(), "Interrupted stream");
-    assert_eq!(run(end("max_tokens")).unwrap_err(), "Incomplete answer");
-    assert!(run(end("refusal")).is_err());
-    assert_eq!(
-        run(vec![
-            json!({"type":"error","error":{"type":"overloaded_error"}})
-        ])
-        .unwrap_err(),
-        "Provider stream error"
-    );
-    assert!(
-        run(vec![
-            json!({"type":"content_block_start","content_block":{"type":"tool_use"}})
-        ])
-        .is_err()
-    );
-}
-#[test]
-fn openrouter_stream_tolerates_comments_and_late_usage() {
-    let stop = json!({"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]});
-    for late in [
-        json!({"choices":[],"usage":{"total_tokens":3}}),
-        json!({"choices":[{"delta":{"content":""},"finish_reason":null}],"usage":{"total_tokens":3}}),
+    assert!(matches!(c.finish().end, End::Answered(_)));
+
+    for (reason, want) in [
+        ("max_tokens", "truncated completion"),
+        ("refusal", "The model declined the request"),
+        ("tool_use", "Unexpected stream action"),
     ] {
+        let reply = run(tail(reason), "").1;
+        assert_eq!(reply.usage.total_tokens, Some(31));
+        assert_eq!(end(reply), rejected(want));
+    }
+    let tool = json!({"type":"content_block_start","content_block":{"type":"tool_use"}});
+    let long = json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"x".repeat(65536)}});
+    for (event, want) in [
+        (tool, "Unexpected stream action"),
+        (long, "Answer too large"),
+    ] {
+        let (text, reply) = run([vec![event], tail("end_turn")].concat(), "");
+        assert_eq!(
+            (text.as_str(), reply.usage.total_tokens),
+            ("안녕", Some(31))
+        );
+        assert_eq!(end(reply), rejected(want));
+    }
+
+    // Without the end marker nobody knows, whatever came before.
+    let mut cut = tail("end_turn");
+    cut.pop();
+    let error = json!({"type":"error","error":{"type":"overloaded_error"}});
+    for (tail, after) in [
+        (vec![], ""),
+        (cut.clone(), ""),
+        (cut, "data: [DONE]\n"),
+        (vec![error, stop.clone()], ""),
+    ] {
+        assert_eq!(end(run(tail, after).1), json!("Uncertain"));
+    }
+}
+
+#[test]
+fn a_stream_that_never_ends_is_given_up() {
+    for provider in [Provider::Anthropic, Provider::OpenRouter] {
+        let mut c = Completion::new(provider);
+        let line = [b':'; 64 * 1024];
+        let chunks = std::iter::from_fn(|| (!c.ended()).then(|| c.push(&line))).take(100);
+        assert!(chunks.count() < 100);
+        assert_eq!(end(c.finish()), json!("Uncertain"));
+    }
+}
+
+#[test]
+fn openrouter_stream() {
+    let first =
+        json!({"model":"up/m","choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]});
+    let run = |late: &Value, tail: &str| {
         let mut c = Completion::new(Provider::OpenRouter);
         c.push(
-            format!(": OPENROUTER PROCESSING\n\ndata: {stop}\n\ndata: {late}\n\ndata: [DONE]\n\n")
+            format!(": OPENROUTER PROCESSING\n\ndata: {first}\n\ndata: {late}\n\n{tail}")
                 .as_bytes(),
-        )
-        .unwrap();
-        assert_eq!(c.finish().unwrap()["usage"]["total_tokens"], 3);
+        );
+        c.finish()
+    };
+    let late = json!({"choices":[],"usage":{"total_tokens":3}});
+    let repeated = json!({"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"total_tokens":3}});
+    for late in [&late, &repeated] {
+        for after in [
+            "data: [DONE]\n\n",
+            "data: [DONE]",
+            "data: [DONE]\n\ndata: {\"error\":1}\n",
+        ] {
+            let reply = run(late, after);
+            assert_eq!(reply.usage.total_tokens, Some(3));
+            assert!(matches!(reply.end, End::Answered(m) if m["content"] == "hi"));
+        }
+        // The marker of the other provider ends nothing.
+        for after in ["", "data: {\"type\":\"message_stop\",\"choices\":[]}\n"] {
+            assert_eq!(end(run(late, after)), json!("Uncertain"));
+        }
     }
-    let mut c = Completion::new(Provider::OpenRouter);
-    let bad =
-        json!({"error":{"code":502},"choices":[{"delta":{"content":""},"finish_reason":"error"}]});
-    assert_eq!(
-        c.push(format!("data: {bad}\n").as_bytes()).unwrap_err(),
-        "Provider stream error"
-    );
+    let filtered = json!({"choices":[{"delta":{},"finish_reason":"content_filter"}],"usage":{"total_tokens":3}});
+    let reply = run(&filtered, "data: [DONE]\n");
+    assert_eq!(reply.usage.total_tokens, Some(3));
+    assert_eq!(end(reply), rejected("The model declined the request"));
+    for error in [
+        json!({"error":{"code":502},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}),
+        json!({"choices":[{"delta":{"content":""},"finish_reason":"error"}]}),
+        json!({"choices":[{"delta":{},"error":{"code":502}}]}),
+    ] {
+        assert_eq!(end(run(&error, "data: [DONE]\n")), json!("Uncertain"));
+    }
 }
 
 #[test]
@@ -320,10 +475,8 @@ fn openrouter_may_not_collect_any_prompt() {
         assert_eq!(target.provider.encode(&body).unwrap()["provider"], deny);
     }
     let call = json!([{"id":"x","type":"function","function":{"name":"delegate","arguments":"{\"goal\":\"sub\"}"}}]);
-    run.apply(Command::Model {
-        response: json!({"choices":[{"message":{"tool_calls":call}}]}),
-    })
-    .unwrap();
+    let reply = json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":call}}]});
+    run.apply(read(Provider::OpenRouter, "m", &reply)).unwrap();
     assert_eq!(request(&run)["provider"], deny, "a delegate");
     assert_eq!(embedding("e", "text", None)["provider"], deny);
     assert_eq!(embedding("e", "text", Some(768))["dimensions"], 768);

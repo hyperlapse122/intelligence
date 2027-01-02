@@ -415,18 +415,14 @@ async fn step(
     };
     let target = run.target().expect("checked route");
     let result = match effects::execute(env, runs.db, effect, trace, target).await {
-        Ok(Command::Fail { error }) => Err(error),
-        Ok(command) => {
-            let lost = matches!(command, Command::Lose);
-            run.apply(command).map(|()| lost)
-        }
+        Ok(command) => run.apply(command),
         Err(_) => Err("Run effect failed".into()),
     };
     trace::event(
         trace,
         "effect.completed",
         operation,
-        if matches!(result, Ok(false)) {
+        if result.is_ok() && !matches!(run.status, Status::Failed(_) | Status::Unknown) {
             TraceResult::Success
         } else {
             TraceResult::Failure
