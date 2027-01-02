@@ -99,6 +99,14 @@ def _claim(document, field, subject, predicate, obj, quote, method):
             match[3].strip(),
         ):
             return None
+    if (
+        method == "model"
+        and (label := _LABEL.fullmatch(quote))
+        and label[2].casefold() == "lead"
+    ):
+        if _relation(predicate) != "leads" or {subject, obj} != {label[1], label[3]}:
+            return None
+        subject, obj = label[3], label[1]
     # A pipe label names the role held by the right-hand person.
     # Use the source spelling even when the model normalized it to "leads".
     if (

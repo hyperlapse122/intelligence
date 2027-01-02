@@ -8,6 +8,13 @@ import icloud
 
 
 class CalendarWindows(unittest.TestCase):
+    def test_reject_fraction_beyond_datetime_precision(self):
+        for suffix in (".0000001Z", ",00000001+09:00", "+00:00:00.0000001"):
+            self.assertIsNone(calendar_window.timestamp("2027-03-01T12:00:00" + suffix))
+        self.assertEqual(
+            calendar_window.timestamp("2027-03-01T12:00:00.0000000Z"), 1803902400
+        )
+
     def test_google_structured_offsets_and_cancelled(self):
         event = {
             "id": "a",
@@ -45,13 +52,13 @@ class CalendarWindows(unittest.TestCase):
         with patch.object(
             icloud,
             "_snapshot",
-            return_value=[
+            return_value=([
                 {
                     "id": "a",
                     "title": "Meeting",
                     "text": "2026-03-01T12:00:00Z - 2026-03-01T13:00:00Z\nnotes",
                 }
-            ],
+            ], 1772370900),
         ):
             self.assertEqual(
                 icloud.fetch(config, None)[0]["window"], [1772366400, 1772370000]

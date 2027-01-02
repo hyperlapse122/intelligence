@@ -5,6 +5,9 @@ import hashlib
 import hmac
 import json
 import re
+import threading
+from collections import OrderedDict
+from contextlib import nullcontext
 
 import life_store
 import psycopg
@@ -89,67 +92,75 @@ def replace(config, scope, stamp, batches):
             )
             ordinal = 0
             truncated = False
-            for edges, batch_truncated in batches:
-                truncated |= bool(batch_truncated)
-                for edge in edges:
-                    ordinal += 1
-                    db.execute(
-                        "INSERT INTO intelligence_graph_edges VALUES (%s, %s, %s)",
-                        (
-                            tag,
-                            ordinal,
-                            seal(
-                                _encode(edge),
-                                secret,
-                                _aad(person, scope, stamp, "edge", ordinal),
-                            ),
-                        ),
-                    )
-                    fact = [
-                        edge[k].casefold() for k in ("subject", "predicate", "object")
-                    ]
-                    groups = [("facts", fact)] + [
-                        ("names", name)
-                        for name in {
-                            edge["subject"].casefold(),
-                            edge["object"].casefold(),
-                        }
-                    ]
-                    for kind, value in groups:
+            # Bound queued statements independently of input batch size.
+            # Sync drains replies without committing the replacement.
+            with (
+                db.pipeline() if psycopg.Pipeline.is_supported() else nullcontext()
+            ) as pipeline:
+                for edges, batch_truncated in batches:
+                    truncated |= bool(batch_truncated)
+                    for edge in edges:
+                        ordinal += 1
                         db.execute(
-                            "INSERT INTO intelligence_graph_groups_v2 VALUES (%s, %s, %s, %s, %s)",
+                            "INSERT INTO intelligence_graph_edges VALUES (%s, %s, %s)",
                             (
                                 tag,
-                                kind,
-                                _token(secret, person, scope, "group", kind, value),
-                                _token(
-                                    secret,
-                                    person,
-                                    scope,
-                                    "citation",
-                                    edge.get("citation"),
-                                ),
                                 ordinal,
-                            ),
-                        )
-                    for name in {edge["subject"], edge["object"]}:
-                        token = _token(secret, person, scope, "name", name)
-                        db.execute(
-                            "INSERT INTO intelligence_graph_names VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                            (
-                                tag,
-                                token,
                                 seal(
-                                    _encode(name),
+                                    _encode(edge),
                                     secret,
-                                    _aad(person, scope, stamp, "name", token.hex()),
+                                    _aad(person, scope, stamp, "edge", ordinal),
                                 ),
                             ),
                         )
-                        db.execute(
-                            "INSERT INTO intelligence_graph_links VALUES (%s, %s, %s)",
-                            (tag, token, ordinal),
-                        )
+                        fact = [
+                            edge[k].casefold()
+                            for k in ("subject", "predicate", "object")
+                        ]
+                        groups = [("facts", fact)] + [
+                            ("names", name)
+                            for name in {
+                                edge["subject"].casefold(),
+                                edge["object"].casefold(),
+                            }
+                        ]
+                        for kind, value in groups:
+                            db.execute(
+                                "INSERT INTO intelligence_graph_groups_v2 VALUES (%s, %s, %s, %s, %s)",
+                                (
+                                    tag,
+                                    kind,
+                                    _token(secret, person, scope, "group", kind, value),
+                                    _token(
+                                        secret,
+                                        person,
+                                        scope,
+                                        "citation",
+                                        edge.get("citation"),
+                                    ),
+                                    ordinal,
+                                ),
+                            )
+                        for name in {edge["subject"], edge["object"]}:
+                            token = _token(secret, person, scope, "name", name)
+                            db.execute(
+                                "INSERT INTO intelligence_graph_names VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                                (
+                                    tag,
+                                    token,
+                                    seal(
+                                        _encode(name),
+                                        secret,
+                                        _aad(person, scope, stamp, "name", token.hex()),
+                                    ),
+                                ),
+                            )
+                            db.execute(
+                                "INSERT INTO intelligence_graph_links VALUES (%s, %s, %s)",
+                                (tag, token, ordinal),
+                            )
+                        if pipeline is not None and ordinal % 128 == 0:
+                            pipeline.sync()
             db.execute(
                 "UPDATE intelligence_graph_heads SET metadata = %s WHERE scope = %s",
                 (
@@ -161,6 +172,54 @@ def replace(config, scope, stamp, batches):
                     tag,
                 ),
             )
+
+
+# Keep only bounded encrypted results. Always read and authenticate the
+# current head inside the page transaction before consulting this cache.
+_summaries = OrderedDict()
+_summary_lock = threading.Lock()
+
+
+def _name_summary(db, tag, person, scope, stamp, secret, generation, query):
+    key = _token(secret, tag.hex(), stamp, generation, query)
+    aad = _aad(person, scope, stamp, "summary", key.hex())
+    with _summary_lock:
+        cached = _summaries.get(key)
+        if cached is not None:
+            _summaries.move_to_end(key)
+    if cached is not None:
+        return json.loads(unseal(cached, secret, aad))
+    count = matches = 0
+    smallest = []
+    with db.cursor(name="graph_names") as cur:
+        cur.execute(
+            "SELECT token, record FROM intelligence_graph_names WHERE scope = %s",
+            (tag,),
+        )
+        for token, record in cur:
+            name = json.loads(
+                unseal(
+                    record,
+                    secret,
+                    _aad(person, scope, stamp, "name", token.hex()),
+                )
+            )
+            count += 1
+            if query in name.casefold():
+                matches += 1
+                if len(smallest) < 50 or name < smallest[-1]:
+                    bisect.insort(smallest, name)
+                    if len(smallest) > 50:
+                        smallest.pop()
+    result = count, matches, smallest
+    data = _encode(result)
+    if len(data) <= 65536:
+        sealed = seal(data, secret, aad)
+        with _summary_lock:
+            _summaries[key] = sealed
+            if len(_summaries) > 32:
+                _summaries.popitem(last=False)
+    return result
 
 
 def page(config, scope, stamp, body, *, versioned=False):
@@ -191,28 +250,9 @@ def page(config, scope, stamp, body, *, versioned=False):
             generation = hashlib.sha256(head[1]).hexdigest()
             if body.get("generation") not in (None, generation):
                 raise FileExistsError("Graph generation changed")
-            count = matches = 0
-            smallest = []
-            with db.cursor(name="graph_names") as cur:
-                cur.execute(
-                    "SELECT token, record FROM intelligence_graph_names WHERE scope = %s",
-                    (tag,),
-                )
-                for token, record in cur:
-                    name = json.loads(
-                        unseal(
-                            record,
-                            secret,
-                            _aad(person, scope, stamp, "name", token.hex()),
-                        )
-                    )
-                    count += 1
-                    if query in name.casefold():
-                        matches += 1
-                        if len(smallest) < 50 or name < smallest[-1]:
-                            bisect.insort(smallest, name)
-                            if len(smallest) > 50:
-                                smallest.pop()
+            count, matches, smallest = _name_summary(
+                db, tag, person, scope, stamp, secret, generation, query
+            )
             node = node or next(iter(smallest), None)
             token = (
                 _token(secret, person, scope, "name", node) if node is not None else b""
@@ -318,15 +358,17 @@ def _bounded_page(config, scope, stamp, kind, after, generation, limit):
             size = 0
             next_after = None
             with db.cursor(name="bounded_graph_page") as rows:
-                rows.itersize = 1
+                # Batch ordinary records within 2 MiB. Retrieve large records
+                # individually from the same repeatable-read snapshot.
+                rows.itersize = 32
                 if kind is None:
                     rows.execute(
-                        "SELECT ordinal, CASE WHEN octet_length(record) <= 2097184 THEN record END FROM intelligence_graph_edges WHERE scope=%s AND ordinal>%s ORDER BY ordinal LIMIT %s",
+                        "SELECT ordinal, CASE WHEN octet_length(record) <= 65536 THEN record END FROM intelligence_graph_edges WHERE scope=%s AND ordinal>%s ORDER BY ordinal LIMIT %s",
                         (tag, after, limit + 1),
                     )
                 else:
                     rows.execute(
-                        """SELECT g.token, g.citation, e.ordinal, CASE WHEN octet_length(e.record) <= 2097184 THEN e.record END FROM intelligence_graph_groups_v2 g
+                        """SELECT g.token, g.citation, e.ordinal, CASE WHEN octet_length(e.record) <= 65536 THEN e.record END FROM intelligence_graph_groups_v2 g
                         JOIN intelligence_graph_edges e ON e.scope=g.scope AND e.ordinal=g.ordinal
                         WHERE g.scope=%s AND g.kind=%s AND (g.token,g.citation,g.ordinal)>(%s,%s,%s)
                         ORDER BY g.token,g.citation,g.ordinal LIMIT %s""",
@@ -336,6 +378,12 @@ def _bounded_page(config, scope, stamp, kind, after, generation, limit):
                     token, citation, ordinal, record = (
                         (None, None, *row) if kind is None else row
                     )
+                    if record is None and len(edges) < limit:
+                        record = db.execute(
+                            "SELECT CASE WHEN octet_length(record) <= 2097184 THEN record END "
+                            "FROM intelligence_graph_edges WHERE scope=%s AND ordinal=%s",
+                            (tag, ordinal),
+                        ).fetchone()[0]
                     if record is None:
                         if not edges:
                             raise ValueError("Graph edge exceeds page byte limit")

@@ -1,12 +1,26 @@
 """Authenticated data envelopes for the trusted source runner."""
 
+import fcntl
 import os
 import re
+import stat
+from contextlib import contextmanager
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAGIC = b"IBF1"
+
+
+@contextmanager
+def feed_lock(directory, *, publish=False):
+    """Lock the directory inode, which survives atomic file replacement."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if publish else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
 
 
 def key(config):
@@ -42,4 +56,9 @@ def encode_feed(config, payload):
 def read_feed(config, path):
     import json
 
-    return json.loads(unseal(path.read_bytes(), key(config), b"feed:v1"))
+    # A feed is an atomically replaced regular file. A named pipe must
+    # never block account activity while inspecting the evidence revision.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("Expected a regular feed file")
+        return json.loads(unseal(source.read(), key(config), b"feed:v1"))

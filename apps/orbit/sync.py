@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from sealed import encode_feed, key, read_feed
+from sealed import encode_feed, feed_lock, key, read_feed
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -68,7 +68,8 @@ def write(path, payload):
             out.write(payload)
             out.flush()
             os.fsync(out.fileno())
-            os.replace(out.name, path)
+            with feed_lock(path.parent, publish=True):
+                os.replace(out.name, path)
         finally:
             Path(out.name).unlink(missing_ok=True)
 
@@ -195,8 +196,6 @@ def publish(config, path, adapter, store):
     origin = adapter.origin(config)
     get = authorized_client(config, origin) if origin else None
     expires = None
-    if config["adapter"] == "icloud" and config["kind"] in ("calendar", "reminders"):
-        expires = int(adapter.read_snapshot(config)["created"]) + 900
     cursor = None
     if config.get("incremental"):
         import delta
@@ -208,6 +207,8 @@ def publish(config, path, adapter, store):
             old.get("cursor") if old else None,
         )
         rows = list(changed.values())
+    elif config["adapter"] == "icloud" and config["kind"] in ("calendar", "reminders"):
+        rows, expires = adapter.fetch_with_expiry(config)
     else:
         rows = adapter.fetch(config, get)
     if not isinstance(rows, list) or len(rows) > 100_000:
