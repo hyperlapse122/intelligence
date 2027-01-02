@@ -4,7 +4,7 @@ import HealthKit
 
 struct HealthPreview: View {
     let store: Store
-    let saved: ([Object]) -> Void
+    let saved: ([Object], [String:Int]) -> Void
     @State private var preview: [Object] = []
     @State private var chosen = Set<String>()
     @State private var version: String?
@@ -94,7 +94,7 @@ struct HealthPreview: View {
                 self.version = nil
                 let result = try await store.call("personal_insights",["op":"import_health","records":records,"version":version])
                 guard let rows = result["items"] as? [Object], rows.count == records.count else { throw Problem.invalid }
-                saved(rows)
+                saved(rows, result["generations"] as? [String:Int] ?? [:])
                 preview = []
                 chosen = []
                 message = "기록 \(rows.count)개를 저장했습니다."

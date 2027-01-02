@@ -266,9 +266,14 @@ struct InsightPanel: View {
             DisclosureGroup(labels[key] ?? key) { Text(details(summary[key] ?? "")).textSelection(.enabled) }
         }
         #if os(iOS)
-        HealthPreview(store:store) { imported in
-            let ids = Set(imported.compactMap { $0["id"] as? String })
-            rows.removeAll { ["health","exercise"].contains($0["kind"] as? String ?? "") && ids.contains($0["id"] as? String ?? "") }
+        HealthPreview(store:store) { imported, versions in
+            func key(_ row: Object) -> String {
+                (row["kind"] as? String ?? "") + ":" + (row["id"] as? String ?? "")
+            }
+            let keys = Set(imported.map(key))
+            deletion = nil
+            rows.removeAll { keys.contains(key($0)) }
+            for id in keys { generations[id] = versions[id] }
             rows += imported
             summary = [:]
         }

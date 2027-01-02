@@ -351,6 +351,18 @@ def _plan(app, state, records, plans, operation, request):
     return {**plan, "pending": True}
 
 
+def _record_response(rows, deleted):
+    generations = {
+        f"{row['kind']}:{row['id']}": generation
+        for row in rows
+        if (generation := deleted.get(digest([row["kind"], row["id"]])))
+    }
+    return {
+        "items": rows,
+        **({"generations": generations} if generations else {}),
+    }
+
+
 def _health_batch(state, records, items, legacy_ids, body):
     deleted = state.get("deleted_personal_ids", {})
     keys = {(row["kind"], row["id"]) for row in items}
@@ -427,7 +439,7 @@ def _health_batch(state, records, items, legacy_ids, body):
         if prior == items and (
             not legacy_ids or {receipts.get(k) for k in legacy_ids} == {receipt()}
         ):
-            return {"items": items}
+            return _record_response(items, deleted)
         raise FileExistsError("Preview outdated")
     if legacy_ids != matches:
         raise FileExistsError("Preview outdated")
@@ -449,7 +461,7 @@ def _health_batch(state, records, items, legacy_ids, body):
                 raise FileExistsError("Preview required to restore a measurement")
             if old and old != new:
                 raise FileExistsError("Preview required before replacing a measurement")
-    return {"items": [_save(records, item) for item in items]}
+    return _record_response([_save(records, item) for item in items], deleted)
 
 
 def dispatch(app, team, body):
@@ -521,15 +533,7 @@ def dispatch(app, team, body):
                 if kind is None or name == kind
                 for _, item in sorted(records[name].items())
             ]
-            generations = {
-                f"{row['kind']}:{row['id']}": generation
-                for row in rows
-                if (generation := deleted.get(digest([row["kind"], row["id"]])))
-            }
-            return {
-                "items": rows,
-                **({"generations": generations} if generations else {}),
-            }
+            return _record_response(rows, deleted)
         if op in ("save", "delete"):
             expected_generation = body.get("generation", 0)
             if type(expected_generation) is not int or expected_generation < 0:
