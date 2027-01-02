@@ -107,6 +107,68 @@ class OrbitTest {
         assertEquals(3, current().eventLimit())
     }
 
+    @Test fun zeroLeaseRetainsPendingWritesAcrossDisconnectUntilAcknowledgedOrRevoked() {
+        var goals = true
+        val client = Orbit(vault, { url, body, token ->
+            when (body.getString("action")) {
+                "save_draft" -> if (interrupt) throw IOException() else server(url, body, token)
+                "submit" -> throw Rejected(400)
+                "delta" -> server(url, body, token).also {
+                    if (!goals) it.put("features", JSONArray())
+                }
+                else -> server(url, body, token)
+            }
+        }) {}
+        val root = initial()
+        client.sync(root, "")
+        val scope = root.child("scopes").child("")
+        scope.editDraft("device\nserver", "r1")
+        scope.stage("Goal", "Question")
+        client.save(root)
+        offlineSeconds = 0
+        interrupt = true
+        assertThrows(IOException::class.java) { client.sync(vault.load(), "") }
+        assertEquals(setOf("limits", "edit", "outbox"), current().keys().asSequence().toSet())
+        assertEquals(scope.getJSONObject("edit").toString(), current().getJSONObject("edit").toString())
+        assertEquals(scope.list("outbox").toString(), current().list("outbox").toString())
+        interrupt = false
+        assertEquals(400, assertThrows(Rejected::class.java) { client.sync(vault.load(), "") }.status)
+        assertFalse(current().has("edit"))
+        assertEquals(scope.list("outbox").toString(), current().list("outbox").toString())
+        goals = false
+        client.sync(vault.load(), "")
+        assertFalse(current().has("outbox"))
+    }
+
+    @Test fun blockedQueuesDoNotStarveOtherTeamsAndRevocationStopsRefresh() {
+        val root = initial()
+        val scopes = root.child("scopes")
+        scopes.child("").stage("Personal", "Question")
+        scopes.child("ops").stage("Team", "Question")
+        scopes.child("eng")
+        val client = Orbit(vault, { url, body, token ->
+            val team = body.optString("team", "")
+            when (body.getString("action")) {
+                "delta" -> server(url, Obj(body.toString()).put("team", Obj.NULL), token)
+                    .put("teams", JSONArray(listOf("ops", "eng")))
+                    .put("features", JSONArray(listOf("goals")))
+                "submit" -> throw Rejected(if (team.isEmpty()) 400 else 409)
+                else -> error("unexpected request")
+            }
+        }) {}
+        client.save(root)
+        client.refreshPairedScopes(vault.load())
+        val stored = vault.load().child("scopes")
+        assertEquals("server", stored.getJSONObject("eng").getString("draft"))
+        for (team in listOf("", "ops")) {
+            assertTrue(stored.getJSONObject(team).has("validated"))
+            assertEquals(1, stored.getJSONObject(team).list("outbox").length())
+        }
+        accountDenied = true
+        assertEquals(403, assertThrows(Rejected::class.java) { client.refreshPairedScopes(vault.load()) }.status)
+        assertEquals("{}", vault.json)
+    }
+
     @Test fun serverMergedDraftReplacesTheQueuedEditAndUnsafeMergeKeepsBothVersions() {
         val client = Orbit(vault, ::server) {}
         client.sync(initial(), "")
