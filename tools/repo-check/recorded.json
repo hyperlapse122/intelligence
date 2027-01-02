@@ -136,7 +136,7 @@
      "903B6B0C11A5BD104EE62C37",
      "47C3E376AB61C9E59CE399AF",
      "8925B2FA4E3F72DDE62F475C",
-     "A1B2C3D4E5F60718293A4B5C"
+     "DAB24C7CD4BDB9FD227E7D7F"
     ],
     "buildRules": [],
     "dependencies": [],
@@ -220,19 +220,6 @@
     "path": "a.swift",
     "sourceTree": "<group>"
    },
-   "A1B2C3D4E5F60718293A4B5C": {
-    "buildActionMask": "2147483647",
-    "files": [],
-    "inputFileListPaths": [],
-    "inputPaths": [],
-    "isa": "PBXShellScriptBuildPhase",
-    "name": "Variable",
-    "outputFileListPaths": [],
-    "outputPaths": [],
-    "runOnlyForDeploymentPostprocessing": "0",
-    "shellPath": "/bin/sh",
-    "shellScript": "DATA=\"$SRCROOT/../../two/data.txt\"; cat \"$DATA\""
-   },
    "BAAD5EAC654589DF04B68745": {
     "buildSettings": {
      "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
@@ -261,6 +248,19 @@
     "name": "kit",
     "path": "../../two/kit",
     "sourceTree": "SOURCE_ROOT"
+   },
+   "DAB24C7CD4BDB9FD227E7D7F": {
+    "buildActionMask": "2147483647",
+    "files": [],
+    "inputFileListPaths": [],
+    "inputPaths": [],
+    "isa": "PBXShellScriptBuildPhase",
+    "name": "Variable",
+    "outputFileListPaths": [],
+    "outputPaths": [],
+    "runOnlyForDeploymentPostprocessing": "0",
+    "shellPath": "/bin/sh",
+    "shellScript": "DATA=\"$SRCROOT/../../two/data.txt\"; cat \"$DATA\""
    },
    "DDA39AAA93E64FD727B5A6B9": {
     "buildConfigurations": [
