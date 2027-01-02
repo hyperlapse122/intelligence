@@ -253,11 +253,19 @@ impl Identity {
 
     /// Ends this session at once. Answer with the returned `Set-Cookie` header.
     pub async fn sign_out(&self, host: &Host<'_>, who: &Person) -> Result<Secret, Error> {
-        let (digest, version, _) = who.in_session()?;
+        let (digest, ..) = who.in_session()?;
         let key = Key::new(&SESSION, &who.id.space(), [digest]);
-        let plan = Plan::new().delete(key, version);
-        // A conflict means that another request ended it.
-        again(host.db.commit(Sealed::new(Vec::new(), plan)).await)?;
+        // A conflict does not tell that the session is over: a loss report changes its row too.
+        loop {
+            let rows = host.db.read(vec![Keyed::one(key.clone()).into()]).await?;
+            let Some(row) = rows.iter().flatten().next() else {
+                break;
+            };
+            let plan = Plan::new().delete(key.clone(), row.version()?);
+            if !again(host.db.commit(Sealed::new(Vec::new(), plan)).await)? {
+                break;
+            }
+        }
         Ok(set_cookie(SESSION_COOKIE, "", "Strict", 0))
     }
 }

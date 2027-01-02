@@ -21,6 +21,7 @@ pub fn cases() -> Vec<Case> {
         case!(attempts_are_counted_in_the_database, without "room"),
         case!(only_digests_are_stored),
         case!(the_sweep_takes_only_what_is_over),
+        case!(a_sign_out_beside_a_loss_report_ends_the_session),
     ]
 }
 fn over() -> Row {
@@ -625,4 +626,27 @@ async fn the_sweep_takes_only_what_is_over(w: &World<'_>) -> Check {
     }
     lab.call(&used).await?;
     Ok(format!("{swept} rows"))
+}
+
+/// Two requests of one browser are let in. The report changes the row of their session, and the
+/// sign-out read it before.
+async fn a_sign_out_beside_a_loss_report_ends_the_session(w: &World<'_>) -> Check {
+    for deployment in Deployment::BOTH {
+        let lab = Lab::new(w, deployment).await?;
+        let (host, browser) = (lab.host(), lab.sign_in("root", None).await?);
+        let lost = lab.register("root", None).await?;
+        let (reports, leaves) = (lab.visit(&browser).await?, lab.visit(&browser).await?);
+        lab.identity
+            .remove_device(&host, &reports, &lost.id, true)
+            .await?;
+        lab.identity.sign_out(&host, &leaves).await?;
+        refused(
+            "the session",
+            lab.visit(&browser).await.map(drop),
+            &Error::SignIn("session"),
+        )?;
+        // Nothing is left to end.
+        lab.identity.sign_out(&host, &leaves).await?;
+    }
+    Ok(String::new())
 }
