@@ -21,6 +21,7 @@ pub fn cases() -> Vec<Case> {
         case!(parallel_edits_all_reach_the_audit, without "audit"),
         case!(a_changed_audit_stops_reading_and_writing),
         case!(a_team_source_does_not_depend_on_who_added_it),
+        case!(the_space_of_a_person_is_no_team),
     ]
 }
 const REVOKED: Error = Error::Forbidden("access");
@@ -568,5 +569,42 @@ async fn a_team_source_does_not_depend_on_who_added_it(w: &World<'_>) -> Check {
         source.commit(Plan::new(), Intent::Step).await,
         &REVOKED,
     )?;
+    Ok(String::new())
+}
+
+/// Both have a data key and policies, and only the row of a team makes one.
+async fn the_space_of_a_person_is_no_team(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let (host, root) = (lab.host(), lab.root().await?);
+    let (_, bob) = lab.person(&root, "bob").await?;
+    lab.allow(&bob, &Requested::Personal, NOTES, false).await?;
+    let nobody = Id::parse("nobody")?;
+    for id in [bob.id(), root.id(), &nobody] {
+        for allowed in [true, false] {
+            refused(
+                "a right by the administrator",
+                lab.allow(&root, &team(id), NOTES, allowed).await,
+                &Error::Forbidden("team"),
+            )?;
+        }
+        let joined = lab.identity.set_member(&host, &root, id, root.id(), true);
+        refused(
+            "a member",
+            joined.await,
+            &Error::Forbidden("team or person"),
+        )?;
+        refused(
+            "an access",
+            lab.open(&root, &team(id)).await.map(drop),
+            &Error::Forbidden("team"),
+        )?;
+    }
+    refused(
+        "a device after the choice of bob",
+        lab.register("bob", None).await.map(drop),
+        &Error::Forbidden("personal reading"),
+    )?;
+    let group = lab.identity.create_team(&host, &root).await?;
+    lab.allow(&root, &team(&group), NOTES, false).await?;
     Ok(String::new())
 }

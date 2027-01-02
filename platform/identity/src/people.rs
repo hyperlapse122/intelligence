@@ -350,19 +350,22 @@ impl Identity {
         allowed: bool,
     ) -> Result<(), Error> {
         by.in_session()?;
-        let area = match space {
-            Requested::Personal => by.id.space(),
+        // The row that owns the space. A person has a space with a data key too, so only the row of
+        // the team tells that it is one.
+        let (owner, area) = match space {
+            Requested::Personal => (person_key(&by.id), by.id.space()),
             Requested::Team(team) => {
                 by.administers()?;
-                team.space()
+                (team_key(team), team.space())
             }
         };
         let key = Key::new(&POLICY, &area, [feature.0]);
         loop {
-            let selects = vec![data_key(&area), Keyed::one(key.clone()).into()];
-            let rows = host.db.read(selects).await?;
+            let keys = [owner.clone(), key.clone()];
+            let selects = keys.map(|key| Keyed::one(key).into());
+            let rows = host.db.read(selects.into()).await?;
             if rows[0].is_empty() {
-                return Err(Error::Forbidden("space"));
+                return Err(Error::Forbidden("team"));
             }
             let row = Row::new().set("allowed", i64::from(allowed));
             let plan = put(Plan::new(), key.clone(), &rows[1], row)?;
