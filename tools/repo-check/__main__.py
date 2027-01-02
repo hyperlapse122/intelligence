@@ -38,7 +38,7 @@ def main() -> int:
     )
     commands.add_parser("jobs", help="print the CI matrix")
     copy = commands.add_parser("filter", help="copy the allowed inputs of one owner")
-    copy.add_argument("owner", help="harness, or the folder of an app")
+    copy.add_argument("owner", help="harness, platform, or the folder of an app")
     copy.add_argument("destination", type=Path, help="new folder")
     copy.add_argument(
         "--rust",

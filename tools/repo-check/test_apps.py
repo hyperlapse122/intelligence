@@ -132,7 +132,9 @@ class SecondAppTests(PlantedTest):
                 "1",
             )
         self.assertNotIn("intelligence", {name for name, *_ in self.packages(second)})
-        result = self.run_in(second, "cargo", "test", "--locked", "--offline")
+        result = self.run_in(
+            second, "cargo", "test", "-p", "second", "--locked", "--offline"
+        )
         self.assertIn("1 passed", result.stdout)
 
     def test_example_builds_without_any_app(self):
@@ -146,7 +148,9 @@ class SecondAppTests(PlantedTest):
         self.run_in(self.root, "git", "add", "-A")
         folder = self.filter("examples/second")
         self.assertFalse((folder / "apps").exists())
-        result = self.run_in(folder, "cargo", "test", "--locked", "--offline")
+        result = self.run_in(
+            folder, "cargo", "test", "-p", "second", "--locked", "--offline"
+        )
         self.assertIn("1 passed", result.stdout)
 
     def test_hidden_use_of_another_app_fails_in_the_filtered_build(self):
@@ -163,6 +167,8 @@ class SecondAppTests(PlantedTest):
             self.filter("apps/second"),
             "cargo",
             "check",
+            "-p",
+            "second",
             "--locked",
             "--offline",
             check=False,
@@ -213,8 +219,8 @@ class SecondAppTests(PlantedTest):
         environment = self.isolate("apps/second", "true")
         self.assertEqual(
             sorted(path.name for path in self.root.iterdir()),
-            """Cargo.lock Cargo.toml apps assets harness package.json pnpm-lock.yaml
-            pnpm-workspace.yaml rust-toolchain.toml""".split(),
+            """Cargo.lock Cargo.toml apps assets harness package.json platform
+            pnpm-lock.yaml pnpm-workspace.yaml rust-toolchain.toml""".split(),
         )
         for path, found in (
             ("apps/second/app.toml", True),
@@ -230,7 +236,9 @@ class SecondAppTests(PlantedTest):
                     capture_output=True,
                 )
                 self.assertEqual(result.returncode == 0, found)
-        result = self.run_in(self.root, "cargo", "test", "--locked", "--offline")
+        result = self.run_in(
+            self.root, "cargo", "test", "-p", "second", "--locked", "--offline"
+        )
         self.assertIn("1 passed", result.stdout)
 
     def test_hidden_use_of_an_app_fails_in_the_isolated_harness(self):
@@ -253,6 +261,27 @@ class SecondAppTests(PlantedTest):
         self.assertNotEqual(result.returncode, 0)
         source.write_text(source.read_text().split("macro_rules! hidden")[0])
         self.run_in(self.root / "harness", *build)
+
+    def test_hidden_use_of_an_app_fails_in_the_isolated_platform(self):
+        source = self.root / "platform/vault/src/lib.rs"
+        source.write_text(
+            source.read_text()
+            + 'macro_rules! hidden { ($m:ident) => { $m!("../../../apps/orbit/app.toml") } }\n'
+            + "pub const HIDDEN: &str = hidden!(include_str);\n"
+        )
+        self.tool("check", "rust")
+        self.isolate("platform", "true")
+        self.assertEqual(
+            sorted(path.name for path in self.root.iterdir()),
+            """Cargo.lock Cargo.toml package.json platform pnpm-lock.yaml
+            pnpm-workspace.yaml rust-toolchain.toml""".split(),
+        )
+        build = "cargo check --locked --offline -p platform-vault".split()
+        result = self.run_in(self.root, *build, check=False)
+        self.assertIn("apps/orbit/app.toml", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        source.write_text(source.read_text().split("macro_rules! hidden")[0])
+        self.run_in(self.root, *build)
 
     def test_lockfile_that_would_gain_a_package_is_refused(self):
         lock = self.root / "Cargo.lock"

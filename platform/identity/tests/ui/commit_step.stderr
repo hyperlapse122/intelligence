@@ -1,0 +1,15 @@
+error[E0624]: method `commit_staged` is private
+ --> tests/ui/commit_step.rs:6:10
+  |
+6 |           .commit_staged(step.collection, Plan::new(), Some(step))
+  |            ^^^^^^^^^^^^^ private method
+  |
+ ::: src/access.rs
+  |
+  | /     pub(crate) async fn commit_staged(
+  | |         &self,
+  | |         collection: &Collection,
+  | |         plan: Plan,
+  | |         step: Option<SetMove>,
+  | |     ) -> Result<(), Error> {
+  | |__________________________- private method defined here

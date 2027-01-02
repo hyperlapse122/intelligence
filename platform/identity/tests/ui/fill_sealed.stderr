@@ -1,0 +1,14 @@
+error: cannot construct `Sealed` with struct literal syntax due to private fields
+ --> tests/ui/fill_sealed.rs:5:23
+  |
+5 |     let _ = db.commit(Sealed { access: Vec::new(), plan }).await;
+  |                       ^^^^^^   ------------------  ---- private field
+  |                                |
+  |                                private field
+  |
+  = note: ...and other private field `step` that was not provided
+help: you might have meant to use the `new` associated function
+  |
+5 -     let _ = db.commit(Sealed { access: Vec::new(), plan }).await;
+5 +     let _ = db.commit(Sealed::new(_, _)).await;
+  |
