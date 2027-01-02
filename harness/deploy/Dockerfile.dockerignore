@@ -1,0 +1,10 @@
+**
+!rust-toolchain.toml
+!harness/Cargo.toml
+!harness/Cargo.lock
+!harness/crates
+!harness/crates/**
+**/target
+**/.env*
+**/*.pem
+**/*.key

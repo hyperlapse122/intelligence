@@ -75,15 +75,30 @@ platform/
 harness/
   crates/                      intelligence-{core,database,native,worker,jobs,operator,...}
   protocol/ client/            wire types and request signing; the only way in for apps
-  cloud/                       the Worker that is in apps/cloud today
+  cloud/                       the Cloudflare Worker
   deploy/ tests/ docs/
 examples/probe/                the second app, built in CI only
 assets/                        tokens, logos, licensed fonts
 tools/repo-check/              ownership, path and ledger checks
 ```
 
-`crates/intelligence` does not stay a library. Its ledger, recurrence, graph and retrieval functions move to
-`orbit-rules` and `orbit-domain`. Its embedded agent host has no user and goes (A6).
+Some folders exist only until the pull request that replaces them:
+
+```text
+apps/orbit/
+  legacy/                      the Python server and the old web, until PR 34
+    crates/                    intelligence and intelligence-life-host
+    docs/                      documents that the intelligence crate includes
+    deploy/                    installer and systemd units
+    tests/                     browser tests of the old web
+  apple/
+    IntelligenceApple/         collection package, until PR 30
+    ios-eventkit/              its simulator fixture, until PR 30
+tools/workspace-check/         manifest policy of both Cargo workspaces, until PR 03
+```
+
+`apps/orbit/legacy/crates/intelligence` does not stay a library. Its ledger, recurrence, graph and retrieval functions
+move to `orbit-rules` and `orbit-domain`. Its embedded agent host has no user and goes (A6).
 
 ## Ownership rules
 

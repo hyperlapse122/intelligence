@@ -1,14 +1,14 @@
 # Run an agent
 
-For a new Rust host start with the [embedded client](../crates/intelligence/README.md)
-and the [consumer example](../examples/rust-consumer/src/main.rs). A trusted
-Worker can use the private [service binding](../apps/cloud/space-client.ts).
+For a new Rust host start with the [embedded client](../apps/orbit/legacy/crates/intelligence/README.md)
+and its [tests](../apps/orbit/legacy/crates/intelligence/tests/embedded.rs). A trusted
+Worker can use the private [service binding](../harness/cloud/space-client.ts).
 Resolve the authenticated user to a space on the server. Never let a message
 choose its own credentials, database, file root, budget or principal.
 
 ## Operator
 
-Use the [native service](../deploy/native/README.md) or [Worker](../apps/cloud/README.md)
+Use the [native service](../harness/deploy/README.md) or [Worker](../harness/cloud/README.md)
 with one trusted operator context per person. Keep SQLite files on private,
 encrypted storage. They contain prompts, results and approval records.
 Use the workspace crates as path dependencies. The native operator owns local
@@ -44,7 +44,7 @@ For SQLite use `intelligence_local::Jobs` with a per-space workspace and
 budget. Use `Jobs::run` for one metered run and `Workspace::history` for the transcript. Submit a stable key, goals, summary objective and time limits.
 Use inspect, advance and control to manage the job. The local worker uses
 a cancellation token for shutdown. For PostgreSQL use
-[the distributed worker](../deploy/native/README.md) and keep the same
+[the distributed worker](../harness/deploy/README.md) and keep the same
 tenant, endpoint, principal and routing configuration across replicas.
 Stop old workers before the [handoff](migration-review.md). Pending jobs can stay in the same database when both workers use the current baseline.
 
@@ -66,10 +66,10 @@ goal checks and `intelligence_tools::monitor` for [reminders](monitor.md).
 
 ## Checks
 
-Run `cargo test --workspace --locked --all-features`. For the container
+In `harness`, run `cargo test --workspace --locked --all-features`. For the container
 fixtures run `cargo build --locked -p intelligence-native`, then
-`bash scripts/test-native.sh` and `bash scripts/test-distributed.sh`.
-The [Cloudflare guide](../apps/cloud/README.md) covers local RPC tests.
+`bash tests/test-native.sh` and `bash tests/test-distributed.sh`.
+The [Cloudflare guide](../harness/cloud/README.md) covers local RPC tests.
 
 ## Model selection and checkpoint compatibility
 

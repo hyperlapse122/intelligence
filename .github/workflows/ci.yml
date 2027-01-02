@@ -33,12 +33,12 @@ jobs:
       - run: python3 scripts/check_ledger.py --base HEAD^
       - name: Check Orbit browser scripts and interaction tests
         run: |
-          for script in apps/orbit/workspace/*.js; do node --check "$script"; done
-          node --test scripts/test-*.mjs
+          for script in apps/orbit/legacy/workspace/*.js; do node --check "$script"; done
+          node --test apps/orbit/legacy/tests/test-*.mjs
       - run: cargo fmt --all -- --check
       - run: |
           python3 -m venv "$RUNNER_TEMP/source-env"
-          "$RUNNER_TEMP/source-env/bin/python" -m pip install -r apps/orbit/requirements.txt
+          "$RUNNER_TEMP/source-env/bin/python" -m pip install -r apps/orbit/legacy/requirements.txt
           echo "$RUNNER_TEMP/source-env/bin" >> "$GITHUB_PATH"
       - run: |
           cargo build --locked -p intelligence-life-host
@@ -49,30 +49,108 @@ jobs:
           pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
           trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
           export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
-          python3 -B -m unittest discover -s apps/orbit
+          python3 -B -m unittest discover -s apps/orbit/legacy
       - run: cargo run --locked -p workspace-check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo run --locked --manifest-path examples/rust-consumer/Cargo.toml
+      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --all-features --locked
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -- -D warnings
+
+  harness:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    defaults:
+      run:
+        working-directory: harness
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.23.0
+      - run: cargo fmt --all -- --check
+      - run: cargo run --locked --manifest-path ../Cargo.toml -p workspace-check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo test --workspace --all-features --locked
       - run: cargo test --locked -p intelligence-database --all-features --example d1-migration
       - run: cargo test --locked -p intelligence-integrations -- --ignored
       - run: rustup target add wasm32-unknown-unknown
-      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -p intelligence-worker -- -D warnings
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence-worker -- -D warnings
       - run: cargo run --locked -p intelligence-database --example d1-migration --features sqlite,d1 -- "$RUNNER_TEMP/d1-migrations"
       - run: cargo build --locked --target wasm32-unknown-unknown -p intelligence-worker
       - run: cargo build --locked -p intelligence-native
-      - run: bash scripts/test-native.sh
-      - run: bash scripts/test-distributed.sh
+      - run: bash tests/test-native.sh
+      - run: bash tests/test-distributed.sh
 
+  worker:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.23.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install --locked worker-build@0.10.0
+      - run: pnpm install --frozen-lockfile
+      - working-directory: harness/cloud
+        run: pnpm run build
+      - working-directory: harness/cloud
+        run: pnpm run test:spaces
+  native-image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: docker build -f harness/deploy/Dockerfile .
+  installer:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.23.0
+      - run: apps/orbit/legacy/deploy/install.sh "$RUNNER_TEMP/orbit"
+      - name: Run the installed smoke test
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          db="$(mktemp -d)"
+          initdb -D "$db/data" -A trust -U postgres
+          pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
+          trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
+          export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
+          "$RUNNER_TEMP/orbit/venv/bin/python" -B "$RUNNER_TEMP/orbit/deploy/sources/smoke.py"
   mip:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: dotnet build dotnet/Intelligence.sln -c Release --artifacts-path "$RUNNER_TEMP/mip" -p:EnableSourceControlManagerQueries=false
+      - run: dotnet build apps/orbit/dotnet/Intelligence.sln -c Release --artifacts-path "$RUNNER_TEMP/mip" -p:EnableSourceControlManagerQueries=false
   apple:
     runs-on: xcode-27
     steps:
@@ -81,21 +159,21 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s scripts -p test_apple_destination.py
       - name: Select Xcode and an eligible iOS simulator
-        working-directory: packages/IntelligenceApple
-        run: python3 ../../scripts/apple_destination.py
-      - working-directory: packages/IntelligenceApple
+        working-directory: apps/orbit/apple/IntelligenceApple
+        run: python3 ../../../../scripts/apple_destination.py
+      - working-directory: apps/orbit/apple/IntelligenceApple
         run: xcodebuild test -scheme IntelligenceApple -sdk iphonesimulator -destination "platform=iOS Simulator,id=$APPLE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/apple"
       - name: Build Intelligence Orbit for iOS and macOS and check offline drafts
         run: |
           command -v xcodegen || brew install xcodegen
-          bash apps/apple/verify.sh
+          bash apps/orbit/apple/verify.sh
   android:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - working-directory: apps/android
+      - working-directory: apps/orbit/android
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"

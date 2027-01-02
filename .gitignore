@@ -1,11 +1,13 @@
 /target/
+/harness/target/
+/node_modules/
 __pycache__/
 .ruff_cache/
 .venv/
 **/.build/
 **/.swiftpm/
-dotnet/**/bin/
-dotnet/**/obj/
+apps/orbit/dotnet/**/bin/
+apps/orbit/dotnet/**/obj/
 agents.lock
 .agents/.gitignore
 /.claude/skills

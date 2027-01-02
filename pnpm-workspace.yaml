@@ -1,0 +1,7 @@
+packages:
+  - harness/cloud
+overrides:
+  ws: 8.23.4
+allowBuilds:
+  core-js-pure: true
+  workerd: true

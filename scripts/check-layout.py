@@ -1,7 +1,7 @@
 """Check that every local path in build files and documents names a tracked file.
 
 Reads Dockerfiles, their ignore files, Compose files, CI workflows, the XcodeGen
-project, Gradle files, package.json scripts and Markdown links.
+project, Gradle files, the pnpm workspace, package.json scripts and Markdown links.
 """
 
 import json
@@ -13,24 +13,25 @@ from posixpath import normpath
 from urllib.parse import unquote
 
 REQUIRED = (
-    "apps/cloud/package.json",
-    "apps/apple/project.yml",
-    "apps/apple/Widget/OrbitWidget.swift",
-    "apps/android/settings.gradle.kts",
-    "apps/android/build.gradle.kts",
-    "apps/android/src/main/AndroidManifest.xml",
-    "apps/android/gradlew",
-    "apps/apple/Orbit/App.swift",
-    "apps/apple/verify.sh",
-    "apps/orbit/pyproject.toml",
-    "apps/orbit/uv.lock",
-    "apps/orbit/workspace.py",
-    "crates/intelligence-life-host/Cargo.toml",
-    "dotnet/Intelligence.sln",
-    "dotnet/Intelligence.Mip/Intelligence.Mip.csproj",
-    "packages/IntelligenceApple/Package.swift",
-    "deploy/sources/install.sh",
+    "harness/cloud/package.json",
+    "apps/orbit/apple/project.yml",
+    "apps/orbit/apple/Widget/OrbitWidget.swift",
+    "apps/orbit/android/settings.gradle.kts",
+    "apps/orbit/android/build.gradle.kts",
+    "apps/orbit/android/src/main/AndroidManifest.xml",
+    "apps/orbit/android/gradlew",
+    "apps/orbit/apple/Orbit/App.swift",
+    "apps/orbit/apple/verify.sh",
+    "apps/orbit/legacy/pyproject.toml",
+    "apps/orbit/legacy/uv.lock",
+    "apps/orbit/legacy/workspace.py",
+    "apps/orbit/legacy/crates/intelligence-life-host/Cargo.toml",
+    "apps/orbit/dotnet/Intelligence.sln",
+    "apps/orbit/dotnet/Intelligence.Mip/Intelligence.Mip.csproj",
+    "apps/orbit/apple/IntelligenceApple/Package.swift",
+    "apps/orbit/legacy/deploy/install.sh",
 )
+DEPLOYMENT_FOLDERS = ("harness/deploy/", "apps/orbit/legacy/deploy/")
 DEPLOYMENT_SUFFIXES = {
     ".md",
     ".yaml",
@@ -68,17 +69,29 @@ def command_paths(script: str, directory: str):
 
 
 def workflow_paths(text: str):
+    for job in re.split(r"(?m)^(?=  [\w-]+:$)", text):
+        yield from job_paths(job)
+
+
+def job_paths(text: str):
+    default = re.search(r"defaults:\n +run:\n +working-directory: *(\S+)", text)
     for step in re.split(r"(?m)^(?= *- )", text):
         step = re.sub(r"^( *)- ", r"\1  ", step)
         for action in re.findall(r"uses: *(\./\S+)", step):
             yield ".", action
-        directory = "."
+        directory = default[1] if default else "."
         if place := re.search(r"working-directory: *(\S+)", step):
             directory = place[1]
             yield ".", directory
         if run := re.search(r"(?m)^( *)run: *(.*)\n?((?:\1 +.*\n?|\s*\n)*)", step):
             block = run[2] in {"|", "|-", ">", ">-"}
             yield from command_paths(run[3] if block else run[2], directory)
+
+
+def pnpm_paths(text: str):
+    packages = re.search(r"(?m)^packages:\n((?: +- .*\n?)+)", text)
+    for line in packages[1].splitlines() if packages else ():
+        yield line.split("- ", 1)[1].strip("\"' ") + "/package.json"
 
 
 def xcodegen_paths(text: str):
@@ -161,6 +174,8 @@ def paths_in(name: str, text: str):
         return found
     if file.match(".github/workflows/*"):
         return list(workflow_paths(text))
+    if file.name == "pnpm-workspace.yaml":
+        return [(here, path) for path in pnpm_paths(text)]
     if file.name == "project.yml":
         return [(here, path) for path in xcodegen_paths(text)]
     if file.name.endswith((".gradle.kts", ".gradle")):
@@ -194,7 +209,7 @@ def main() -> None:
     for name in sorted(files):
         file = PurePosixPath(name)
         if (
-            file.parts[0] == "deploy"
+            name.startswith(DEPLOYMENT_FOLDERS)
             and file.name != "Dockerfile"
             and file.suffix not in DEPLOYMENT_SUFFIXES
         ):

@@ -1,3 +1,4 @@
+# Paths in this log are the ones in use when each row was written, up to commit 3623108, before the product directories.
 ts	phase	decision	why	evidence	result
 2027-01-01T06:58:28Z	scope	Compare pinned source snapshots	Track channel-independent behavior	docs/parity.md	43 behavior rows
 2027-01-01T06:58:28Z	state	Persist a Run with its pending calls	Resume approval without reconstructing model output	crates/intelligence-core/tests/loop.rs	test passed

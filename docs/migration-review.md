@@ -16,7 +16,7 @@ from older SQLite, PostgreSQL or D1 installations.
    secrets. The distributed service expects a dedicated tenant database and
    a direct connection with the `agent_jobs` search path. Preserve old run
    IDs, deadlines, poll times, reservations and the ordered list of goals.
-4. Start one replacement worker and check its [migration ledger](../crates/intelligence-database/README.md).
+4. Start one replacement worker and check its [migration ledger](../harness/crates/intelligence-database/README.md).
    Check waiting jobs, expired deadlines and pending receipts before adding
    replicas. PostgreSQL uses session locks and generation checks. A working
    network connection to the run service does not establish job ownership.
@@ -59,7 +59,7 @@ following observations matched on both implementations.
 | Completed group journal | Three history rows, nine messages and one group |
 | Follow-up prompt | Identical serialized history, including spaces inside arrays |
 
-The maintained [worker test](../crates/intelligence-jobs/tests/worker.rs)
+The maintained [worker test](../harness/crates/intelligence-jobs/tests/worker.rs)
 also seeds a waiting generation-9 job with one completed and one ready child.
 The replacement completes generation 10 without charging the finished child.
 The SQLite tests cover reopening a current workspace, stale revisions, pending
@@ -67,13 +67,13 @@ turns and searching both compact and spaced JSON across page boundaries.
 
 ## Local verification
 
-Run these from the repository root with Docker and the fixture images available.
+Run these in `harness` with Docker and the fixture images available.
 
 ```sh
 cargo test --locked --workspace --all-features
 cargo build --locked -p intelligence-native
-bash scripts/test-native.sh
-bash scripts/test-distributed.sh
+bash tests/test-native.sh
+bash tests/test-distributed.sh
 ```
 
 The container checks supply the PostgreSQL database that standalone Rust
