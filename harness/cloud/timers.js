@@ -46,6 +46,13 @@ export class ConversationTimer extends Agent {
     await this.arm();
   }
 
+  // The run is deleted, and its content here goes with it.
+  async forget(run) {
+    this.init();
+    this.sql`UPDATE turns SET state='deleted',input='',goal=NULL,answer=NULL,"grant"=NULL WHERE run=${run}`;
+    await this.arm();
+  }
+
   arm() {
     return this.ctx.blockConcurrencyWhile(() => this.rearm());
   }
@@ -95,7 +102,7 @@ export class ConversationTimer extends Agent {
     }
     await this.arm();
     // Rust checks the key behind the grant again on every call.
-    const env = {...this.env,GRANT:row.grant};
+    const env = {...this.env,GRANT:row.grant,TIMER_SESSION:this.name.slice(this.name.indexOf("/")+1)};
     const url = "https://internal/runs/"+row.run;
     const call = (suffix,options) => rustFetch(new Request(url+suffix,options),env,this.ctx);
     let res = await call("",{});
@@ -105,8 +112,13 @@ export class ConversationTimer extends Agent {
       return this.arm();
     }
     if (res.status === 404) {
-      const body = JSON.stringify({goal:row.goal,route:"default"});
+      const body = JSON.stringify({goal:row.goal,route:"default",background:true});
       res = await call("",{method:"POST",body});
+    }
+    if (res.status === 410) {
+      // The run expired, for example while it waited for an approval. The next turn can start.
+      this.sql`UPDATE turns SET state='expired',goal=NULL WHERE run=${row.run} AND state='active'`;
+      return this.arm();
     }
     if (!res.ok) return;
     let {run,version} = await res.json();

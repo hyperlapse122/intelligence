@@ -147,6 +147,34 @@ fn external_dispatch_is_claimed_once_and_never_automatically_retried() {
 }
 
 #[test]
+fn a_lost_effect_waits_for_a_decision_and_counts_the_model_call() {
+    let run = Run::new("ask".into()).unwrap().started();
+    assert!(run.effect().is_none());
+    for command in [
+        Command::Retry,
+        Command::Cancel,
+        model(json!({"content":"x"})),
+    ] {
+        assert!(run.clone().apply(command).is_err());
+    }
+    let mut lost: Run = serde_json::from_value(json!(run)).unwrap();
+    lost.apply(Command::Lose).unwrap();
+    assert!(matches!(lost.status, Status::Unknown));
+    assert!(lost.effect().is_none());
+    assert_eq!((lost.steps, lost.unmetered_requests), (1, 1));
+    assert!(lost.apply(model(json!({"content":"late"}))).is_err());
+    lost.clone().apply(Command::Cancel).unwrap();
+    lost.apply(Command::Retry).unwrap();
+    assert!(matches!(lost.effect(), Some(Effect::Model { .. })));
+
+    // A lost tool is no model call.
+    let read = call("a", "memory_get", json!({"key":"note"}));
+    lost.apply(model(json!({"tool_calls":[read]}))).unwrap();
+    lost.apply(Command::Lose).unwrap();
+    assert_eq!((lost.steps, lost.unmetered_requests), (3, 1));
+}
+
+#[test]
 fn manual_compaction_keeps_latest_group_and_refuses_pending_work() {
     let mut run = Run::new("collect".into()).unwrap();
     for id in ["first", "second"] {

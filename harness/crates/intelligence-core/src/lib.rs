@@ -10,15 +10,27 @@ use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
-    Model { response: Value },
-    Tool { output: String },
-    Fail { error: String },
+    Model {
+        response: Value,
+    },
+    Tool {
+        output: String,
+    },
+    Fail {
+        error: String,
+    },
+    /// The pending effect may have happened, but its result never arrived.
+    Lose,
     Approve,
-    Receipt { output: String },
+    Receipt {
+        output: String,
+    },
     Reject,
     Cancel,
     Retry,
-    Steer { instruction: String },
+    Steer {
+        instruction: String,
+    },
     Compact,
 }
 
@@ -37,6 +49,10 @@ pub enum Effect {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Status {
     Ready,
+    /// A host works on the pending effect.
+    Running,
+    /// The pending effect started and nobody knows how it ended. Only `Retry` repeats it.
+    Unknown,
     Approval,
     External,
     Failed(String),
@@ -255,6 +271,18 @@ impl Run {
         self.status = Status::Ready;
         self.inbox_cursor += 1;
     }
+    /// What a host saves before it starts the pending effect.
+    pub fn started(&self) -> Self {
+        Self {
+            status: Status::Running,
+            ..self.clone()
+        }
+    }
+    fn calls_model(&self) -> bool {
+        self.pending.front().is_none_or(|call| {
+            call.name == "delegate" && self.child.as_ref().is_none_or(|read| read.output.is_some())
+        })
+    }
     pub fn can_stream(&self) -> bool {
         self.pending.is_empty()
             && self
@@ -367,7 +395,9 @@ impl Run {
                     return Err("No older complete tool group to compact".into());
                 }
             }
-            (Ready | Approval | External | Failed(_), Command::Cancel) => self.status = Cancelled,
+            (Ready | Approval | External | Failed(_) | Unknown, Command::Cancel) => {
+                self.status = Cancelled
+            }
             (Approval, Command::Approve) if self.pending.front().is_some_and(external) => {
                 self.status = External
             }
@@ -380,7 +410,14 @@ impl Run {
                 }
                 self.finish_tool(output)?;
             }
-            (Approval, Command::Approve) | (Failed(_), Command::Retry) => self.status = Ready,
+            (Approval, Command::Approve) | (Failed(_) | Unknown, Command::Retry) => {
+                self.status = Ready
+            }
+            (Ready | Running, Command::Lose) => {
+                self.steps += 1;
+                self.unmetered_requests += u32::from(self.calls_model());
+                self.status = Unknown;
+            }
             (Ready, Command::Fail { error }) => {
                 self.steps += 1;
                 self.status = Failed(error.chars().take(512).collect())

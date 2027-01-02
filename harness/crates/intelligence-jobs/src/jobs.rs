@@ -16,6 +16,8 @@ use sqlx::{PgPool, Postgres, pool::PoolConnection};
 pub enum Error {
     Database(sqlx::Error),
     Http,
+    /// The run was deleted or expired.
+    Gone,
     Invalid,
     Changed,
     Ownership,
@@ -52,6 +54,8 @@ pub struct Claim {
     pub group: String,
     pub terms: Terms,
     pub state: String,
+    /// What the last checkpoint saved for each run. An answer is final.
+    pub statuses: serde_json::Map<String, Value>,
 }
 
 impl Claim {
@@ -127,13 +131,16 @@ impl Jobs {
         let Some(mut connection) = session::try_lock(&self.pool, Lock::Job, &group).await? else {
             return Ok(None);
         };
-        let (generation, state) = session::claim(&mut connection, key).await?;
+        let (generation, state, statuses) = session::claim(&mut connection, key).await?;
+        let statuses = serde_json::from_str(statuses.as_deref().unwrap_or("{}"))
+            .map_err(|_| Error::Invalid)?;
         Ok(Some(Claim {
             connection,
             generation,
             group,
             terms,
             state,
+            statuses,
         }))
     }
     pub async fn checkpoint(
@@ -184,7 +191,7 @@ impl Jobs {
             let failed = statuses.as_object().is_some_and(|values| {
                 values
                     .values()
-                    .any(|v| v == "Cancelled" || v == "Exhausted")
+                    .any(|v| v == "Cancelled" || v == "Exhausted" || v == "Expired")
             });
             let state = if completed {
                 "completed"
@@ -196,6 +203,34 @@ impl Jobs {
             detached::statuses(&tx, key, state, statuses.to_string(), now).await?;
         }
         tx.commit().await?;
+        Ok(())
+    }
+    /// Saves the answer of a run and leaves the rest of the job alone, which may have been paused
+    /// or stopped during the step.
+    pub async fn save_answer(
+        &self,
+        key: &str,
+        claim: &mut Claim,
+        run: &str,
+        status: &Value,
+    ) -> Result<(), Error> {
+        let tx = job_store::begin(&postgres_connection(&self.pool)).await?;
+        let row = detached::lock(&tx, key)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        session::check(&mut claim.connection).await?;
+        // Each control adds one generation, and so does the claim of another worker.
+        let stopped = matches!(row.state.as_str(), "paused" | "cancelled" | "expired");
+        if row.generation != Some(claim.generation + i64::from(stopped)) {
+            return Err(Error::Interrupted);
+        }
+        let mut statuses = claim.statuses.clone();
+        statuses.insert(run.into(), status.clone());
+        let progress = row.progress.ok_or(Error::Invalid)?;
+        let serialized = serde_json::to_string(&statuses).map_err(|_| Error::Invalid)?;
+        detached::statuses(&tx, key, &row.state, serialized, progress).await?;
+        tx.commit().await?;
+        claim.statuses = statuses;
         Ok(())
     }
     pub async fn control(&self, key: &str, action: &str) -> Result<(), Error> {

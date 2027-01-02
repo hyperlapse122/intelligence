@@ -1,21 +1,3 @@
-pub mod intelligence_runs {
-    use sea_orm::entity::prelude::*;
-    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
-    #[sea_orm(table_name = "intelligence_runs")]
-    pub struct Model {
-        #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-        pub tenant: String,
-        #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-        pub id: String,
-        #[sea_orm(default_value = 0)]
-        pub version: i64,
-        #[sea_orm(column_type = "JsonBinary")]
-        pub state: Json,
-    }
-    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-    pub enum Relation {}
-    impl ActiveModelBehavior for ActiveModel {}
-}
 pub mod intelligence_artifacts {
     use sea_orm::entity::prelude::*;
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]

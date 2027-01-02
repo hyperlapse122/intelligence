@@ -2,7 +2,8 @@
 
 Start with an empty database or schema. The [initial SeaORM migration](src/migration/m20270101_000001_baseline.rs)
 is the first version of all targets. The [registry of apps](src/migration/m20270102_000001_apps.rs) follows for the
-run service and the Worker. The baseline does not import previous ledgers,
+run service and the Worker. [Sealed runs](src/migration/m20270103_000001_sealed_runs.rs) replace the
+first run tables and drop their rows, which held readable content. The baseline does not import previous ledgers,
 alter old tables or delete data. Use a new database name for a fresh start.
 Retain old databases separately if you need to recover their contents.
 
@@ -35,8 +36,9 @@ a backup. There is no destructive down migration.
 The [Worker adapter](src/d1/proxy.rs) implements SeaORM's ProxyDatabaseTrait.
 Build the Worker with the d1 feature alone to keep SQLx and the migration
 runner out of Wasm. The [store](src/d1/mod.rs) binds one space.
-It uses composite keys for reads and conditional single-statement writes
-for lease claims and revision changes. It requires no interactive transaction.
+It requires no interactive transaction. Both hosts share one [run store](src/runs.rs). Each change
+of a run is one conditional statement that checks the version, the lease and the expiry. The
+row of a deleted or expired run stays for 30 days without content, so that its ID cannot start again.
 
 Run `pnpm run db:generate` in harness/cloud. The host tool renders the D1
 tables of each version into an ignored, numbered Cloudflare migration file.
@@ -71,8 +73,8 @@ SQLite stores use `sqlite_connection` to reuse the original pool.
 write. Keep domain decisions in the calling crate. The storage, learning,
 operator and local worker modules own their queries and transaction boundaries.
 
-PostgreSQL operations use `postgres_connection`. Native run updates lock one
-row with NOWAIT, recheck the revision and wrap tool work in a savepoint.
+PostgreSQL operations use `postgres_connection`. A native step holds no connection
+during its external call and then commits the tool write together with the run.
 The job worker's session module deliberately uses SQLx on a checked-out
 connection to hold its advisory lock throughout a job. Moving those queries
 to an arbitrary pooled connection would break that guarantee. A cancelled

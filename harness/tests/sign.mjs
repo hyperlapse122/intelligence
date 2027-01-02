@@ -3,13 +3,23 @@ const encoder = new TextEncoder();
 const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
-/** A new key pair. `secret` is a JWK, so that it can be sent to another runtime. */
+/** New secrets of an app. `secret` is a JWK, so that it can be sent to another runtime. */
 export async function createKey() {
   const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
   return {
     secret: await crypto.subtle.exportKey('jwk', pair.privateKey),
     publicKey: base64url(await crypto.subtle.exportKey('raw', pair.publicKey)),
+    seal: base64url(crypto.getRandomValues(new Uint8Array(32))),
   };
+}
+
+/** The key that seals one run. `who` holds app, space and seal. */
+export async function runKey(who, id) {
+  const bytes = Uint8Array.from(atob(who.seal.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+  const secret = await crypto.subtle.importKey('raw', bytes, 'HKDF', false, ['deriveBits']);
+  const info = encoder.encode('harness run key/' + who.app + '_' + who.space + '/' + id);
+  const derived = { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info };
+  return base64url(await crypto.subtle.deriveBits(derived, secret, 256));
 }
 
 /** `who` holds app, environment, space, routes, keyId and secret. `claims` replaces single claims. */

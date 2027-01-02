@@ -2,9 +2,9 @@ mod effects;
 mod trace;
 
 use futures_util::TryStreamExt;
-use harness_protocol::{Call, CreateRun, MAX_BODY_BYTES, SPACE_HEADER, valid_id};
+use harness_protocol::{Call, CreateRun, MAX_BODY_BYTES, SEAL_HEADER, SPACE_HEADER, valid_id};
 use intelligence_core::{
-    Command, Effect, Run,
+    Command, Effect, Run, Status,
     routing::{Caller, Catalog},
     space::revision,
     trace::{HEADER, TraceId, TraceResult, operation},
@@ -13,17 +13,21 @@ use serde_json::json;
 
 use intelligence_database::{
     access::{Access, Denied, Registry},
-    d1::{Change, Store, connect},
+    d1::{Store, connect},
     orm::DatabaseConnection,
+    runs::{Claim, Created, Removed, Saved, Unreadable, expire},
+    seal::Seal,
 };
 use worker::{Context, Env, Method, Request, Response, Result, event, wasm_bindgen::JsValue};
 
 const MAX_RUN_BYTES: usize = 32 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 
-struct SavedRun {
-    state: String,
-    revision: u32,
+/// The runs of one caller, with the key of the run unless it is a background run.
+struct Runs<'a> {
+    db: &'a Store,
+    seal: Option<Seal>,
+    id: &'a str,
 }
 
 #[event(fetch)]
@@ -56,6 +60,10 @@ async fn route(mut request: Request, env: &Env, trace: &TraceId) -> Result<Respo
     let db = connect(env.d1("STATE")?).await.map_err(storage_error)?;
     if path == "/index-repair" && property(env, "INDEX_JOB")?.as_bool() == Some(true) {
         return effects::repair_all(env, &db, trace).await;
+    }
+    if path == "/expire" && property(env, "EXPIRE_JOB")?.as_bool() == Some(true) {
+        expire(&db).await.map_err(storage_error)?;
+        return Response::empty();
     }
     let body = match read_body(&mut request).await? {
         Ok(body) => body,
@@ -99,120 +107,151 @@ async fn route(mut request: Request, env: &Env, trace: &TraceId) -> Result<Respo
     if !valid_id(id) || segments.next().is_some() {
         return error_response(404, "Route not found");
     }
-    let db = Store::new(db, &access);
-
+    let seal = match request.headers().get(SEAL_HEADER)? {
+        None => None,
+        Some(header) => match Seal::parse(&header) {
+            Some(seal) => Some(seal),
+            None => return error_response(400, "Invalid run key"),
+        },
+    };
+    let store = Store::new(db, &access);
+    let runs = Runs {
+        db: &store,
+        seal,
+        id,
+    };
+    if (request.method(), action) == (Method::Post, None) {
+        return create_run(&body, env, &runs, caller).await;
+    }
+    let loaded = runs.load().await;
+    // A run that is over may still wait for the end of its deletion.
+    if request.method() == Method::Delete && action.is_none() && loaded.is_ok() {
+        return delete_run(&runs, &access, version).await;
+    }
+    let Saved {
+        version: saved,
+        mut run,
+    } = match loaded {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return error_response(404, "Run not found"),
+        Err(Unreadable::Key) => return error_response(403, "Wrong run key"),
+        Err(Unreadable::Storage(error)) => return Err(storage_error(error)),
+    };
     match (request.method(), action) {
+        (Method::Get, None) => return run_response(&run, saved, 200),
         (Method::Get, Some("pending")) => {
-            let Some(saved) = load_run(&db, id).await? else {
-                return error_response(404, "Run not found");
-            };
-            let run: Run = serde_json::from_str(&saved.state)?;
-            let queued = db
-                .inbox()
-                .next(id, run.inbox_cursor)
-                .await
-                .map_err(storage_error)?
-                .is_some();
-            Response::from_json(&json!({"queued":queued && run.accepts_message()}))
+            let queued = runs.next_message(&run).await?.is_some();
+            return Response::from_json(&json!({"queued":queued && run.accepts_message()}));
         }
         (Method::Post, Some("enqueue")) => {
-            let Some(saved) = load_run(&db, id).await? else {
-                return error_response(404, "Run not found");
-            };
-            let run: Run = serde_json::from_str(&saved.state)?;
             if !run.accepts_message() {
                 return error_response(409, "Run closed");
             }
             let Ok(msg) = serde_json::from_slice::<intelligence_core::Incoming>(&body) else {
                 return error_response(400, "Invalid message");
             };
-            let Some(position) = db
+            let Some(position) = store
+                .runs()
                 .inbox()
-                .enqueue(id, &msg.message_id, &msg.content)
+                .enqueue(id, &msg.message_id, &msg.content, runs.seal.as_ref())
                 .await
                 .map_err(storage_error)?
             else {
-                return error_response(409, "Invalid, conflicting or full inbox");
+                return error_response(
+                    409,
+                    "Run is over, or the message is invalid, conflicting or too much",
+                );
             };
-            Ok(Response::from_json(&json!({"position":position}))?.with_status(202))
+            return Ok(Response::from_json(&json!({"position":position}))?.with_status(202));
         }
         (Method::Post, Some("drive")) => {
-            let Some(saved) = load_run(&db, id).await? else {
-                return error_response(404, "Run not found");
-            };
-            if !catalog(env)?.check(caller, &mut serde_json::from_str(&saved.state)?) {
+            if runs.seal.is_some() {
+                return error_response(409, "Only background runs continue without the app");
+            }
+            if !catalog(env)?.check(caller, &mut run) {
                 return error_response(403, "Model route changed or denied");
             }
-            grant_response(&access)
+            return grant_response(&access);
         }
-        (Method::Post, None) => create_run(&body, env, &db, caller, id).await,
-        (Method::Get, None) => match load_run(&db, id).await? {
-            Some(saved) => run_response(&serde_json::from_str(&saved.state)?, saved.revision, 200),
-            None => error_response(404, "Run not found"),
-        },
-        (
-            Method::Post,
-            Some(
-                action @ ("step" | "approve" | "cancel" | "retry" | "compact" | "reject" | "steer"
-                | "receipt"),
-            ),
-        ) => {
-            let Some(version) = version else {
-                return error_response(428, "If-Match is required");
-            };
-            let Some(saved) = load_run(&db, id).await? else {
-                return error_response(404, "Run not found");
-            };
-            if saved.revision != version {
-                return error_response(412, "Run version changed");
-            }
+        (Method::Post, Some(_)) => {}
+        _ => return error_response(404, "Route not found"),
+    }
 
-            match action {
-                "step" => step(env, &db, caller, id, saved, trace).await,
-                "compact" => update(&db, id, saved, Command::Compact).await,
-                "approve" => {
-                    let mut run: Run = serde_json::from_str(&saved.state)?;
-                    if !catalog(env)?.check(caller, &mut run) {
-                        return error_response(403, "Model route changed or denied");
-                    }
-                    let saved = SavedRun {
-                        state: serde_json::to_string(&run)?,
-                        ..saved
-                    };
-                    update(&db, id, saved, Command::Approve).await
-                }
-                "reject" => update(&db, id, saved, Command::Reject).await,
-                "receipt" | "steer" => {
-                    if body.len() > MAX_TEXT_BYTES {
-                        return error_response(413, "Expected a bounded receipt");
-                    }
-                    let Ok(output) = String::from_utf8(body) else {
-                        return error_response(400, "Expected UTF-8 text");
-                    };
-                    if action == "steer" {
-                        let mut run: Run = serde_json::from_str(&saved.state)?;
-                        if !catalog(env)?.check(caller, &mut run) {
-                            return error_response(403, "Model route changed or denied");
-                        }
-                        update(
-                            &db,
-                            id,
-                            saved,
-                            Command::Steer {
-                                instruction: output,
-                            },
-                        )
-                        .await
-                    } else {
-                        update(&db, id, saved, Command::Receipt { output }).await
-                    }
-                }
-                "cancel" => update(&db, id, saved, Command::Cancel).await,
-                "retry" => update(&db, id, saved, Command::Retry).await,
-                _ => unreachable!(),
+    let Some(version) = version.map(i64::from) else {
+        return error_response(428, "If-Match is required");
+    };
+    if matches!(run.status, Status::Running) {
+        return conflict();
+    }
+    if version != saved {
+        return error_response(412, "Run version changed");
+    }
+    if matches!(action, Some("step" | "approve" | "steer"))
+        && !catalog(env)?.check(caller, &mut run)
+    {
+        return error_response(403, "Model route changed or denied");
+    }
+    let command = match action.unwrap_or_default() {
+        "step" => return step(env, &runs, saved, run, trace).await,
+        "compact" => Command::Compact,
+        "approve" => Command::Approve,
+        "reject" => Command::Reject,
+        "cancel" => Command::Cancel,
+        "retry" => Command::Retry,
+        action @ ("receipt" | "steer") => {
+            if body.len() > MAX_TEXT_BYTES {
+                return error_response(413, "Expected a bounded receipt");
+            }
+            let Ok(text) = String::from_utf8(body) else {
+                return error_response(400, "Expected UTF-8 text");
+            };
+            if action == "steer" {
+                Command::Steer { instruction: text }
+            } else {
+                Command::Receipt { output: text }
             }
         }
-        _ => error_response(404, "Route not found"),
+        _ => return error_response(404, "Route not found"),
+    };
+    if let Err(error) = run.apply(command) {
+        return error_response(409, &error);
+    }
+    let edited = store
+        .runs()
+        .edit(id, saved, runs.seal.as_ref(), &run)
+        .await
+        .map_err(storage_error)?;
+    match edited {
+        Some(version) => run_response(&run, version, 200),
+        None => conflict(),
+    }
+}
+
+impl Runs<'_> {
+    async fn load(&self) -> std::result::Result<Option<Saved>, Unreadable> {
+        self.db.runs().load(self.id, self.seal.as_ref()).await
+    }
+    async fn next_message(&self, run: &Run) -> Result<Option<String>> {
+        self.db
+            .runs()
+            .inbox()
+            .next(self.id, run.inbox_cursor, self.seal.as_ref())
+            .await
+            .map_err(storage_error)
+    }
+    async fn claim(&self, version: i64, run: &Run) -> Result<Option<Claim>> {
+        self.db
+            .runs()
+            .claim(self.id, version, self.seal.as_ref(), run)
+            .await
+            .map_err(storage_error)
+    }
+    async fn complete(&self, claim: &Claim, run: &Run) -> Result<Option<i64>> {
+        self.db
+            .runs()
+            .complete(self.id, claim, self.seal.as_ref(), run)
+            .await
+            .map_err(storage_error)
     }
 }
 
@@ -302,9 +341,8 @@ fn catalog(env: &Env) -> Result<Catalog> {
 async fn create_run(
     body: &[u8],
     env: &Env,
-    db: &Store,
+    runs: &Runs<'_>,
     caller: Caller<'_>,
-    id: &str,
 ) -> Result<Response> {
     if body.len() > MAX_RUN_BYTES {
         return error_response(413, "Run request is too large");
@@ -312,6 +350,9 @@ async fn create_run(
     let Ok(input) = serde_json::from_slice::<CreateRun>(body) else {
         return error_response(400, "Expected a JSON object with a goal string");
     };
+    if runs.seal.is_some() == input.background {
+        return error_response(400, "Send a run key, or ask for a background run");
+    }
     let mut run = match Run::new(input.goal) {
         Ok(run) => run,
         Err(error) => return error_response(400, &error),
@@ -321,71 +362,57 @@ async fn create_run(
         return error_response(403, "Model route denied");
     };
     run.route = Some(selected);
-    if !db
-        .create(id, &serde_json::to_string(&run)?)
+    let session = property(env, "TIMER_SESSION")?.as_string();
+    let created = runs
+        .db
+        .runs()
+        .create(runs.id, runs.seal.as_ref(), &run, session.as_deref())
         .await
-        .map_err(storage_error)?
-    {
-        return error_response(409, "Run already exists");
+        .map_err(storage_error)?;
+    match created {
+        Created::New => run_response(&run, 0, 201),
+        Created::Exists => error_response(409, "Run already exists"),
+        Created::Deleted => error_response(410, "Run was deleted"),
     }
-    run_response(&run, 0, 201)
+}
+
+async fn delete_run(runs: &Runs<'_>, access: &Access, version: Option<u32>) -> Result<Response> {
+    let Some(version) = version else {
+        return error_response(428, "If-Match is required");
+    };
+    let removed = runs.db.runs().delete(runs.id, version.into()).await;
+    match removed.map_err(storage_error)? {
+        Removed::Run => Ok(Response::empty()?.with_status(204)),
+        // `entry.js` clears the turn before it answers.
+        Removed::Turn { session } => {
+            Response::from_json(&json!({ "space": access.space(), "session": session }))
+        }
+        Removed::Changed => error_response(412, "Run version changed"),
+        Removed::Missing => error_response(404, "Run not found"),
+    }
 }
 
 fn storage_error(_: impl std::fmt::Display) -> worker::Error {
     worker::Error::from("State storage failed")
 }
-async fn load_run(db: &Store, id: &str) -> Result<Option<SavedRun>> {
-    db.load(id)
-        .await
-        .map_err(storage_error)?
-        .map(|row| {
-            Ok(SavedRun {
-                state: row.state,
-                revision: u32::try_from(row.revision).map_err(storage_error)?,
-            })
-        })
-        .transpose()
-}
-async fn update(db: &Store, id: &str, saved: SavedRun, command: Command) -> Result<Response> {
-    let mut run: Run = serde_json::from_str(&saved.state)?;
-    if let Err(error) = run.apply(command) {
-        return error_response(409, &error);
-    }
-    save_run(db, id, saved.revision, &run, false).await
-}
 
 async fn step(
     env: &Env,
-    db: &Store,
-    caller: Caller<'_>,
-    id: &str,
-    saved: SavedRun,
+    runs: &Runs<'_>,
+    version: i64,
+    mut run: Run,
     trace: &TraceId,
 ) -> Result<Response> {
-    let mut run: Run = serde_json::from_str(&saved.state)?;
-    if !catalog(env)?.check(caller, &mut run) {
-        return error_response(403, "Model route changed or denied");
-    }
     if !property(env, "RUN_STREAM")?.is_undefined() && !run.can_stream() {
         return error_response(409, "Requires text-only route");
     }
-    if let Some(text) = db
-        .inbox()
-        .next(id, run.inbox_cursor)
-        .await
-        .map_err(storage_error)?
-    {
+    if let Some(text) = runs.next_message(&run).await? {
         run.deliver(text);
     }
     let Some(effect) = run.effect() else {
         return error_response(409, "Run has no pending effect");
     };
-
-    let claim = db
-        .change(id, saved.revision, Change::Claim)
-        .await
-        .map_err(storage_error)?;
-    let Some(claim) = claim else {
+    let Some(claim) = runs.claim(version, &run).await? else {
         return conflict();
     };
 
@@ -394,23 +421,19 @@ async fn step(
         Effect::Model { .. } => "model",
         Effect::Tool { .. } => "tool",
     };
-    let result = match effects::execute(
-        env,
-        db,
-        effect,
-        trace,
-        run.target().expect("checked route"),
-    )
-    .await
-    {
-        Ok(command) => run.apply(command),
+    let target = run.target().expect("checked route");
+    let result = match effects::execute(env, runs.db, effect, trace, target).await {
+        Ok(command) => {
+            let lost = matches!(command, Command::Lose);
+            run.apply(command).map(|()| lost)
+        }
         Err(_) => Err("Run effect failed".into()),
     };
     trace::event(
         trace,
         "effect.completed",
         operation,
-        if result.is_ok() {
+        if matches!(result, Ok(false)) {
             TraceResult::Success
         } else {
             TraceResult::Failure
@@ -421,33 +444,13 @@ async fn step(
         run.apply(Command::Fail { error })
             .map_err(worker::Error::from)?;
     }
-
-    save_run(db, id, claim, &run, true).await
-}
-async fn save_run(
-    db: &Store,
-    id: &str,
-    revision: u32,
-    run: &Run,
-    claimed: bool,
-) -> Result<Response> {
-    let state = serde_json::to_string(run)?;
-    let change = if claimed {
-        Change::Complete(&state)
-    } else {
-        Change::Edit(&state)
-    };
-    let updated = db
-        .change(id, revision, change)
-        .await
-        .map_err(storage_error)?;
-    match updated {
-        Some(version) => run_response(run, version, 200),
-        None => conflict(),
+    match runs.complete(&claim, &run).await? {
+        Some(version) => run_response(&run, version, 200),
+        None => error_response(409, "Run was deleted or the step was given up"),
     }
 }
 
-fn run_response(run: &Run, version: u32, status: u16) -> Result<Response> {
+fn run_response(run: &Run, version: i64, status: u16) -> Result<Response> {
     let mut response =
         Response::from_json(&json!({ "version": version, "run": run }))?.with_status(status);
     response

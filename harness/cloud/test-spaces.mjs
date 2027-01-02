@@ -1,10 +1,16 @@
 import { runtimeTests } from "./test-runtime.mjs";
 import { commandCall } from "./space-client.ts";
+import { heldModel, until } from "../tests/model.mjs";
+import { sealedRunTests } from "../tests/sealed.mjs";
 import { signInTests } from "../tests/sign-in.mjs";
-import { authorization, createKey, registration } from "../tests/sign.mjs";
+import { authorization, createKey, registration, runKey } from "../tests/sign.mjs";
 import { stripTypeScriptTypes } from "node:module";
 import { Miniflare } from "miniflare";
-import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,22 +22,36 @@ const paths = ["index.js", ...readdirSync(root+"/assets").map(name=>"assets/"+na
 const flags = {compatibilityDate:"2026-12-17",compatibilityFlags:["nodejs_compat"]};
 const client = stripTypeScriptTypes(readFileSync("space-client.ts","utf8"));
 const consumer = `import {commandCall,spaceClient} from "./space-client.js";
-   import {authorization} from "./sign.js";
+   import {authorization,runKey} from "./sign.js";
    export default {
      async fetch(request,env) {
-       const sign=call=>authorization(JSON.parse(request.headers.get("X-Identity")),call);
-       const user=spaceClient(env.AGENT,sign);
-       if(new URL(request.url).pathname==="/stream"){
-         return new Response(await user.stream("live",0));
+       if(request.headers.has("X-Leave")){
+         const signal=AbortSignal.timeout(300);
+         await env.AGENT.fetch(new Request(request,{signal})).catch(()=>null);
+         return new Response();
        }
-       if (new URL(request.url).pathname === "/channel") {
+       const who=JSON.parse(request.headers.get("X-Identity"));
+       const sign=call=>authorization(who,call);
+       const seal=async id=>id.startsWith("background")?undefined:runKey(who,id);
+       const user=spaceClient(env.AGENT,sign,seal);
+       const {pathname}=new URL(request.url);
+       if(pathname.startsWith("/stream/")){
+         return new Response(await user.stream(pathname.slice("/stream/".length),0));
+       }
+       if(pathname==="/leave"){
+         await (await user.stream("unread",0)).cancel();
+         return new Response();
+       }
+       if (pathname === "/channel") {
          const row = await user.start("channel","test message");
          const cancelled = await user.cancel("channel",row.version);
+         await user.delete("channel",cancelled.version);
+         await user.delete("channel",cancelled.version);
          return Response.json(cancelled.run.status);
        }
        const command=await request.json();
        const call=commandCall(command);
-       const result = await env.AGENT.execute(call ? await sign(call) : "",command);
+       const result = await env.AGENT.execute(call ? await sign(call) : "",command,await seal(command.id));
        return Response.json(result);
      }
    }`;
@@ -40,7 +60,18 @@ const esm = contents => ({type:"esm",contents});
 const bundle = Object.fromEntries(paths.map(path=>[path,{
   type:path.endsWith(".wasm")?"wasm":"esm",contents:readFileSync(resolve(root,path))}]));
 bundle["fixture.js"]=esm(readFileSync("test-index-fixture.js","utf8"));
-const mf = new Miniflare({workers:[
+const model = heldModel();
+const provider = createServer(async (request,response) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  await model.handle(JSON.parse(body),response);
+}).listen(0,"127.0.0.1");
+await once(provider,"listening");
+const storage = mkdtempSync(tmpdir()+"/harness-worker-");
+const logs = [];
+const options = {resourcePersistencePath:storage,
+  handleStructuredLogs:({message}) => { logs.push(message); console.log(message); },
+  workers:[
   {config:{...flags,name:"consumer",env:{AGENT:{type:"worker",worker:"harness"}},
     manifest:manifest({"index.js":esm(consumer),"space-client.js":esm(client),
       "sign.js":esm(readFileSync("../tests/sign.mjs","utf8"))})}},
@@ -51,25 +82,53 @@ const mf = new Miniflare({workers:[
     MODEL_ROUTES:{type:"text",value:JSON.stringify([
       {alias:"default",tenants:["*"],primary:{model:"test",max_tokens:2048},delegate:{model:"test",max_tokens:2048}},
       {alias:"plain",tenants:["alpha_home","leaver_home"],tools:[],primary:{model:"reasoner",fallback:"anthropic/fixture",max_tokens:256,reasoning_effort:"medium"},delegate:{model:"test",max_tokens:128}}
-    ])},OPENAI_MODEL:{type:"text",value:"test"},OPENAI_FALLBACK_MODEL:{type:"text",value:""}},
+    ])},OPENAI_MODEL:{type:"text",value:"test"},INDEX_REPAIR_CRON:{type:"text",value:"* * * * *"},
+    TEST_MODEL:{type:"text",value:"http://127.0.0.1:"+provider.address().port},OPENAI_FALLBACK_MODEL:{type:"text",value:""}},
     exports:{RunDriver:{type:"durable-object",storage:"sqlite"},ConversationTimer:{type:"durable-object",storage:"sqlite"}}}}
-]});
+]};
+let mf = new Miniflare(options);
 
 const host = {
-  name:"Worker", environment,
+  name:"Worker", environment, model,
+  async connect() {
+    host.db = await mf.getD1Database("STATE","harness");
+    host.harness = await mf.getWorker("harness");
+  },
+  async restart() {
+    execFileSync("pkill",["-KILL","-P",String(process.pid),"workerd"]);
+    await mf.dispose();
+    mf = new Miniflare(options);
+    await host.connect();
+  },
+  async expire() {
+    const {outcome} = await host.harness.scheduled({scheduledTime:new Date(),cron:"*/5 * * * *"});
+    assert.equal(outcome,"ok");
+  },
+  value: async sql => Object.values(await host.db.prepare(sql).first() ?? {})[0],
+  async dump() {
+    const {results} = await host.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '\\_%' ESCAPE '\\'").all();
+    const tables = results.map(({name}) => host.db.prepare(`SELECT * FROM "${name}"`).all());
+    return JSON.stringify(await Promise.all(tables));
+  },
+  logs: () => logs.join("\n"),
   async sql(text) {
     for (const statement of text.split(/;\s*(?:\n|$)/).filter(Boolean)) await host.db.prepare(statement).run();
   },
-  send:(path,init)=>host.harness.fetch("https://internal"+path,init),
+  // The local runtime does not pass on a closed connection, so a Worker in between leaves instead.
+  send:(path,init)=>init.signal ? mf.dispatchFetch("https://local"+path,{...init,headers:{...init.headers,"X-Leave":"1"}})
+    : host.harness.fetch("https://internal"+path,init),
   async register(app) {
-    const {secret,publicKey}=await createKey();
+    const {secret,publicKey,seal}=await createKey();
     await host.sql(registration(app,"k1",publicKey,routes));
-    return {app,environment,space:"home",routes,keyId:"k1",secret};
+    return {app,environment,space:"home",routes,keyId:"k1",secret,seal};
   },
 };
-after(() => mf.dispose());
-host.db = await mf.getD1Database("STATE","harness");
-host.harness = await mf.getWorker("harness");
+after(async () => {
+  provider.close();
+  await mf.dispose();
+  rmSync(storage,{recursive:true});
+});
+await host.connect();
 for (const file of readdirSync("migrations").sort()) {
   await host.sql(readFileSync("migrations/"+file,"utf8"));
 }
@@ -82,10 +141,11 @@ const call = async (who,kind,params={}) =>
   (await consume(who,"/",{method:"POST",body:JSON.stringify({id:"same",kind,...params})})).json();
 
 signInTests(host);
+sealedRunTests(host);
 
 test("private streams and queued messages stay in their space", async () => {
   await call(alpha,"start",{id:"live",goal:"stream",route:"plain"});
-  const live=async who=>(await consume(who,"/stream")).text();
+  const live=async who=>(await consume(who,"/stream/live")).text();
   assert.deepEqual(JSON.parse(await live(beta)),{status:404});
   assert.deepEqual((await live(alpha)).trim().split("\n").map(JSON.parse),[{delta:"hello"},{status:200}]);
   assert.equal((await call(alpha,"read",{id:"live"})).value.run.status.Completed,"hello");
@@ -98,6 +158,14 @@ test("private streams and queued messages stay in their space", async () => {
   const resumed=await call(alpha,"step",{id:"live",version:prior.value.version});
   assert.equal(resumed.value.run.inbox_cursor,1);
   assert.equal(resumed.value.run.messages.at(-1).content,"next");
+
+  // The reader leaves before the answer.
+  const goal="held unread";
+  await call(alpha,"start",{id:"unread",goal,route:"plain"});
+  await consume(alpha,"/leave");
+  await model.arrived(goal);
+  model.answer(goal,"saved");
+  await until(async()=>(await call(alpha,"read",{id:"unread"})).value.run.status.Completed==="saved","the unread answer");
 });
 
 test("private commands check the token, the space and the version", async () => {
@@ -124,24 +192,30 @@ test("a command token does not fit another command", async () => {
   const {version}=(await call(alpha,"start",{id:"swapped",goal:"private"})).value;
   const command=(kind,output)=>({id:"swapped",kind,version,output});
   const token=await authorization(alpha,commandCall(command("steer","reviewed")));
+  const key=await runKey(alpha,"swapped");
   for (const changed of [command("cancel"),command("steer","replaced")]) {
-    assert.equal((await host.harness.execute(token,changed)).status,401);
+    assert.equal((await host.harness.execute(token,changed,key)).status,401);
   }
-  const done=await host.harness.execute(token,command("steer","reviewed"));
+  const done=await host.harness.execute(token,command("steer","reviewed"),key);
   assert.equal(done.value.run.messages[1].content,"reviewed");
 });
 
+test("a sealed run cannot be driven without its app", async () => {
+  await call(alpha,"start",{id:"sealed",goal:"private"});
+  assert.equal((await call(alpha,"drive",{id:"sealed"})).status,409);
+});
+
 test("an approved call takes one bounded receipt", async () => {
-  const pending=await call(alpha,"start",{id:"approval",goal:"Review"});
+  const pending=await call(alpha,"start",{id:"background",goal:"Review",background:true});
   const run=pending.value.run;
   run.status="Approval";
   run.pending=[{id:"tool",name:"skill_list",args:{}}];
   run.messages.push({role:"assistant",content:null,tool_calls:[{id:"tool",type:"function",function:{name:"skill_list",arguments:"{}"}}]});
-  await host.db.prepare("UPDATE runs SET state=? WHERE tenant=? AND id=?").bind(JSON.stringify(run),"alpha_home","approval").run();
-  const claim = await call(alpha,"approve",{id:"approval",version:0});
+  await host.db.prepare("UPDATE runs SET state=? WHERE tenant=? AND id=?").bind(JSON.stringify(run),"alpha_home","background").run();
+  const claim = await call(alpha,"approve",{id:"background",version:0});
   assert.equal(claim.value.run.status,"External");
-  assert.equal((await call(alpha,"receipt",{id:"approval",version:1,output:"한".repeat(5500)})).status,413);
-  const receipt = {id:"approval",version:claim.value.version,output:"완료"};
+  assert.equal((await call(alpha,"receipt",{id:"background",version:1,output:"한".repeat(5500)})).status,413);
+  const receipt = {id:"background",version:claim.value.version,output:"완료"};
   const answered = await call(alpha,"receipt",receipt);
   assert.equal(answered.value.run.messages.at(-1).content,"완료");
   assert.equal((await call(alpha,"receipt",receipt)).status,412);

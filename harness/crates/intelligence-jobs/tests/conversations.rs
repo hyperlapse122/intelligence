@@ -24,6 +24,9 @@ async fn create(
         return (StatusCode::CONFLICT, Json(json!({})));
     }
     let goal = body["goal"].as_str().unwrap().to_string();
+    if goal == "expired" {
+        return (StatusCode::GONE, Json(json!({})));
+    }
     map.insert(id, goal.clone());
     (StatusCode::CREATED, Json(view(&goal)))
 }
@@ -85,7 +88,7 @@ async fn restart_keeps_order_and_ownership() {
         budget,
         Client::new(
             harness_client::http().unwrap(),
-            Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+            Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43)).unwrap(),
             &format!("http://{address}"),
             "a",
             "default",
@@ -135,6 +138,20 @@ async fn restart_keeps_order_and_ownership() {
         .await
         .unwrap();
     assert!(queue.history("chat", 0, 100, "").await.unwrap().is_empty());
+
+    for (operation, input) in [("gone", "expired"), ("next", "later")] {
+        queue.schedule("late", operation, input, 1).await.unwrap();
+    }
+    for _ in 0..2 {
+        queue.wake().await.unwrap();
+        assert!(queue.advance("late").await.unwrap());
+    }
+    let states: Vec<(String,)> =
+        sqlx::query_as("SELECT state FROM turns WHERE session='late' ORDER BY position")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(states, [("expired".into(),), ("completed".into(),)]);
     server.abort();
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))

@@ -11,9 +11,11 @@ reqwest = ["dep:reqwest"]
 base64ct = { version = "1.8", features = ["alloc"] }
 getrandom = "0.4"
 harness-protocol.workspace = true
+hkdf = "0.12"
 http = "1"
 reqwest = { version = "0.12", optional = true, default-features = false, features = ["rustls-tls"] }
 serde_json.workspace = true
+sha2 = "0.10"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }

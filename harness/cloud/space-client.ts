@@ -1,9 +1,9 @@
 /** Server-side only. The caller resolves a verified channel sender to a space of its app. */
 export type Command =
   | {kind:"enqueue";id:string;messageId:string;content:string}
-  | { kind: "start"; id: string; goal: string; route?: string }
+  | { kind: "start"; id: string; goal: string; route?: string; background?: boolean }
   | { kind: "read" | "drive"; id: string }
-  | { kind: "step" | "cancel" | "approve" | "reject" | "retry" | "compact"; id: string; version: number }
+  | { kind: "step" | "cancel" | "approve" | "reject" | "retry" | "compact" | "delete"; id: string; version: number }
   | { kind: "receipt" | "steer"; id: string; version: number; output: string };
 
 export interface Result {
@@ -20,8 +20,8 @@ export interface Call {
 }
 
 export interface AgentBinding {
-  stream(authorization:string,id:string,version:number):Promise<ReadableStream<Uint8Array>>;
-  execute(authorization: string, command: Command): Promise<Result>;
+  stream(authorization:string,id:string,version:number,seal?:string):Promise<ReadableStream<Uint8Array>>;
+  execute(authorization: string, command: Command, seal?: string): Promise<Result>;
 }
 
 /**
@@ -37,14 +37,16 @@ export function commandCall(command: Command): Call | null {
     case "read": return {method:"GET",path};
     case "drive": return {method,path:path+"/drive"};
     case "start":
-      return {method,path,body:JSON.stringify({goal:command.goal,route:command.route ?? "default"})};
+      return {method,path,body:JSON.stringify({goal:command.goal,
+        route:command.route ?? "default",background:command.background})};
     case "enqueue":
       return {method,path:path+"/enqueue",
         body:JSON.stringify({message_id:command.messageId,content:command.content})};
     case "step": case "cancel": case "approve": case "reject": case "retry": case "compact":
-    case "receipt": case "steer": {
+    case "receipt": case "steer": case "delete": {
       const {version} = command;
       if (!Number.isSafeInteger(version) || version < 0 || version > 0xffffffff) return null;
+      if (kind === "delete") return {method:"DELETE",path,version};
       const call = {method,path:path+"/"+kind,version};
       if (kind !== "receipt" && kind !== "steer") return call;
       return typeof command.output === "string" ? {...call,body:command.output} : null;
@@ -53,12 +55,19 @@ export function commandCall(command: Command): Call | null {
   }
 }
 
-/** `sign` returns the Authorization header for one request. Every call asks for a new one. */
-export function spaceClient(binding: AgentBinding, sign: (call: Call) => Promise<string>) {
+/**
+ * `sign` returns the Authorization header for one request. Every call asks for a new one. `seal`
+ * returns the key of a run, always the same one, or undefined for a background run.
+ */
+export function spaceClient(
+  binding: AgentBinding,
+  sign: (call: Call) => Promise<string>,
+  seal: (id: string) => Promise<string | undefined>,
+) {
   async function execute(command: Command) {
     const call = commandCall(command);
     if (!call) throw new TypeError("Invalid agent command");
-    return binding.execute(await sign(call), command);
+    return binding.execute(await sign(call), command, await seal(command.id));
   }
   async function send(command: Command) {
     const result = await execute(command);
@@ -71,7 +80,7 @@ export function spaceClient(binding: AgentBinding, sign: (call: Call) => Promise
     stream: async (id:string,version:number) => {
       const call = commandCall({kind:"step",id,version});
       if (!call) throw new TypeError("Invalid stream request");
-      return binding.stream(await sign(call),id,version);
+      return binding.stream(await sign(call),id,version,await seal(id));
     },
     enqueue: async (id:string,messageId:string,content:string) => {
       const result=await execute({kind:"enqueue",id,messageId,content});
@@ -79,7 +88,12 @@ export function spaceClient(binding: AgentBinding, sign: (call: Call) => Promise
       return result.value.position;
     },
     step: (id:string,version:number) => send({kind:"step",id,version}),
-    start: (id: string, goal: string, route?: string) => send({kind:"start",id,goal,route}),
+    start: (id: string, goal: string, route?: string, background?: boolean) =>
+      send({kind:"start",id,goal,route,background}),
+    delete: async (id: string, version: number) => {
+      const {status} = await execute({kind:"delete",id,version});
+      if (status !== 204 && status !== 404) throw new Error(`Agent operation failed (${status})`);
+    },
     read: (id: string) => send({kind:"read",id}),
     drive: (id: string) => send({kind:"drive",id}),
     approve: (id: string, version: number) => send({kind:"approve",id,version}),

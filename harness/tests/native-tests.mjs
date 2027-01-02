@@ -5,18 +5,17 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { HELD, deferred, heldModel, until as eventually } from './model.mjs';
+import { sealedRunTests } from './sealed.mjs';
 import { signInTests } from './sign-in.mjs';
-import { authorization, createKey, registration } from './sign.mjs';
+import { authorization, createKey, registration, runKey } from './sign.mjs';
 
 const environment = 'test';
 const identities = {};
 const calls = [];
-function deferred() {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return {promise, resolve};
-}
+const held = heldModel();
 const arrived = deferred(), release = deferred();
+const indexing = deferred(), indexed = deferred();
 function tool(name, args, id = name) {
   return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
 }
@@ -38,6 +37,7 @@ function reply(goal, messages) {
       tool('memory_search', { query: 'flower' }),
     ] };
   }
+  if (first && goal === 'remember late') return { tool_calls: [tool('memory_put', { key: 'late', value: 'late orchid' })] };
   if (['remember', 'question'].includes(goal)) return { content: messages.at(-1).content };
   return { content: 'answer to ' + goal };
 }
@@ -48,10 +48,12 @@ const provider = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const data = JSON.parse(body);
   if (req.url.endsWith('/embeddings')) {
+    if (data.input.includes('late orchid')) { indexing.resolve(); await indexed.promise; }
     return res.end(JSON.stringify({ data: [{ embedding: [0.1, 0.8] }] }));
   }
   const { model, messages, max_tokens } = data;
   const goal = (messages[1] ?? messages[0]).content;
+  if (goal.startsWith(HELD)) return held.handle(data, res);
   if(goal==="hold request"){arrived.resolve();await release.promise;}
   if(data.stream) return res.end("data: "+JSON.stringify({choices:[{delta:{content:goal},finish_reason:"stop"}]})+"\n\ndata: [DONE]\n\n");
   calls.push([model, max_tokens ?? data.max_completion_tokens, 'tools' in data, data.reasoning_effort]);
@@ -61,17 +63,17 @@ const provider = createServer(async (req, res) => {
   }));
 });
 
-let native, endpoint;
-async function stop() {
+let native, endpoint, printed = '';
+async function stop(signal) {
   if (native && native.exitCode === null && native.signalCode === null) {
     const exited = once(native, 'exit');
-    native.kill();
+    native.kill(signal);
     await exited;
   }
 }
 
-async function restart(routes) {
-  await stop();
+async function restart(routes, signal) {
+  await stop(signal);
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const bind = '127.0.0.1:' + socket.address().port;
@@ -79,7 +81,7 @@ async function restart(routes) {
   await once(socket, 'close');
   endpoint = 'http://' + bind;
   native = spawn(process.env.TEST_NATIVE_BIN, [], {
-    stdio: 'inherit',
+    stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       INTELLIGENCE_BIND: bind, DATABASE_URL: process.env.TEST_DATABASE_URL,
       OPENAI_BASE_URL: 'http://127.0.0.1:' + provider.address().port + '/v1',
@@ -89,6 +91,12 @@ async function restart(routes) {
       MODEL_ROUTES: JSON.stringify(routes),
     },
   });
+  for (const output of [native.stdout, native.stderr]) {
+    output.on('data', data => {
+      printed += data;
+      process.stdout.write(data);
+    });
+  }
   await once(native, 'spawn');
   const deadline = Date.now() + 15000;
   while (native.exitCode === null && native.signalCode === null && Date.now() < deadline) {
@@ -110,28 +118,37 @@ provider.listen(0, '127.0.0.1');
 await once(provider, 'listening');
 await restart();
 for (const app of ['alpha', 'beta']) {
-  const { secret, publicKey } = await createKey();
+  const { secret, publicKey, seal } = await createKey();
   const routes = ['default', 'review', 'text'];
   await psql(registration(app, 'k1', publicKey, routes));
-  identities[app] = { app, environment, space: 'home', routes, keyId: 'k1', secret };
+  identities[app] = { app, environment, space: 'home', routes, keyId: 'k1', secret, seal };
 }
 
-signInTests({
+const host = {
   name: 'native',
   environment,
-  send: (path, init) => fetch(endpoint + path, { ...init, signal: AbortSignal.timeout(10000) }),
+  model: held,
+  send: (path, init) => fetch(endpoint + path, { signal: AbortSignal.timeout(10000), ...init }),
   sql: psql,
-});
+  value: psql,
+  dump: () => inDatabase(['pg_dump', '-U', 'postgres', '--data-only', '--inserts']),
+  logs: () => printed,
+  restart: () => restart(undefined, 'SIGKILL'),
+  // The first removal comes with the start.
+  expire: () => restart(),
+};
+signInTests(host);
+sealedRunTests(host);
 
 async function request(id, {
   app = 'alpha', space, goal, route = 'default', action, version, receipt,
-  expected = goal ? 201 : 200,
+  method = action || goal ? 'POST' : 'GET', expected = goal ? 201 : 200,
 } = {}) {
   const path = '/runs/' + id + (action ? '/' + action : '');
-  const method = action || goal ? 'POST' : 'GET';
   const body = goal ? JSON.stringify({ goal, route }) : receipt;
   const headers = {
     Authorization: await authorization(identities[app], { method, path, version, body }),
+    'X-Intelligence-Seal': await runKey(identities[app], id),
   };
   if (space) headers['X-Intelligence-Space'] = space;
   if (goal) headers['Content-Type'] = 'application/json';
@@ -141,7 +158,7 @@ async function request(id, {
   });
   const text = await response.text();
   assert.equal(response.status, expected, path + ' ' + text);
-  if (response.ok) return JSON.parse(text);
+  if (text && response.ok) return JSON.parse(text);
 }
 
 async function drive(id, view) {
@@ -244,18 +261,6 @@ for (const [id, goal, name, receipt] of [
   });
 }
 
-test('locked runs reject concurrent steps and remain readable after rollback', async t => {
-  const id = 'row_lock';
-  const view = await request(id, {goal: 'hold'});
-  const sql = session(t);
-  await sql("BEGIN; SELECT version FROM intelligence_runs WHERE tenant='alpha_home' AND id='row_lock' FOR UPDATE");
-  await request(id, {action:'cancel', version:view.version, expected:409});
-  assert.deepEqual(await request(id),view);
-  await sql('ROLLBACK');
-  const result = await request(id, {action:'cancel', version:view.version});
-  assert.equal(result.run.status,'Cancelled');
-});
-
 test('memory and artifact reads remain scoped even with identical keys and mixed vector sizes', async t => {
   const sql = session(t);
   await sql(`INSERT INTO intelligence_memory VALUES
@@ -331,36 +336,41 @@ function session(t) {
   };
 }
 
-// One statement list on its own connection.
-async function psql(sql) {
-  const child = spawn('docker', [
-    'exec', '-i', process.env.TEST_CONTAINER, 'psql', '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1',
-  ], { stdio: ['pipe', 'pipe', 'inherit'] });
-  child.stdin.end(sql);
+async function inDatabase(command, input = '') {
+  const child = spawn('docker', ['exec', '-i', process.env.TEST_CONTAINER, ...command], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child.stdin.end(input);
   const closed = once(child, 'close');
   let output = '';
   for await (const chunk of child.stdout) output += chunk;
-  assert.equal((await closed)[0], 0, sql);
+  assert.equal((await closed)[0], 0, input || command.join(' '));
   return output.trim();
+}
+
+// One statement list on its own connection.
+function psql(sql) {
+  return inDatabase(['psql', '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'], sql);
 }
 
 test('repeated starts apply each migration once', async () => {
   const applied = () => psql('SELECT version FROM seaql_migrations ORDER BY version');
   const before = await applied();
-  assert.equal(before.split('\n').length, 2);
+  assert.equal(before.split('\n').length, 3);
   await restart();
   await restart();
   assert.equal(await applied(), before);
 });
 
 async function conversations(t) {
-  const { app, space, keyId, secret } = identities.alpha;
+  const { app, space, keyId, secret, seal } = identities.alpha;
   const worker = spawn(process.env.TEST_JOBS_BIN, [], {
     stdio: 'inherit',
     env: {
       JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
       JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
-      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
+      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: seal,
+      JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
     },
   });
   const exited = once(worker, 'exit');
@@ -372,14 +382,7 @@ async function conversations(t) {
   return stop;
 }
 
-async function until(sql, expected) {
-  const deadline = Date.now() + 30000;
-  let value;
-  while ((value = await psql(sql)) !== expected) {
-    assert.ok(Date.now() < deadline, sql + ' is still ' + value);
-    await delay(100);
-  }
-}
+const until = (sql, expected) => eventually(async () => await psql(sql) === expected, sql, 30);
 
 test('a locked timer blocks its session only and rollback allows replay', async t => {
   const stop = await conversations(t);
@@ -402,21 +405,33 @@ test('a locked timer blocks its session only and rollback allows replay', async 
   assert.equal(await psql("SELECT state FROM agent_jobs.conversation_timers WHERE run='timer_4'"), 'scheduled');
 });
 
-test('text stream uses revised goal and commits only after DONE', async () => {
+test('text stream uses revised goal and commits only after DONE', async t => {
   const target={model:'test',max_tokens:128};
+  t.after(()=>restart());
   await restart([{alias:'text',tenants:['alpha_home'],primary:target,delegate:target,tools:[]}]);
   const start=await request('live',{goal:'before',route:'text'});
   const changed=await request('live',{action:'steer',receipt:'after',version:start.version});
-  const step={method:'POST',path:'/runs/live/step',version:changed.version};
-  const stream=await fetch(endpoint+step.path,{method:step.method,headers:{
-    Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson','If-Match':'"'+changed.version+'"'
-  },signal:AbortSignal.timeout(10000)});
+  const open=async (id,version)=>{
+    const step={method:'POST',path:'/runs/'+id+'/step',version};
+    return fetch(endpoint+step.path,{method:step.method,headers:{
+      Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson',
+      'X-Intelligence-Seal':await runKey(identities.alpha,id),'If-Match':'"'+version+'"'
+    },signal:AbortSignal.timeout(10000)});
+  };
+  const stream=await open('live',changed.version);
   assert.deepEqual((await stream.text()).trim().split('\n').map(JSON.parse),[{delta:'after'},{status:200}]);
   assert.equal((await request('live')).run.status.Completed,'after');
+
+  // The reader leaves before the answer.
+  const goal=HELD+'unread';
+  const left=await open('unread',(await request('unread',{goal,route:'text'})).version);
+  await held.arrived(goal);
+  await left.body.cancel();
+  held.answer(goal,'saved');
+  await eventually(async()=>(await request('unread')).run.status.Completed==='saved','the unread answer');
 });
 
 test('inbox accepts retries during inference and survives a restart', async () => {
-  await restart();
   const row=await request('queued',{goal:'hold request'});
   const enqueue=(message_id,content,expected=202,app='alpha')=>request('queued',{
     app,action:'enqueue',receipt:JSON.stringify({message_id,content}),expected
@@ -438,4 +453,71 @@ test('inbox accepts retries during inference and survives a restart', async () =
     assert.equal(saved.run.messages.at(-1).content,text);
   }
   await request('queued',{action:'step',version:saved.version,expected:409});
+});
+
+// How many statements wait for a lock, those of `hold` included.
+const waiting = async () => Number(await psql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"));
+
+// Holds every insert into a table after PostgreSQL took the view of the data that it works with.
+async function hold(t, table) {
+  const sql = session(t);
+  await sql(`CREATE FUNCTION hold() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN PERFORM pg_advisory_xact_lock(7); RETURN NEW; END $$`);
+  await sql(`CREATE TRIGGER hold BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION hold()`);
+  await sql('SELECT pg_advisory_lock(7)');
+  return async () => {
+    await sql('SELECT pg_advisory_unlock(7)');
+    await sql('DROP FUNCTION hold CASCADE');
+  };
+}
+
+test('a create that overlaps a delete does not bring the run back', async t => {
+  await request('overlapped', { goal: 'first' });
+  const free = await hold(t, 'runs');
+  const repeated = request('overlapped', { goal: 'first', expected: 410 });
+  await eventually(waiting, 'the create');
+  await request('overlapped', { method: 'DELETE', version: 0, expected: 204 });
+  await free();
+  await repeated;
+  await request('overlapped', { expected: 404 });
+});
+
+test('a message that overlaps a delete leaves nothing behind', async t => {
+  await request('messaged', { goal: 'first' });
+  const free = await hold(t, 'run_inbox');
+  const receipt = JSON.stringify({ message_id: 'm1', content: 'late' });
+  // Its answer depends on which of both comes first.
+  const queued = request('messaged', { action: 'enqueue', receipt }).catch(() => null);
+  await eventually(waiting, 'the message');
+  let deleted = false;
+  const removal = request('messaged', { method: 'DELETE', version: 0, expected: 204 }).then(() => { deleted = true; });
+  await eventually(async () => deleted || await waiting() > 1, 'the delete');
+  await free();
+  await Promise.all([queued, removal]);
+  assert.equal(await psql("SELECT count(*) FROM run_inbox WHERE run_id = 'messaged'"), '0');
+});
+
+test('a tool writes nothing when its run was deleted in the meantime', async () => {
+  const waiting = await drive('unwanted', await request('unwanted', { goal: 'remember late' }));
+  const { version } = await request('unwanted', { action: 'approve', version: waiting.version });
+  const step = request('unwanted', { action: 'step', version, expected: 409 });
+  await indexing.promise;
+  await request('unwanted', { method: 'DELETE', version: version + 1, expected: 204 });
+  indexed.resolve();
+  await step;
+  assert.equal(await psql("SELECT count(*) FROM intelligence_memory WHERE key = 'late'"), '0');
+});
+
+test('a run that ends while another host removes expired runs keeps its ID used', async t => {
+  for (const id of ['over', 'ending']) await request(id, { goal: 'first' });
+  await psql("UPDATE runs SET expires = 1 WHERE id = 'over'");
+  const other = session(t);
+  await other('BEGIN');
+  await other("UPDATE runs SET state = NULL, expires = 9999999999 WHERE id = 'over'");
+  await restart();
+  await eventually(waiting, 'the removal');
+  await psql("UPDATE runs SET expires = 1 WHERE id = 'ending'");
+  await other('COMMIT');
+  await eventually(async () => await waiting() === 0, 'the end of the removal');
+  for (const id of ['over', 'ending']) await request(id, { goal: 'first', expected: 410 });
 });

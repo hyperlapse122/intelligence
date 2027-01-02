@@ -135,7 +135,14 @@ impl Schedule {
         for task in self.due(now()?).await? {
             let id = format!("s_{}_{}", task.id, task.at);
             ensure!(self.allowed(&task, now()?).await?, "Schedule revoked");
-            let mut view = runner.create_or_resume(&id, &task.goal).await?;
+            let mut view = match runner.create_or_resume(&id, &task.goal).await {
+                // The run was deleted or expired. The next occurrence gets its own.
+                Err(error) if is_gone(&error) => {
+                    self.0.finish(&task.id, task.at).await?;
+                    continue;
+                }
+                view => view?,
+            };
             while view["run"]["status"] == "Ready" {
                 ensure!(self.allowed(&task, now()?).await?, "Schedule revoked");
                 view = runner.step(&id, version(&view)?).await?;
@@ -151,7 +158,7 @@ impl Schedule {
 }
 #[cfg(test)]
 fn signer() -> crate::Signer {
-    crate::Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap()
+    crate::Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43)).unwrap()
 }
 
 #[cfg(test)]

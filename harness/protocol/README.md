@@ -60,7 +60,54 @@ then. Never send the same token again.
 | Status | Reason |
 | --- | --- |
 | 401 | The token is not genuine, expired, used already, or made for another request or deployment. |
-| 403 | The route is not allowed, or `X-Intelligence-Space` names another space than the token. |
+| 403 | The route is not allowed, `X-Intelligence-Space` names another space than the token, or the run has another key. |
 | 413 | The body has more than 100,000 bytes. |
 
 The space header is optional and can only refuse a request.
+
+## Run key
+
+The harness stores a run and its queued messages encrypted and does not keep the key. The app sends the key of the run
+in `X-Intelligence-Seal` with every request for it: 32 bytes as base64url without padding. Both clients ask for a `seal`
+secret, 32 random bytes that the app keeps next to its signing key:
+
+```sh
+node -p 'crypto.randomBytes(32).toString("base64url")'
+```
+
+`harness-client` derives the run key with HKDF-SHA256 from this secret, without a salt and with the info
+`harness run key/<app>_<space>/<run id>`. So the app stores no key per run, and a new signing key changes nothing. A
+changed `seal` secret makes the stored runs of the app unreadable for good. Change it when no run is open, or after a
+leak.
+
+The content is bound to the space, the run id and the version. It does not open in another place, and an older copy does
+not open as the current one. The database still shows ids, sizes, times and versions.
+
+A run that the harness continues without the app cannot be sealed. Create it with `"background": true` and without a key.
+Its content is readable in the database until it is deleted or expires.
+
+| Status | Reason |
+| --- | --- |
+| 400 | The key is malformed, or a create request has both a key and `background`, or neither. |
+| 403 | The run has another key, or the key is missing. |
+| 410 | A run with this id was deleted or expired. The id stays used for 30 days. |
+
+## End of a run
+
+`DELETE /runs/{id}` with the version in `If-Match` erases the run and its queued messages and answers 204. With another
+version it answers 412 and changes nothing. It works while a step is in progress. The answer of that step is then
+discarded. After a lost reply or an error send it again and treat 404 as done. Delete a run as soon as the app has saved
+its result. A run that nobody changes for 24 hours expires, also one that waits for an approval. An accepted message
+counts as a change. An expired run is unreadable at once and erased within minutes. Of an erased run the database keeps
+the id, the version, the times and the session of its timer for 30 days. Backups of the database keep the sealed content
+until they end.
+
+Memory and artifacts that a run wrote belong to the space. They are not sealed and stay after the run.
+
+## Lost model calls
+
+A step saves that it has started before it sends anything. Until it ends, the status is `Running` and every other action
+gets 409. When the host stops or the connection to the model breaks, nobody knows whether the model answered. The run
+then shows the status `Unknown`, at the latest five minutes after the start, and counts one request in
+`unmetered_requests`. The harness never repeats such a call by itself. The app decides: `retry` sends it again and may
+pay twice, `cancel` or a delete gives it up. An answer that still arrives before the decision is saved.

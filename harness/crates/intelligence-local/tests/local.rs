@@ -23,12 +23,12 @@ fn jobs(ws: &Workspace, url: &str, route: &str) -> Result<Jobs> {
     Jobs::new(
         Runner::new(
             url,
-            Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+            Signer::new("test", "local", "k1", &"A".repeat(43), &"A".repeat(43)).unwrap(),
             "tenant",
             route,
         )?,
         Some("operator"),
-        Budget::new(ws.clone(), 500, 50, Default::default(), false)?,
+        Budget::new(ws.clone(), 1000, 50, Default::default(), false)?,
     )
 }
 fn view(goal: &str, status: Value) -> Json<Value> {
@@ -228,6 +228,32 @@ async fn timer_context_reset_and_archive() -> Result<()> {
     Ok(())
 }
 #[tokio::test]
+async fn a_deleted_run_ends_its_turn_and_lets_the_next_one_start() -> Result<()> {
+    let url = serve(Router::new().route(
+        "/runs/{id}",
+        post(|Json(body): Json<Value>| async move {
+            match body["goal"].as_str().unwrap() {
+                "gone" => Err(StatusCode::GONE),
+                goal => Ok(view(goal, json!({"Completed":"answer"}))),
+            }
+        }),
+    ))
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant")
+        .await?
+        .with_clock(|| 100.);
+    let owner = jobs(&ws, &url, "default")?;
+    let c = Conversations(ws);
+    c.schedule("chat", "one", "gone", 98).await?;
+    c.schedule("chat", "two", "next", 99).await?;
+    c.wake(2).await?;
+    assert!(c.advance(&owner, "chat").await?.is_none());
+    let next = c.advance(&owner, "chat").await?.unwrap();
+    assert_eq!(next["run"]["messages"][1]["content"], "next");
+    Ok(())
+}
+#[tokio::test]
 async fn timers_place_by_due_time_then_submission_order() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let ws = Workspace::open(dir.path().join("db"), "test_tenant")
@@ -341,5 +367,242 @@ async fn shutdown_drains_inflight_request_before_restart() -> Result<()> {
     assert_eq!(owner.inspect("a").await?.state, "ready");
     worker.tick(&CancellationToken::new()).await?;
     assert_eq!(owner.inspect("a").await?.state, "waiting");
+    Ok(())
+}
+
+/// The statuses of runs by the first line of their goal, and the goals of the runs by id. `null`
+/// means that the run has expired. The step of a run that is `Ready` answers it. Only the step of a
+/// quick run does so at once. Any other step first announces itself and waits for its release.
+#[derive(Clone, Default)]
+struct Remote(
+    Arc<std::sync::Mutex<[std::collections::HashMap<String, Value>; 2]>>,
+    Arc<[Notify; 2]>,
+);
+impl Remote {
+    fn set(&self, goal: &str, status: Value) {
+        self.0.lock().unwrap()[0].insert(goal.into(), status);
+    }
+    fn status(&self, goal: &str) -> Value {
+        self.0.lock().unwrap()[0][goal].clone()
+    }
+    fn answer(&self, goal: &str, missing: StatusCode) -> Result<Json<Value>, StatusCode> {
+        match self.0.lock().unwrap()[0].get(goal.split('\n').next().unwrap()) {
+            None => Err(StatusCode::SERVICE_UNAVAILABLE),
+            Some(Value::Null) => Err(missing),
+            Some(status) => Ok(view(goal, status.clone())),
+        }
+    }
+    async fn serve(&self) -> Result<String> {
+        use axum::extract::{Path, State};
+        let create = |Path(id): Path<String>,
+                      State(all): State<Remote>,
+                      Json(body): Json<Value>| async move {
+            all.0.lock().unwrap()[1].insert(id, body["goal"].clone());
+            all.answer(body["goal"].as_str().unwrap(), StatusCode::GONE)
+        };
+        let read = |Path(id): Path<String>, State(all): State<Remote>| async move {
+            let goal = all.0.lock().unwrap()[1].get(&id).cloned();
+            let goal = goal.ok_or(StatusCode::NOT_FOUND)?;
+            all.answer(goal.as_str().unwrap(), StatusCode::NOT_FOUND)
+        };
+        let cancel = |Path(id): Path<String>, State(all): State<Remote>| async move {
+            let goal = all.0.lock().unwrap()[1][&id].clone();
+            let goal = goal.as_str().unwrap();
+            all.set(goal.split('\n').next().unwrap(), json!("Cancelled"));
+            all.answer(goal, StatusCode::NOT_FOUND)
+        };
+        let step = |Path(id): Path<String>, State(all): State<Remote>| async move {
+            let goal = all.0.lock().unwrap()[1][&id].clone();
+            let goal = goal.as_str().unwrap();
+            let name = goal.split('\n').next().unwrap();
+            if !name.ends_with("quick") {
+                all.1[0].notify_one();
+                all.1[1].notified().await;
+            }
+            all.set(name, json!({"Completed":"answer"}));
+            all.answer(goal, StatusCode::NOT_FOUND)
+        };
+        let router = Router::new()
+            .route("/runs/{id}", post(create).get(read))
+            .route("/runs/{id}/step", post(step))
+            .route("/runs/{id}/cancel", post(cancel));
+        serve(router.with_state(self.clone())).await
+    }
+}
+
+#[tokio::test]
+async fn a_group_outlives_its_finished_runs() -> Result<()> {
+    let remote = Remote::default();
+    let url = remote.serve().await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant").await?;
+    let owner = jobs(&ws, &url, "default")?;
+    let submit = async |name: &str| {
+        let goals = [format!("{name} quick"), format!("{name} slow")];
+        let summary = format!("{name} summary");
+        owner.submit(name, &goals, &summary, 604800, 604800).await
+    };
+    let done = json!({"Completed":"answer"});
+
+    // The second run waits for a person, or cannot be reached, for longer than the first one lives.
+    for (name, slow) in [("asked", Some(json!("Approval"))), ("failing", None)] {
+        submit(name).await?;
+        let (quick, second) = (format!("{name} quick"), format!("{name} slow"));
+        remote.set(&quick, done.clone());
+        if let Some(status) = slow {
+            remote.set(&second, status);
+        }
+        assert_eq!(owner.advance(name).await.is_ok(), name == "asked");
+        remote.set(&quick, Value::Null);
+        remote.set(&second, done.clone());
+        // The summary fails at first, so that both answers must be saved by then.
+        assert!(owner.advance(name).await.is_err());
+        remote.set(&second, Value::Null);
+        remote.set(&format!("{name} summary"), done.clone());
+        assert_eq!(owner.advance(name).await?.state, "completed");
+    }
+
+    // A run that is gone before its answer was saved ends the job, and the other run with it.
+    submit("lost").await?;
+    remote.set("lost quick", json!("Approval"));
+    remote.set("lost slow", json!("Approval"));
+    owner.advance("lost").await?;
+    remote.set("lost quick", Value::Null);
+    assert_eq!(owner.advance("lost").await?.state, "failed");
+    owner.control("lost", "ack").await?;
+    assert_eq!(remote.status("lost slow"), "Cancelled");
+
+    // It does so even when the other run cannot be reached.
+    submit("apart").await?;
+    remote.set("apart quick", Value::Null);
+    assert!(owner.advance("apart").await.is_err());
+    assert_eq!(owner.inspect("apart").await?.state, "failed");
+
+    // A cancelled job also stops the summary of runs that are gone.
+    submit("stopped").await?;
+    remote.set("stopped quick", done.clone());
+    remote.set("stopped slow", done);
+    remote.set("stopped summary", json!("Approval"));
+    owner.advance("stopped").await?;
+    remote.set("stopped quick", Value::Null);
+    remote.set("stopped slow", Value::Null);
+    owner.control("stopped", "cancel").await?;
+    owner.control("stopped", "ack").await?;
+    assert_eq!(remote.status("stopped summary"), "Cancelled");
+    Ok(())
+}
+#[tokio::test]
+async fn a_finished_answer_is_saved_when_its_job_stops() -> Result<()> {
+    use std::time::Duration;
+    let remote = Remote::default();
+    let url = remote.serve().await?;
+    let dir = tempfile::tempdir()?;
+    let ws = Workspace::open(dir.path().join("db"), "test_tenant").await?;
+    let owner = jobs(&ws, &url, "default")?;
+    let [started, release] = &*remote.1;
+    let done = json!({"Completed":"answer"});
+    let submit = async |name: &str| {
+        let goals = [format!("{name} quick"), format!("{name} slow")];
+        let summary = format!("{name} summary");
+        owner.submit(name, &goals, &summary, 604800, 604800).await
+    };
+    let saved = |job: &Job| job.statuses.to_string().matches("Completed").count();
+    // Lets seconds pass without progress.
+    let idle = async |name: &str, seconds: i32| {
+        sqlx::query("UPDATE jobs SET progress=progress-? WHERE id=?")
+            .bind(seconds)
+            .bind(name)
+            .execute(ws.pool())
+            .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    // The job stops during the step of its slow run, or of its summary when the others are done.
+    let stop = async |name: &str, children: &Value, actions: &[&str]| {
+        submit(name).await?;
+        remote.set(&format!("{name} quick"), children.clone());
+        remote.set(&format!("{name} slow"), children.clone());
+        remote.set(&format!("{name} summary"), json!("Ready"));
+        let change = async {
+            started.notified().await;
+            while remote.status(&format!("{name} quick")) == "Ready" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            for action in actions {
+                match *action {
+                    "wait" => idle(name, 604800).await?,
+                    _ => drop(owner.control(name, action).await?),
+                }
+            }
+            release.notify_one();
+            Ok(())
+        };
+        let (job, ()) = tokio::try_join!(owner.advance(name), change)?;
+        Ok::<_, anyhow::Error>(job)
+    };
+    let expire = |name: &str| {
+        remote.set(&format!("{name} quick"), Value::Null);
+        remote.set(&format!("{name} slow"), Value::Null);
+    };
+
+    let job = stop("paused", &json!("Ready"), &["pause"]).await?;
+    assert_eq!((job.state.as_str(), saved(&job)), ("paused", 2));
+    expire("paused");
+    remote.set("paused summary", done.clone());
+    owner.control("paused", "resume").await?;
+    assert_eq!(owner.advance("paused").await?.state, "completed");
+
+    let job = stop("summarized", &done, &["pause"]).await?;
+    assert_eq!((job.state.as_str(), saved(&job)), ("paused", 3));
+    expire("summarized");
+    remote.set("summarized summary", Value::Null);
+    owner.control("summarized", "resume").await?;
+    assert_eq!(owner.advance("summarized").await?.state, "completed");
+
+    let job = stop("cancelled", &json!("Ready"), &["cancel"]).await?;
+    assert_eq!((job.state.as_str(), saved(&job)), ("cancelled", 2));
+
+    // The worker of an old generation leaves the answer of the slow run to the next one.
+    let job = stop("resumed", &json!("Ready"), &["pause", "resume"]).await?;
+    assert_eq!(job.state, "ready");
+    assert_eq!(job.statuses[format!("{}_1", job.group)], Value::Null);
+
+    // An answer that comes after the idle limit is saved, and the job still ends.
+    let job = stop("late", &done, &["wait"]).await?;
+    assert_eq!((job.state.as_str(), saved(&job)), ("expired", 3));
+
+    // An answer that the worker only has to fetch counts as progress too.
+    submit("fetched").await?;
+    for run in ["quick", "slow"] {
+        remote.set(&format!("fetched {run}"), json!("Approval"));
+    }
+    owner.advance("fetched").await?;
+    remote.set("fetched quick", done.clone());
+    for _ in 0..2 {
+        idle("fetched", 600000).await?;
+        owner.advance("fetched").await?;
+        remote.set("fetched slow", done.clone());
+        remote.set("fetched summary", json!("Approval"));
+    }
+    assert_eq!(owner.inspect("fetched").await?.state, "waiting");
+
+    // The worker dies while the slow run is at work.
+    submit("killed").await?;
+    remote.set("killed quick", json!("Ready"));
+    remote.set("killed slow", json!("Ready"));
+    let first_answer = async {
+        started.notified().await;
+        while saved(&owner.inspect("killed").await?) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::select! {
+        job = owner.advance("killed") => panic!("the slow run ended: {job:?}"),
+        saved = tokio::time::timeout(Duration::from_secs(30), first_answer) => saved??,
+    }
+    remote.set("killed quick", Value::Null);
+    remote.set("killed slow", done.clone());
+    remote.set("killed summary", done);
+    assert_eq!(owner.advance("killed").await?.state, "completed");
     Ok(())
 }

@@ -23,8 +23,9 @@ async fn start(endpoint: &str, signer: Signer, space: &str) -> anyhow::Result<se
 }
 ```
 
-Create the `Signer` from the [registered key](../harness/protocol/README.md) of the app.
-It signs each request. Keep the same run ID and goal on retry. Read the current version before any
+Create the `Signer` from the [registered key](../harness/protocol/README.md) of the app
+and its [`seal` secret](../harness/protocol/README.md#run-key). It signs each request and
+adds the key of the run. Keep the same run ID and goal on retry. Read the current version before any
 transition. Stop on a conflict and re-read before asking for a new decision.
 For metered work use the local job or conversation worker. Calling
 `Runner::step` directly leaves budget enforcement to the host.
@@ -43,6 +44,10 @@ controls include reject, cancel, retry and compact.
 
 For SQLite use `intelligence_local::Jobs` with a per-space workspace and
 budget. Use `Jobs::run` for one metered run and `Workspace::history` for the transcript. Submit a stable key, goals, summary objective and time limits.
+A job may last up to seven days, longer than the [24 hours](../harness/protocol/README.md#end-of-a-run)
+after which an unchanged run expires. The job saves the answer of each finished
+run and does not ask for it again. A run that expires or is deleted before its
+answer is saved gets the status `Expired`, and the job ends as `failed`.
 Use inspect, advance and control to manage the job. The local worker uses
 a cancellation token for shutdown. For PostgreSQL use
 [the distributed worker](../harness/deploy/README.md) and keep the same
@@ -117,7 +122,7 @@ Use `spaceClient(...).steer(id, version, instruction)` or POST UTF-8 text to
 the native run's `/steer` action with the current quoted If-Match version.
 The new instruction replaces the user goal in the next model request. Prior
 tool results remain in context. Only a Ready run without pending tools can
-change its goal. Reload after a lease conflict or version mismatch. This
+change its goal. Reload after a conflict or version mismatch. This
 operation cannot interrupt a provider call already in flight.
 
 For a route with `"tools":[]`, call `await client.stream(id, version)` on a
@@ -149,12 +154,14 @@ position. Changing the content under an existing ID returns a conflict.
 
 ```ts
 const position = await client.enqueue(runId, "follow_01", "Include the tax breakdown.");
-await client.drive(runId);
+// Then step the run, or call drive for a background run.
 ```
 
 On the native host, POST JSON to the run's `/enqueue` action with
 `{"message_id":"follow_01","content":"Include the tax breakdown."}`.
-Enqueue does not require If-Match or modify the run version. The caller
+Enqueue does not require If-Match or modify the run version. An accepted
+message keeps the run for another 24 hours. A message for a run that is over
+gets 404 or 409 and is not stored. The caller
 continues the normal versioned step loop. When the stored inbox_cursor
 exceeds the accepted position, that message has entered the conversation.
 Check the run status separately for completion or retry.
@@ -165,9 +172,10 @@ Start another run when that lifetime limit or the model budget is reached.
 A model call already in progress keeps its original input. One message
 enters the next eligible primary model step, after pending tools and reviews.
 A completed answer remains in history when a follow-up reopens the run.
-Failed runs require retry. Cancellation and exhaustion stop delivery.
+Failed runs and runs with an unknown result require retry. Cancellation and exhaustion stop delivery.
 
 The log lives in the fresh D1 and PostgreSQL schemas. Its position advances
 in the same checkpoint as the run state. This protects against duplicate
-conversation entries after restart. A crash before checkpointing can still
-repeat an upstream model call.
+conversation entries after restart. A crash during a model call leaves the
+run [`Unknown`](../harness/protocol/README.md#lost-model-calls), and only an explicit
+retry repeats the call.

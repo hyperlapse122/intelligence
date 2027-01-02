@@ -9,9 +9,11 @@ use ::http::{
 use base64ct::{Base64UrlUnpadded, Encoding};
 pub use harness_protocol::Action;
 use harness_protocol::{
-    Call, Claims, CreateRun, SPACE_HEADER, SigningKey, sign, space_id, valid_id,
+    Call, Claims, CreateRun, SEAL_HEADER, SPACE_HEADER, SigningKey, sign, space_id, valid_id,
 };
+use hkdf::Hkdf;
 use serde_json::Value;
+use sha2::Sha256;
 use std::{fmt, future::Future};
 
 #[cfg(feature = "reqwest")]
@@ -65,24 +67,52 @@ pub struct Signer {
     environment: String,
     key_id: String,
     key: SigningKey,
+    seal: [u8; 32],
 }
 
 impl Signer {
-    /// `secret` is the 32-byte Ed25519 seed in base64url without padding.
-    pub fn new(app: &str, environment: &str, key_id: &str, secret: &str) -> Option<Self> {
-        let mut seed = [0; 32];
-        let length = Base64UrlUnpadded::decode(secret, &mut seed).ok()?.len();
-        (length == seed.len()
-            && space_id(app, "a").is_some()
-            && valid_id(environment)
-            && valid_id(key_id))
-        .then(|| Self {
+    /// `secret` is the Ed25519 seed. `seal` is the secret behind the run keys, and it stays when
+    /// the signing key changes, or unfinished runs cannot be opened any more. Both are 32 random
+    /// bytes in base64url without padding.
+    pub fn new(
+        app: &str,
+        environment: &str,
+        key_id: &str,
+        secret: &str,
+        seal: &str,
+    ) -> Option<Self> {
+        (space_id(app, "a").is_some() && valid_id(environment) && valid_id(key_id)).then_some(())?;
+        Some(Self {
             app: app.into(),
             environment: environment.into(),
             key_id: key_id.into(),
-            key: SigningKey::from_bytes(&seed),
+            key: SigningKey::from_bytes(&secret_bytes(secret)?),
+            seal: secret_bytes(seal)?,
         })
     }
+
+    /// Every run has its own key, so that one sent key opens one run.
+    fn run_key(&self, space_id: &str, run: &str) -> String {
+        let mut key = [0; 32];
+        Hkdf::<Sha256>::new(None, &self.seal)
+            .expand_multi_info(
+                &[
+                    b"harness run key/",
+                    space_id.as_bytes(),
+                    b"/",
+                    run.as_bytes(),
+                ],
+                &mut key,
+            )
+            .expect("32 bytes are a valid length");
+        Base64UrlUnpadded::encode_string(&key)
+    }
+}
+
+fn secret_bytes(encoded: &str) -> Option<[u8; 32]> {
+    let mut bytes = [0; 32];
+    let length = Base64UrlUnpadded::decode(encoded, &mut bytes).ok()?.len();
+    (length == bytes.len()).then_some(bytes)
 }
 
 /// Runs of one space on one model route.
@@ -145,11 +175,15 @@ impl<H: Http> Client<H> {
     async fn send(
         &self,
         method: Method,
-        path: &str,
+        (run, action): (&str, &str),
         version: Option<u64>,
         content_type: &str,
         body: Vec<u8>,
-    ) -> Result<Value, Error<H::Error>> {
+    ) -> Result<Vec<u8>, Error<H::Error>> {
+        if !valid_id(run) {
+            return Err(Error::Invalid);
+        }
+        let path = &format!("/runs/{run}{action}");
         let call = Call {
             method: method.as_str(),
             path,
@@ -159,7 +193,8 @@ impl<H: Http> Client<H> {
         let mut request = Request::builder()
             .uri(format!("{}{path}", self.endpoint))
             .header(AUTHORIZATION, format!("Bearer {}", self.token(&call)?))
-            .header(SPACE_HEADER, &self.space_id);
+            .header(SPACE_HEADER, &self.space_id)
+            .header(SEAL_HEADER, self.signer.run_key(&self.space_id, run));
         if let Some(version) = version {
             request = request.header(IF_MATCH, format!("\"{version}\""));
         }
@@ -176,7 +211,11 @@ impl<H: Http> Client<H> {
         if !response.status().is_success() {
             return Err(Error::Status(response.status()));
         }
-        let view: Value = serde_json::from_slice(response.body()).map_err(|_| Error::Protocol)?;
+        Ok(response.into_body())
+    }
+
+    fn view(body: &[u8]) -> Result<Value, Error<H::Error>> {
+        let view: Value = serde_json::from_slice(body).map_err(|_| Error::Protocol)?;
         if !view["version"].is_u64() || !view["run"].is_object() {
             return Err(Error::Protocol);
         }
@@ -203,32 +242,39 @@ impl<H: Http> Client<H> {
         Ok(sign(&self.signer.key, &self.signer.key_id, &claims))
     }
 
-    fn path(id: &str) -> Result<String, Error<H::Error>> {
-        valid_id(id)
-            .then(|| format!("/runs/{id}"))
-            .ok_or(Error::Invalid)
-    }
-
     /// The saved state of a run. Also the way to learn what became of a request without an answer.
     pub async fn read(&self, id: &str) -> Result<Value, Error<H::Error>> {
-        self.send(Method::GET, &Self::path(id)?, None, "", Vec::new())
-            .await
+        let body = self
+            .send(Method::GET, (id, ""), None, "", Vec::new())
+            .await?;
+        Self::view(&body)
+    }
+
+    /// Removes the run with its messages. Call it after the result is saved. It also succeeds
+    /// when the run is gone already, so it can be repeated after a lost reply.
+    pub async fn delete(&self, id: &str, version: u64) -> Result<(), Error<H::Error>> {
+        let sent = self.send(Method::DELETE, (id, ""), Some(version), "", Vec::new());
+        match sent.await {
+            Ok(_) | Err(Error::Status(StatusCode::NOT_FOUND)) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Starts a run, or returns the one that an earlier attempt with the same terms started.
+    /// The harness answers `GONE` for the id of a deleted run, so that old work never starts again.
     pub async fn create_or_resume(&self, id: &str, goal: &str) -> Result<Value, Error<H::Error>> {
         let body = serde_json::to_vec(&CreateRun {
             goal: goal.into(),
             route: Some(self.route.clone()),
+            background: false,
         })
         .map_err(|_| Error::Invalid)?;
-        let path = Self::path(id)?;
         let created = self
-            .send(Method::POST, &path, None, "application/json", body)
+            .send(Method::POST, (id, ""), None, "application/json", body)
             .await;
         let view = match created {
             Err(Error::Status(StatusCode::CONFLICT)) => self.read(id).await?,
-            created => created?,
+            created => Self::view(&created?)?,
         };
         let run = &view["run"];
         let route = run["route"]["alias"].as_str().unwrap_or("default");
@@ -250,16 +296,16 @@ impl<H: Http> Client<H> {
         if action == Action::Enqueue {
             return Err(Error::Invalid);
         }
-        let path = format!("{}/{}", Self::path(id)?, action.name());
-        let text = text.as_bytes().to_vec();
-        self.send(
-            Method::POST,
-            &path,
-            Some(version),
-            "text/plain;charset=UTF-8",
-            text,
-        )
-        .await
+        let body = self
+            .send(
+                Method::POST,
+                (id, &format!("/{}", action.name())),
+                Some(version),
+                "text/plain;charset=UTF-8",
+                text.as_bytes().to_vec(),
+            )
+            .await?;
+        Self::view(&body)
     }
 }
 

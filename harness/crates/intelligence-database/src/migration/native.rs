@@ -14,11 +14,20 @@ pub(super) async fn create(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .execute_unprepared(&extension)
         .await?;
     {
-        use intelligence_runs::{Column as C, Entity};
+        // Keep released DDL independent of the live entity models.
+        #[derive(DeriveIden)]
+        enum IntelligenceRuns {
+            Table,
+            Tenant,
+            Id,
+            Version,
+            State,
+        }
+        use IntelligenceRuns as C;
         manager
             .create_table(
                 Table::create()
-                    .table(Entity)
+                    .table(C::Table)
                     .col(ColumnDef::new(C::Tenant).text().not_null())
                     .col(ColumnDef::new(C::Id).text().not_null())
                     .col(
@@ -67,7 +76,10 @@ pub(super) async fn create(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 pub(super) async fn validate(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    use crate::entities::access::{app_keys, app_requests, apps};
+    use crate::entities::{
+        access::{app_keys, app_requests, apps},
+        run,
+    };
     use sea_orm::{EntityTrait, QuerySelect};
     let db = manager.get_connection();
     apps::Entity::find().limit(0).all(db).await?;
@@ -77,7 +89,7 @@ pub(super) async fn validate(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .limit(0)
         .all(db)
         .await?;
-    intelligence_runs::Entity::find().limit(0).all(db).await?;
+    run::Entity::find().limit(0).all(db).await?;
     intelligence_memory::Entity::find().limit(0).all(db).await?;
     intelligence_artifacts::Entity::find()
         .limit(0)
