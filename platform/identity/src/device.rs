@@ -76,10 +76,9 @@ impl Identity {
         self.count(host, "sign-in", address, SIGN_INS).await?;
         let proof = self.prove(host, Door::Api, token).await?;
         let person = self.admitted(host, &proof).await?;
-        self.count(host, "person", person.as_str(), SIGN_INS)
-            .await?;
         let code = code.map(code_digest);
         let space = person.space();
+        let mut counted = false;
         loop {
             let sign_in = Keyed::one(sign_in_key(&person));
             let all = Keyed::first(devices(&person), PAGE);
@@ -102,6 +101,10 @@ impl Identity {
             let (live, expired) = split(&rows[3], &rows[4]);
             if live.len() >= MOST {
                 return Err(Error::Forbidden("20 devices"));
+            }
+            if !counted {
+                self.count_admitted(host, &person, admission.used).await?;
+                counted = true;
             }
             for row in &expired {
                 let key = device_key(&person, &id_of(row)?);

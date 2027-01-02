@@ -101,6 +101,10 @@ credential. Each request also carries the key of its run, and the harness stores
 ## Limits
 
 Limits per address, person, device and app are counted in the database, with edge limits in front: 10 sign-in starts per
-minute, 120 API calls per minute, and model budgets separately. The 10 sign-ins count for an address and again for a
-person, and include registrations. The 120 calls count for a session or device. The database stores a keyed tag of an
-address, never the address.
+minute, 120 API calls per minute, and model budgets separately. The 120 calls count for a session or device. The database
+stores a keyed tag of an address, never the address.
+
+An address counts every sign-in and registration, also a refused one. A person counts only those that were let in: 10 a
+minute without a code, and 10 more with one. So whoever keeps asking with the sign-in of a lost phone cannot use up the
+tries of its owner. Parallel guesses of a code are held back by the window of each address and by the code itself, which
+has 120 random bits. An approval also ends after 15 minutes. A guess needs the sign-in of the same person at the provider.

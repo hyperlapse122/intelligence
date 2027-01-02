@@ -164,9 +164,9 @@ impl Identity {
         code: Option<&str>,
     ) -> Result<WebSession, Error> {
         let id = self.admitted(host, proof).await?;
-        self.count(host, "person", id.as_str(), SIGN_INS).await?;
         let lasts = (proof.until - host.now).min(LONGEST);
         let seconds = u32::try_from(lasts).map_err(|_| Error::SignIn("time"))?;
+        let mut counted = false;
         loop {
             let sign_in = Keyed::one(sign_in_key(&id));
             let selects = vec![
@@ -184,6 +184,10 @@ impl Identity {
             let mut plan = Plan::new()
                 .guard(active(&id, &rows[0])?)
                 .insert(key.clone(), row);
+            if !counted {
+                self.count_admitted(host, &id, admission.used).await?;
+                counted = true;
+            }
             plan.guards.extend(admission.guards);
             if admission.used {
                 plan.ops.push(admission.update);

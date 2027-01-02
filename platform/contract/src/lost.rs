@@ -16,6 +16,7 @@ pub fn cases() -> Vec<Case> {
         case!(time_that_runs_out_during_a_request_counts, without "before"),
         case!(a_lost_reply_uses_up_no_code),
         case!(a_code_counts_without_a_reported_loss),
+        case!(refused_tries_leave_the_person_their_way_back),
     ]
 }
 const LOCKED: Error = Error::Forbidden("approval");
@@ -400,4 +401,71 @@ async fn a_code_counts_without_a_reported_loss(w: &World<'_>) -> Check {
     let again = lab.register("root", Some(code.expose())).await.map(drop);
     refused("the approval again", again, &LOCKED)?;
     Ok(String::new())
+}
+
+/// The finder asks for the person again and again, each time from another address.
+async fn refused_tries_leave_the_person_their_way_back(w: &World<'_>) -> Check {
+    for deployment in Deployment::BOTH {
+        let lab = Lab::new(w, deployment).await?;
+        let (host, root) = (lab.host(), lab.root().await?);
+        let (browser, ann) = lab.person(&root, "ann").await?;
+        let gone = lab.register("ann", None).await?;
+        lab.identity
+            .remove_device(&host, &ann, &gone.id, true)
+            .await?;
+        let ann = lab.visit(&browser).await?;
+        let session = lab.identity.approve(&host, &ann).await?;
+        lab.minute().await?;
+        for i in 0..12 {
+            let code = (i % 2 == 0).then_some("0000-0000-0000-0000-0000-0000");
+            let tried = lab.sign_in("ann", code).await.map(drop);
+            refused("a session for the finder", tried, &LOCKED)?;
+            let tried = lab.register("ann", code).await.map(drop);
+            refused("a device for the finder", tried, &LOCKED)?;
+        }
+        let back = lab.sign_in("ann", Some(session.expose())).await;
+        let back = back.map_err(|e| Fail::Violation(format!("the person with a code: {e}")))?;
+        let ann = lab.visit(&back).await?;
+        let device = lab.identity.approve(&host, &ann).await?;
+        lab.register("ann", Some(device.expose())).await?;
+
+        // Every try counts for its address, also a refused one.
+        let (token, address) = (lab.app_token("ann"), lab.address());
+        for i in 0..11 {
+            let tried = lab
+                .identity
+                .register_device(&host, Some(&token), &address, "phone", None)
+                .await
+                .map(drop);
+            let want = if i < 10 { &LOCKED } else { &Error::Limited };
+            refused("the address of the finder", tried, want)?;
+        }
+    }
+
+    // Nothing was reported, so the sign-in that the phone keeps does open sessions.
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let (host, root) = (lab.host(), lab.root().await?);
+    let code = lab.identity.recovery_code(&host, &root, None).await?;
+    lab.minute().await?;
+    for _ in 0..10 {
+        lab.sign_in("root", None).await?;
+    }
+    let more = lab.sign_in("root", None).await.map(drop);
+    refused("session 11", more, &Error::Limited)?;
+    let back = lab.sign_in("root", Some(code.expose())).await;
+    let back = back.map_err(|e| Fail::Violation(format!("the recovery code: {e}")))?;
+    // Codes have a window of their own.
+    let root = lab.visit(&back).await?;
+    for i in 0..10 {
+        let code = lab.identity.approve(&host, &root).await?;
+        let made = lab.register("root", Some(code.expose())).await.map(drop);
+        if i < 9 {
+            made?;
+        } else {
+            refused("code 11", made, &Error::Limited)?;
+            lab.minute().await?;
+            lab.register("root", Some(code.expose())).await?;
+        }
+    }
+    Ok("12 refused sessions and devices, 10 accepted codes".into())
 }

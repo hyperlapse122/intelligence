@@ -1,5 +1,5 @@
 use crate::{
-    Error, Store, audit,
+    Error, Id, Store, audit,
     jobs::Task,
     store::Sealed,
     tables::{self, DATA_KEY, POLICY, WINDOW},
@@ -148,9 +148,25 @@ impl Identity {
             other => Ok(other?),
         }
     }
+    /// Counts a sign-in that the state of the person or a code lets in. Nobody can use up the window
+    /// with refused tries, or the finder of a lost phone would keep the person out. Codes have
+    /// their own window, because without a reported loss the finder needs none.
+    ///
+    /// Parallel guesses meet the window of their address and the 120 random bits of a code. Ten tries
+    /// a minute from each of a million addresses would take about 10^23 years.
+    pub(crate) async fn count_admitted(
+        &self,
+        host: &Host<'_>,
+        id: &Id,
+        by_code: bool,
+    ) -> Result<(), Error> {
+        let what = if by_code { "person-code" } else { "person" };
+        self.count(host, what, id.as_str(), SIGN_INS).await
+    }
 }
 
-/// Sign-ins, registrations and codes a minute, for one address and for one person.
+/// Sign-ins and registrations a minute. An address counts every try. A person counts only those that
+/// [`Identity::count_admitted`] sees.
 pub(crate) const SIGN_INS: i64 = 10;
 /// Requests a minute of one session or device.
 pub(crate) const CALLS: i64 = 120;
