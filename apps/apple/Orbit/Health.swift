@@ -23,7 +23,7 @@ struct HealthPreview: View {
             ForEach(preview.indices,id: \.self) { i in
                 let item = preview[i]
                 let id = item["id"] as? String ?? ""
-                let date = item["date"] as? String ?? ""
+                let date = (item["measured_at"] as? String) ?? (item["date"] as? String) ?? ""
                 let info = item["minutes"].map { "운동 \($0)분" } ?? "체중 \(item["value"] as? Double ?? 0) kg"
                 Toggle(date + " · " + info,isOn:Binding(get:{ chosen.contains(id) },set:{ value in
                     version = nil
@@ -56,13 +56,13 @@ struct HealthPreview: View {
                 let descriptor = HKSampleQueryDescriptor(predicates:[.sample(type:mass,predicate:range),.sample(type:workout,predicate:range)],sortDescriptors:[SortDescriptor(\HKSample.startDate,order:.reverse)],limit:500)
                 let samples = try await descriptor.result(for:health)
                 guard store.online, store.team == nil, store.generation == generation else { return }
+                let formatter = ISO8601DateFormatter()
+                formatter.timeZone = .current
                 preview = samples.compactMap { sample -> Object? in
                     let day = insightDate(sample.startDate)
                     if let value = sample as? HKQuantitySample {
                         guard var row = HealthRecords.weight(value.uuid,day:day,kilograms:value.quantity.doubleValue(for:.gramUnit(with:.kilo))) else { return nil }
-                        let formatter = ISO8601DateFormatter()
-                        formatter.timeZone = .current
-                        row["measured_at"] = formatter.string(from: sample.startDate)
+                        row["measured_at"] = HealthRecords.timestamp(sample.startDate, formatter:formatter)
                         return row
                     }
                     if let value = sample as? HKWorkout {

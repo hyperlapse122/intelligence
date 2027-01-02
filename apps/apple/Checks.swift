@@ -3,6 +3,10 @@ import CryptoKit
 
 @main struct Checks {
     @MainActor static func main() async throws {
+        precondition(captureDescriptionError(" ", required: true) != nil)
+        precondition(captureDescriptionError("", required: false) == nil)
+        precondition(captureDescriptionError(String(repeating: "🌏", count: 2048), required: true) == nil)
+        precondition(captureDescriptionError(String(repeating: "🌏", count: 2049), required: false) != nil)
         precondition(!canReviseResearch(["status":"completed","spent":1,"budget":2,"can_revise":false]))
         precondition(!canReviseResearch(["status":"completed","spent":1,"budget":2,"deadline":1.0]))
         for status in ["expired", "cancelled", "exhausted"] {
@@ -11,10 +15,26 @@ import CryptoKit
         precondition(!canReviseResearch(["status":"completed","spent":1,"budget":1]))
         precondition(canReviseResearch(["status":"paused","spent":1,"budget":2]))
         let manual: Object = ["has_result":false,"results":["reason":["answer":"Atlas [0]"]]]
+        let multi: Object = ["results":["reason":["answer":"Atlas [0]", "evidence":[["quote":"Ada"]]], "consolidate":["memories":["Bob"]]]]
+        let answerDetails = goalAnswer(multi) ?? ""
+        precondition(answerDetails.contains("Atlas [0]") && answerDetails.contains("Ada") && answerDetails.contains("Bob"))
         precondition(goalAnswer(manual) == "Atlas [0]")
         precondition(goalAnswer(["state":"pending"]) == nil)
+        let repeatedTimes = calendarDetails(["Create":["start":1825565400,"end":1825569000,"zone":"America/New_York"]])
+        precondition(repeatedTimes.count == 2 && repeatedTimes[0].contains("-04:00") && repeatedTimes[1].contains("-05:00"))
+        let details = calendarDetails(["change":["Create":["start":0,"end":3600,"zone":"Asia/Seoul"]]], defaultZone: TimeZone(secondsFromGMT:0)!)
+        precondition(details.count == 2 && details.allSatisfy { $0.contains("Asia/Seoul") })
+        precondition(calendarDetails(["action":["kind":"event","verb":"create","start":0]]).count == 1)
+        precondition(calendarDetails(["action":["kind":"event","verb":"update","start":0,"end":3600]]).count == 2)
+        precondition(calendarDetails(["Cancel":["start":0]]).isEmpty)
+        precondition(calendarDetails(["Create":["start":0,"zone":"bad"]]).isEmpty)
         let uuid = UUID(uuidString:"12345678-1234-4321-ABCD-1234567890AB")!
         let day = "2027-01-02"
+        let sampleClock = ISO8601DateFormatter()
+        sampleClock.timeZone = TimeZone(identifier:"Asia/Seoul")!
+        let sampleDate = Date(timeIntervalSince1970:1_798_000_000)
+        precondition(HealthRecords.timestamp(sampleDate.addingTimeInterval(0.125), formatter:sampleClock).hasSuffix(".125000000+09:00"))
+        precondition(HealthRecords.timestamp(sampleDate.addingTimeInterval(0.875), formatter:sampleClock).hasSuffix(".875000000+09:00"))
         let weight = HealthRecords.weight(uuid,day:day,kilograms:65.5)!
         precondition(weight["id"] as? String == "hk_12345678-1234-4321-abcd-1234567890ab")
         precondition(weight["kind"] as? String == "health" && weight["unit"] as? String == "kg")
@@ -49,7 +69,19 @@ import CryptoKit
         try corrupt.write(to:s.location(nil))
         do { _ = try s.read(nil); fatalError("Accepted changed ciphertext") } catch CryptoKitError.authenticationFailure {}
         let limits: Object = ["offline_seconds":86400,"events":2]
+        let teamState: Object = ["validated":100.0,"person":s.person,"teams":["lab","other"],"limits":limits]
+        try s.saveJSON(teamState,"lab","state")
+        try s.saveJSON(teamState,"removed","state")
+        precondition(s.cachedTeams(now:101) == ["lab"])
+        precondition(s.cachedTeams(now:86500).isEmpty)
+        try s.removeMissing([])
+        precondition(s.cachedTeams(now:101).isEmpty)
         let fixture: Object = ["validated":100.0,"limits":limits]
+        let liveAnswer: Object = ["evidence_revision":"v1","features":["read","goals","ask"]]
+        precondition(Offline.keepsLiveAnswer(liveAnswer, liveAnswer))
+        precondition(!Offline.keepsLiveAnswer(liveAnswer, ["evidence_revision":"v2","features":["read","goals","ask"]]))
+        precondition(!Offline.keepsLiveAnswer(liveAnswer, ["evidence_revision":"v1","features":["read","goals"]]))
+        precondition(!Offline.keepsLiveAnswer(nil, liveAnswer))
         precondition(!Offline.valid(["validated":100.0,"limits":["offline_seconds":0]],now:100))
         precondition(!Offline.valid(["validated":100.0,"limits":["offline_seconds":60]],now:160))
         precondition(Offline.events(fixture) == 2)
@@ -91,6 +123,14 @@ import CryptoKit
         let doc: Object = ["id":"1","title":"서울","text":"Synthetic private document","source":"fixture","vector":[1.0,0.0]]
         let other: Object = ["id":"2","title":"related","text":"near","source":"fixture","vector":[0.9,0.1]]
         let far: Object = ["id":"3","title":"irrelevant","text":"opposite","source":"fixture","vector":[-1.0,0.0]]
+        for partial in [false,true] {
+            let cache: Object = ["byID":["one":doc], "validated":100.0, "limits":["offline_seconds":60], "partial":partial]
+            let preview = Offline.searchPreview(cache,"서울",lifetime:120,now:159)
+            precondition(preview.text.contains("서울") && preview.expires == 160)
+            precondition(preview.text.contains("일부 자료") == partial)
+            let expired = Offline.searchPreview(cache,"서울",lifetime:120,now:160)
+            precondition(!expired.text.contains("서울") && expired.expires == nil)
+        }
         let result = Offline.search([far,other,doc],"서울 SYNTHETIC")
         precondition(result.hasPrefix("서울") && result.contains("related") && !result.contains("irrelevant"))
         try await s.refreshCorpus("a",limits:limits,invalidate:{}) { cursor in
@@ -137,7 +177,40 @@ import CryptoKit
         precondition(!FileManager.default.fileExists(atPath:s.file("a","corpus").path))
         precondition(FileManager.default.fileExists(atPath:s.file("a","state").path))
         let id = requestID()
-        let proposal: Object = ["team":NSNull(),"request_id":id,"writes":[["name":"fixture","action":["kind":"event"] as Object] as Object]]
+        precondition(!Offline.validGoalQuery("계획:  "))
+        precondition(!Offline.validGoalQuery("Review:"))
+        precondition(Offline.validGoalQuery("계획: 회의"))
+        let personalPush: Object = ["features":["notify"]]
+        precondition(!Offline.needsPushRegistration(personalPush,team:"lab",token:"new",registered:""))
+        precondition(!Offline.needsPushRegistration([:],team:nil,token:"new",registered:""))
+        precondition(Offline.needsPushRegistration(personalPush,team:nil,token:"new",registered:""))
+        precondition(!Offline.needsPushRegistration(personalPush,team:nil,token:"new",registered:"new"))
+        let validGoal: Object = ["title":String(repeating:"🌍",count:120),"query":String(repeating:"가",count:4096)]
+        precondition(Offline.canEnqueue(validGoal,eventLimit:0))
+        for invalid in [["title":String(repeating:"가",count:121)],["query":String(repeating:"x",count:4097)],["query":"  "],["title":" "],["query":"x\r"]] {
+            precondition(!Offline.canEnqueue(validGoal.merging(invalid) { _, new in new },eventLimit:1))
+        }
+        let proposal: Object = ["title":"test","query":"request","team":NSNull(),"request_id":id,"writes":[["name":"fixture","action":["kind":"event","title":"fixture","start":1,"end":2,"verb":"create"] as Object] as Object]]
+        var staged = [proposal]
+        let corrected: Object = ["request_id":requestID(),"query":"corrected"]
+        try Offline.stageGoal(corrected,in:&staged,replacing:id)
+        precondition(staged.count == 1 && staged[0]["query"] as? String == "corrected")
+        do {
+            try Offline.stageGoal(corrected,in:&staged,replacing:id)
+            fatalError("stale queue edit")
+        } catch Problem.conflict {}
+        do {
+            try Offline.stageGoal(["query":String(repeating:"a",count:1048576)],in:&staged,replacing:nil)
+            fatalError("oversized goal")
+        } catch Problem.invalid {}
+        precondition(staged.count == 1)
+        let batch = proposal["writes"] as! [Object]
+        precondition(!Offline.validEvents(batch + batch))
+        var alias = batch[0]
+        alias["name"] = "other"
+        precondition(!Offline.validEvents(batch + [alias],groups:["other":"fixture"]))
+        let large: Object = ["name":"home","action":["title":String(repeating:"🌍",count:1400),"start":1,"end":2] as Object]
+        precondition(!Offline.validEvents([large]))
         try s.saveJSON(["items":[proposal]],nil,"queue")
         let items = try s.loadJSON(nil,"queue")["items"] as? [Object]
         precondition(items?.first?["request_id"] as? String == id && (items?.first?["writes"] as? [Object])?.count == 1)

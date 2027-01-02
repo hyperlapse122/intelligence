@@ -2,9 +2,23 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
+// Keep the unsent question within the current account and grant scope.
+// A new evidence revision still discards results and graph filters.
 struct LivePage: View {
     let store: Store
     let page: Page
+    let evidence: String
+    @State private var question = ""
+
+    var body: some View {
+        LiveResults(store:store,page:page,question:$question).id(evidence)
+    }
+}
+
+private struct LiveResults: View {
+    let store: Store
+    let page: Page
+    @Binding var question: String
     @State private var data: Object = [:]
     @State private var input = ""
     @State private var nodes: [String] = []
@@ -100,17 +114,17 @@ struct LivePage: View {
         }
         .safeAreaInset(edge:.bottom) {
             HStack(alignment:.bottom) {
-                TextField("현재 공간에 질문하기",text:$input,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
+                TextField("현재 공간에 질문하기",text:$question,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
                 Button {
-                    let query = input
+                    let query = question
                     request("chat",["query":query]) { response in
                         var item = response
                         item["query"] = query
                         messages.append(item)
-                        if input == query { input = "" }
+                        if question == query { question = "" }
                     }
                 } label: { Label("보내기",systemImage:"arrow.up.circle.fill").labelStyle(.iconOnly).font(.title2).frame(minWidth:40,minHeight:40) }
-                .disabled(input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                .disabled(question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }.padding().background(.bar)
         }
     }
@@ -171,6 +185,7 @@ struct LivePage: View {
         return Form {
             Section("현재 공간") {
                 LabeledContent("승인 대기",value:(data["approvals"] as? Int).map { "\($0)건" } ?? "해당 없음")
+                if data["pending_incomplete"] as? Bool == true { Text("일부 출처를 확인할 수 없어 확인된 승인 요청만 표시합니다.") }
                 LabeledContent("알림",value:data["notify"] as? Bool == true ? "켜짐" : "꺼짐")
             }
             Section("목표별 활동") {
@@ -182,7 +197,7 @@ struct LivePage: View {
                         Text(title ?? id).font(.headline)
                         if row.count >= 2 {
                             let state = row[0] as? String ?? ""
-                            let label = ["queued":"대기 중","running":"실행 중","completed":"완료","done":"완료","failed":"실패","pending":"승인 대기 중"][state] ?? state
+                            let label = ["queued":"대기 중","running":"실행 중","completed":"완료","done":"완료","failed":"실패","pending":"실행 대기 중","expired":"기간 만료","cancelled":"취소됨","exhausted":"예산 소진"][state] ?? state
                             Text("\(label) · 사용량 \(String(describing:row[1]))").foregroundStyle(.secondary)
                         }
                     }
@@ -224,7 +239,10 @@ struct LivePage: View {
                 }
             }
             Button("취소",role:.cancel) {}
-        } message: { item in Text("팀 \(item.group) · 사용자 \(item.name)") }
+        } message: { item in
+            let warning = item.add ? "" : "\n연결된 기기가 변경을 확인하면 이 팀의 미전송 초안과 전송 대기 목록이 삭제됩니다. 다시 추가해도 복구할 수 없습니다."
+            Text("팀 \(item.group) · 사용자 \(item.name)\(warning)")
+        }
     }
 }
 

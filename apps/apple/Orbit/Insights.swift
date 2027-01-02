@@ -14,7 +14,7 @@ private let labels = [
     "result":"결과","cost":"사용량","attempts":"시도","model":"모델","steps":"단계","feedback":"의견",
     "recommendations":"추천","habits":"습관","health":"건강","exercise":"운동","spending":"지출",
     "subscriptions":"구독","travel":"여행","zone":"시간대","contacts":"연락처","goals":"목표","plans":"일정 제안",
-    "name":"이름","date":"날짜","time":"시간","value":"측정값","unit":"단위","metric":"측정 항목",
+    "name":"이름","date":"날짜","time":"시간","value":"측정값","unit":"단위","metric":"측정 항목","measured_at":"측정 시각",
     "minutes":"시간(분)","activity":"운동명","currency":"통화","amount":"금액","location":"장소",
     "action":"할 일","relationship":"관계","habit":"습관","habit_log":"습관 실천","expense":"지출",
     "subscription":"구독","trip":"여행","contact":"연락처","goal":"목표","next_date":"다음 결제일",
@@ -34,17 +34,36 @@ private func details(_ value: Any) -> String {
     return String(describing:value)
 }
 
+// Keep only the unsent form across evidence updates. Account and permission
+// changes still replace the entire panel, including the creation request ID.
 struct InsightPanel: View {
+    let store: Store
+    let page: Page
+    @State private var query = ""
+    @State private var budget = 16
+    @State private var days = 30
+    @State private var creationKey = UUID().uuidString
+    @State private var feedbackDrafts: [String:String] = [:]
+
+    var body: some View {
+        InsightContent(store:store, page:page, query:$query, budget:$budget,
+                       days:$days, creationKey:$creationKey, feedbackDrafts:$feedbackDrafts)
+            .id(page == .research ? store.evidenceRevision.uuidString : "")
+    }
+}
+
+private struct InsightContent: View {
     let store: Store
     let page: Page
     @State private var rows: [Object] = []
     @State private var selected: Object = [:]
-    @State private var query = ""
-    @State private var budget = 16
-    @State private var days = 30
-    @State private var feedback = ""
+    @Binding var query: String
+    @Binding var budget: Int
+    @Binding var days: Int
+    @Binding var creationKey: String
+    @Binding var feedbackDrafts: [String:String]
     @State private var cancel = false
-    @State private var operation = "pre"
+    @State private var operation = "policy"
     @State private var synthesize = false
     @State private var notice = ""
     @State private var loaded = false
@@ -99,9 +118,14 @@ struct InsightPanel: View {
         }
         .sheet(item:$editing) { form in
             RecordEditor(form:form,habits:rows.filter { $0["kind"] as? String == "habit" }) { record in
-                send("save",["record":record,"generation":form.generation,"expected":form.record.isEmpty ? NSNull() as Any : form.record]) { saved in
+                send("save",["record":record,"include_generation":true,"generation":form.generation,"expected":form.record.isEmpty ? NSNull() as Any : form.record]) { response in
+                    let saved = response["record"] as? Object ?? response
                     editing = nil
                     rows.removeAll { $0["id"] as? String == saved["id"] as? String && $0["kind"] as? String == saved["kind"] as? String }
+                    if let version = response["generation"] as? Int,
+                       let kind = saved["kind"] as? String, let id = saved["id"] as? String {
+                        generations["\(kind):\(id)"] = version
+                    }
                     rows.append(saved)
                     summary = [:]
                     notice = "개인 기록을 저장했습니다."
@@ -123,8 +147,6 @@ struct InsightPanel: View {
         }
     }
 
-    @State private var creationKey = UUID().uuidString
-
     private func goal(_ op: String, _ args: Object) {
         var request = args
         if op == "create" {
@@ -137,13 +159,16 @@ struct InsightPanel: View {
             rows.removeAll { $0["id"] as? String == result["id"] as? String }
             rows.insert(result,at:0)
             if op == "create" { creationKey = UUID().uuidString; query = "" }
-            feedback = ""
+            if let id = result["id"] as? String, op == "cancel" || op == "feedback" {
+                feedbackDrafts[id] = nil
+            }
         }
     }
 
     @ViewBuilder private var research: some View {
         let ceiling = min(100, (store.snapshot?["limits"] as? Object)?["budget"] as? Int ?? 24)
         Section("새 조사") {
+            Text("설정에 따라 조사 주제와 의견을 AI 모델에 보냅니다.").font(.footnote)
             TextField("조사할 질문",text:$query,axis:.vertical).lineLimit(2...6)
                 .onChange(of: query) { creationKey = UUID().uuidString }
             Stepper("예산 \(budget)단위",value:$budget,in:1...ceiling)
@@ -168,7 +193,12 @@ struct InsightPanel: View {
                 if revise {
                     Button("계획 다시 세우기") { goal("replan",["id":id]) }
                     if (store.snapshot?["features"] as? [String] ?? []).contains("feedback") {
-                        TextField("계획에 반영할 의견",text:$feedback,axis:.vertical)
+                        Text("설정에 따라 이 의견을 AI 모델에 보냅니다.").font(.footnote)
+                        let feedback = feedbackDrafts[id] ?? ""
+                        TextField("계획에 반영할 의견",text:Binding(
+                            get: { feedbackDrafts[id] ?? "" },
+                            set: { feedbackDrafts[id] = $0 }
+                        ),axis:.vertical)
                         Button("의견 반영하기") { goal("feedback",["id":id,"text":feedback]) }
                             .disabled(feedback.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     }
@@ -199,6 +229,16 @@ struct InsightPanel: View {
     @State private var sourceText: String?
     @State private var sourceIndex: Int?
 
+    private var reportSelection: (String, String, Bool) { (operation, query, synthesize) }
+
+    private func clearReport() {
+        rows = []
+        notice = ""
+        nextAudit = nil
+        sourceText = nil
+        sourceIndex = nil
+    }
+
     private func report(after: Int? = nil) {
         var args: Object = [:]
         if !["audit","policy"].contains(operation) {
@@ -207,9 +247,9 @@ struct InsightPanel: View {
         }
         if let after { args["after"] = after }
         sourceText = nil
-        let argsOperation = operation
+        let requested = reportSelection
         send(operation,args) { result in
-            guard operation == argsOperation else { return }
+            guard reportSelection == requested else { return }
             let batch = result["items"] as? [Object] ?? []
             nextAudit = batch.count == 100 ? batch.last?["sequence"] as? Int : nil
             if after == nil { rows = batch } else { rows += batch }
@@ -219,12 +259,18 @@ struct InsightPanel: View {
 
     @ViewBuilder private var team: some View {
         Section(store.team ?? "팀") {
+            let available = store.snapshot?["reports"] as? [String] ?? ["policy"]
             Picker("보기",selection:$operation) {
-                ForEach(operations.indices,id: \.self) { i in Text(titles[i]).tag(operations[i]) }
-            }.onChange(of:operation) { _,_ in rows = []; notice = ""; nextAudit = nil; sourceText = nil }
+                ForEach(operations.indices.filter { available.contains(operations[$0]) },id: \.self) { i in Text(titles[i]).tag(operations[i]) }
+            }.onAppear {
+                if !loaded { operation = available.contains("pre") ? "pre" : "policy"; loaded = true }
+            }.onChange(of:operation) { _,_ in synthesize = false; clearReport() }
             if !["audit","policy"].contains(operation) {
                 TextField("프로젝트 또는 회의 이름",text:$query)
-                Toggle("종합 분석 포함",isOn:$synthesize)
+                    .onChange(of:query) { _,_ in clearReport() }
+                Toggle("AI로 주요 항목 선정",isOn:$synthesize)
+                    .onChange(of:synthesize) { _,_ in clearReport() }
+                Text("선택하면 조회할 때 설정된 AI 모델에 팀 자료의 발췌문을 보냅니다.").font(.footnote)
             }
             Button("조회") { report() }.buttonStyle(.borderedProminent)
         }
@@ -232,16 +278,16 @@ struct InsightPanel: View {
             let row = rows[i]
             Section((row["kind"] as? String == "synthesis" ? "종합 분석 · " : "") + (row["title"] as? String ?? "")) {
                 let text = row["text"] as? String ?? ""
-                Text(labels[text] ?? text).textSelection(.enabled)
+                Text(operation == "policy" ? (labels[text] ?? text) : text).textSelection(.enabled)
                 if let citation = row["citation"] {
                     if sourceIndex == i, let sourceText {
                         Text(sourceText).textSelection(.enabled)
                         Button("출처 접기") { self.sourceText = nil }
                     } else {
                         Button("출처 보기") {
-                            let current = operation
+                            let current = reportSelection
                             send("resolve", ["citation": citation]) { result in
-                                guard current == operation else { return }
+                                guard current == reportSelection else { return }
                                 sourceIndex = i
                                 sourceText = result["text"] as? String
                             }
@@ -260,7 +306,9 @@ struct InsightPanel: View {
     @ViewBuilder private var personal: some View {
         Section("기준일") {
             DatePicker("날짜",selection:$day,displayedComponents:.date)
-            Button("하루 요약 보기") { send("summary",["date":insightDate(day)]) { summary = $0 } }
+            if (store.snapshot?["features"] as? [String] ?? []).contains("analyze") {
+                Button("하루 요약 보기") { send("summary",["date":insightDate(day)]) { summary = $0 } }
+            }
         }
         ForEach(summary.keys.sorted(),id: \.self) { key in
             DisclosureGroup(labels[key] ?? key) { Text(details(summary[key] ?? "")).textSelection(.enabled) }

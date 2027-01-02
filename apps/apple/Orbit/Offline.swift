@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import CryptoKit
 
 extension Session {
@@ -6,7 +7,9 @@ extension Session {
         location(team).appendingPathExtension(kind)
     }
     func loadJSON(_ team: String?, _ kind: String) throws -> Object {
-        let url = file(team,kind)
+        try loadReplica(file(team,kind))
+    }
+    private func loadReplica(_ url: URL) throws -> Object {
         guard FileManager.default.fileExists(atPath:url.path) else { return [:] }
         let box = try AES.GCM.SealedBox(combined:Data(contentsOf:url))
         let data = try AES.GCM.open(box,using:SymmetricKey(data:key),authenticating:Data(url.lastPathComponent.utf8))
@@ -49,7 +52,7 @@ extension Session {
             docs[id] = doc
         }
         if invalidatesAnswer { invalidate() }
-        try saveJSON(["cursor":cursor,"byID":docs,"limits":limits,
+        try saveJSON(["cursor":cursor,"byID":docs,"limits":limits,"partial":payload["partial"] as? Bool ?? false,
                       "validated":Date().timeIntervalSince1970],team,"corpus")
     }
 
@@ -58,6 +61,23 @@ extension Session {
             try? FileManager.default.removeItem(at:url)
         }
     }
+    func cachedTeams(now: Double = Date().timeIntervalSince1970) -> [String] {
+        // A team may have a longer offline lease than the personal scope.
+        // Recover only names authenticated by their own unexpired replica.
+        let files = (try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)) ?? []
+        let personal = file(nil,"state").lastPathComponent
+        var names: [String] = []
+        for url in files where url.pathExtension == "state" && url.lastPathComponent != personal {
+            guard let data = try? loadReplica(url), Offline.valid(data,now:now),
+                  data["person"] as? String == person,
+                  let members = data["teams"] as? [String],
+                  let name = members.first(where: { file($0,"state").lastPathComponent == url.lastPathComponent })
+            else { continue }
+            names.append(name)
+        }
+        return names.sorted()
+    }
+
     func removeMissing(_ teams: [String]) throws {
         let allowed = Set(([nil] + teams.map(Optional.some)).map { location($0).lastPathComponent })
         guard FileManager.default.fileExists(atPath:folder.path) else { return }
@@ -69,13 +89,75 @@ extension Session {
 }
 
 enum Offline {
+    static func needsPushRegistration(_ data: Object?, team: String?, token: String, registered: String) -> Bool {
+        team == nil && !token.isEmpty && registered != token &&
+            (data?["features"] as? [String] ?? []).contains("notify")
+    }
+
     static func seconds(_ data: Object) -> Int {
         max(0,min(86400,(data["limits"] as? Object)?["offline_seconds"] as? Int ?? 0))
     }
-    static func canEnqueue(_ item: Object, eventLimit: Int) -> Bool {
+    static func validGoalText(_ value: String, limit: Int, multiline: Bool = false) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        value.unicodeScalars.count <= limit && value.unicodeScalars.allSatisfy {
+            ($0.value >= 32 && !(127...159).contains($0.value)) ||
+            (multiline && ($0.value == 9 || $0.value == 10))
+        }
+    }
+
+    static func validGoalQuery(_ query: String) -> Bool {
+        guard validGoalText(query,limit:4096,multiline:true) else { return false }
+        guard let colon = query.firstIndex(of:":") else { return true }
+        let prefix = query[..<colon].trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        let commands = ["조사","연구","검토","계획","research","review","plan"]
+        return !commands.contains(prefix) || !query[query.index(after:colon)...].trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+    }
+
+    static func canEnqueue(_ item: Object, eventLimit: Int, groups: [String:String] = [:]) -> Bool {
+        guard let title = item["title"] as? String, validGoalText(title,limit:120),
+              let query = item["query"] as? String, validGoalQuery(query)
+        else { return false }
         guard let writes = item["writes"] else { return true }
         guard let events = writes as? [Object] else { return false }
-        return events.count <= eventLimit
+        return !events.isEmpty && events.count <= eventLimit && validEvents(events,groups:groups)
+    }
+
+    static func validEvents(_ events: [Object], groups: [String:String] = [:]) -> Bool {
+        // goals._encoded uses ASCII JSON. The fixed create envelope is 92
+        // bytes before adding both strings and decimal epoch values.
+        func cost(_ text: String) -> Int {
+            text.utf16.reduce(0) { sum, unit in
+                if unit < 32 || unit > 126 { return sum + 6 }
+                return sum + ((unit == 34 || unit == 92) ? 2 : 1)
+            }
+        }
+        var seen = Set<Data>()
+        for event in events {
+            guard let target = event["name"] as? String, !target.isEmpty,
+                  let action = event["action"] as? Object,
+                  let title = action["title"] as? String, validGoalText(title,limit:4096),
+                  let start = action["start"] as? Int, let end = action["end"] as? Int,
+                  start >= -62135596800, start < end, end <= 253402300799,
+                  92 + cost(target) + cost(title) + String(start).count + String(end).count <= 16384,
+                  let key = try? JSONSerialization.data(withJSONObject:[groups[target] ?? target,title,start,end]),
+                  seen.insert(key).inserted else { return false }
+        }
+        return true
+    }
+
+    static func stageGoal(_ item: Object, in items: inout [Object], replacing: String?) throws {
+        var body = item
+        body["action"] = "submit"
+        guard try JSONSerialization.data(withJSONObject:body).count <= 1024 * 1024 else {
+            throw Problem.invalid
+        }
+        if let replacing {
+            guard let index = items.firstIndex(where: { $0["request_id"] as? String == replacing })
+            else { throw Problem.conflict }
+            items[index] = item
+        } else {
+            items.append(item)
+        }
     }
 
     static func events(_ data: Object) -> Int {
@@ -87,6 +169,15 @@ enum Offline {
         guard let checked = data["validated"] as? Double else { return false }
         return (0..<Double(seconds(data))).contains(now - checked)
     }
+    static func keepsLiveAnswer(_ old: Object?, _ next: Object) -> Bool {
+        guard let old, let stamp = old["evidence_revision"] as? String,
+              !stamp.isEmpty, stamp == next["evidence_revision"] as? String,
+              let grants = old["features"] as? [String],
+              let current = next["features"] as? [String],
+              current.contains("goals"), current.contains("read") else { return false }
+        return Set(grants).isSubset(of: Set(current))
+    }
+
     static func readable(_ data: Object) -> Bool {
         let grants = Set(data["features"] as? [String] ?? [])
         return grants.isSuperset(of:["read","ask","graph","index","resolve"])
@@ -149,6 +240,17 @@ enum Offline {
         }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
         return (exact.sorted() + ranked.map { $0.0 }).joined(separator:"\n\n")
     }
+    static func searchPreview(_ cache: Object, _ query: String, lifetime: Int,
+                              now: Double = Date().timeIntervalSince1970) -> (text: String, expires: Double?) {
+        let empty = "이 기기에 저장된 검색 결과가 없습니다."
+        let until = (cache["validated"] as? Double ?? 0) + Double(min(lifetime,seconds(cache)))
+        guard valid(cache, now: now), now < until else { return (empty,nil) }
+        let docs = Array((cache["byID"] as? [String:Object] ?? [:]).values)
+        let result = search(docs,query)
+        let notice = cache["partial"] as? Bool == true
+            ? "일부 자료를 동기화하지 못해 기기 검색 결과에서 빠질 수 있습니다.\n" : ""
+        return (notice + (result.isEmpty ? empty : result),until)
+    }
 }
 
 extension Session {
@@ -190,5 +292,29 @@ extension Session {
             delivered += 1
         }
         return delivered > 0
+    }
+}
+
+func calendarDetails(_ expected: Object, defaultZone: TimeZone = .current) -> [String] {
+    let change = expected["change"] as? Object ?? expected
+    let action = expected["action"] as? Object
+    guard let event = (change["Create"] as? Object) ?? ((action?["kind"] as? String == "event" && ["create","update"].contains(action?["verb"] as? String ?? "")) ? action : nil) else { return [] }
+    let zone: TimeZone
+    if let identifier = event["zone"] as? String {
+        guard let specified = TimeZone(identifier: identifier) else { return [] }
+        zone = specified
+    } else { zone = defaultZone }
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .medium
+    formatter.timeZone = zone
+    let offset = DateFormatter()
+    offset.locale = Locale(identifier: "en_US_POSIX")
+    offset.timeZone = zone
+    offset.dateFormat = "xxx"
+    return [("start", "시작"), ("end", "종료")].compactMap { key, label in
+        guard let value = event[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        let date = Date(timeIntervalSince1970: value.doubleValue)
+        return "\(label): \(formatter.string(from: date)) (\(zone.identifier), \(offset.string(from: date)))"
     }
 }
