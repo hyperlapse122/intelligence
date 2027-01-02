@@ -45,6 +45,9 @@ skipped or failed in any of the reports. A report without a passed test is an er
   `<test binary>::<test path>`, for example `orbit_rules::merge::tests::same_line_asks`. Cargo does not print the package, so the file name of an
   integration test that a row names must be unique in the repository. Run ignored tests with `--include-ignored`.
 
+The [test vectors](vectors/README.md) have one Rust test for each file, for example `vectors::merge_risky` for
+`merge-risky.json`. `rows` in a case of that file names the rows that the case covers.
+
 The storage contract has its own runner. The `platform` job turns its lines into JUnit XML with the name
 `platform-contract::<postgres or d1>::<case>`. A row names the case once for each database.
 
