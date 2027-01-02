@@ -62,12 +62,15 @@ _LABEL = re.compile(
     + r")\s*$",
     re.IGNORECASE,
 )
+_KOREAN_VERBS = ("이끈다", "이끕니다", "관리한다", "관리합니다")
 _KOREAN = re.compile(
     r"("
     + _NAME
     + r")(?:은|는|이|가)\s+("
     + _NAME
-    + r")(?:을|를)\s+(이끈다|이끕니다|관리한다|관리합니다)"
+    + r")(?:을|를)\s+("
+    + "|".join(_KOREAN_VERBS)
+    + ")"
 )
 
 
@@ -180,6 +183,12 @@ def extract(config, documents):
         for field in ("text", "title"):
             text = doc[field]
             for pattern in (_PIPE, _LABEL, _ENGLISH, _KOREAN):
+                # The unanchored subject pattern can scan every suffix of a
+                # long capitalized token. Most lines contain no matching verb.
+                if pattern is _KOREAN and not any(
+                    verb in text for verb in _KOREAN_VERBS
+                ):
+                    continue
                 for match in pattern.finditer(text):
                     a, b, c = match.groups()
                     if pattern is _LABEL and b.casefold() == "lead":

@@ -6,6 +6,20 @@ import claims
 
 
 class ClaimTests(unittest.TestCase):
+    def test_skip_unrelated_lines_without_losing_korean_verbs(self):
+        doc = {
+            "title": "",
+            "text": "Decision: " + "A" * 1000,
+            "citation": {"id": "doc"},
+        }
+        with patch.object(claims, "_KOREAN") as pattern:
+            self.assertEqual(claims.extract({}, [doc]), [])
+            pattern.finditer.assert_not_called()
+        for verb in ("이끈다", "이끕니다", "관리한다", "관리합니다"):
+            doc["text"] = f"민수는 Atlas를 {verb}"
+            (row,) = claims.extract({}, [doc])
+            self.assertEqual((row["subject"], row["object"]), ("민수", "Atlas"))
+
     def test_local_relationships_and_utf8_offsets(self):
         text = (
             "서론\nAlice | leads | Atlas\nAtlas: owner: Ada\n민수는 아틀라스를 관리한다"
