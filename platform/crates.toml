@@ -1,5 +1,7 @@
 # The crates of this repository that each crate may use.
 [crates]
+platform-contract = ["platform-identity", "platform-store", "platform-store-postgres", "platform-vault"]
+platform-contract-worker = ["platform-contract", "platform-store", "platform-store-d1", "platform-vault"]
 platform-identity = ["platform-store", "platform-vault"]
 platform-store = []
 platform-store-d1 = ["platform-identity", "platform-store"]
