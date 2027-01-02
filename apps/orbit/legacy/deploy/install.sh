@@ -3,7 +3,7 @@ set -eu
 prefix=${1:?Supply a new absolute installation directory}
 case "$prefix" in /*) ;; *) exit 2;; esac
 case "$prefix" in *[!A-Za-z0-9_./-]*) exit 2;; esac
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../../.."
 if [ -z "${LIFE_HOST:-}" ]; then
     cargo build --locked --release -p intelligence-life-host
     LIFE_HOST="${CARGO_TARGET_DIR:-target}/release/life_host"
@@ -14,8 +14,8 @@ dest="$prefix/deploy/sources"
 mkdir -p "$dest/apple" "$prefix/bin" "$prefix/systemd"
 mkdir -p "$dest/workspace"
 install -m 755 "$LIFE_HOST" "$prefix/bin/life_host"
-units="$PWD/deploy/sources"
-cd apps/orbit
+units="$PWD/apps/orbit/legacy/deploy"
+cd apps/orbit/legacy
 install -m 644 workspace/index.html workspace/*.js workspace/style.css "$dest/workspace/"
 for file in *.py *.md requirements.txt; do
     case "$file" in test_*) continue;; esac

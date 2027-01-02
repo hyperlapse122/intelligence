@@ -2,17 +2,17 @@
 
 The repository is being restructured. See the [target architecture and delivery plan](docs/architecture/README.md).
 
-See [project boundaries and builds](docs/orbit-architecture.md), [Workflow Studio](apps/orbit/workspace.md), [Android app](apps/android/README.md), [iOS and macOS apps](apps/apple/README.md), [Apple collection package](packages/IntelligenceApple/README.md) and [.NET](dotnet/README.md).
+See [project boundaries and builds](docs/orbit-architecture.md), [Workflow Studio](apps/orbit/legacy/workspace.md), [Android app](apps/orbit/android/README.md), [iOS and macOS apps](apps/orbit/apple/README.md), [Apple collection package](apps/orbit/apple/IntelligenceApple/README.md) and [.NET](apps/orbit/dotnet/README.md).
 
-For Intelligence Orbit, see [organization sign-in](apps/orbit/organization.md), [configuration checks and recovery](apps/orbit/readiness.md) and [graph storage](apps/orbit/graph_store.md).
+For Intelligence Orbit, see [organization sign-in](apps/orbit/legacy/organization.md), [configuration checks and recovery](apps/orbit/legacy/readiness.md) and [graph storage](apps/orbit/legacy/graph_store.md).
 
-See [knowledge agents](docs/knowledge-agent.md) for scoped questions, preferences, graph evidence and proactive recommendations.
+See [knowledge agents](apps/orbit/legacy/docs/knowledge-agent.md) for scoped questions, preferences, graph evidence and proactive recommendations.
 
-Intelligence is a Rust workspace for a federated knowledge system, personal
+Intelligence is a set of Rust workspaces for a federated knowledge system, personal
 workflows and an agent harness. The portable Rust core runs on native servers and Cloudflare Workers.
 It serializes conversation and tool state with Serde.
 
-See [personal workflows](docs/life.md), [automation](apps/orbit/life.md), [live sources](apps/orbit/README.md) and [federated retrieval](docs/retrieval.md) for the embedded knowledge system.
+See [personal workflows](apps/orbit/legacy/docs/life.md), [automation](apps/orbit/legacy/life.md), [live sources](apps/orbit/legacy/README.md) and [federated retrieval](apps/orbit/legacy/docs/retrieval.md) for the embedded knowledge system.
 
 Before running the Rust integration tests, activate a Python 3.11+ environment
 with the reader dependencies. The live tests invoke its `python3` executable.
@@ -20,7 +20,7 @@ with the reader dependencies. The live tests invoke its `python3` executable.
 ```sh
 python3 -m venv /tmp/intelligence-reader-env
 . /tmp/intelligence-reader-env/bin/activate
-python -m pip install -r apps/orbit/requirements.txt
+python -m pip install -r apps/orbit/legacy/requirements.txt
 ```
 
 ## Project skills
@@ -47,7 +47,7 @@ command. The default scope is your home directory. Codex reads
 `.claude/skills` symlink.
 
 The project includes `intelligence-checks` for local verification,
-`rust-best-practices` for the Rust workspace, `swift-concurrency` for Apple
+`rust-best-practices` for the Rust workspaces, `swift-concurrency` for Apple
 clients and `testing-setup` for Android tests. Orbit uses `python-type-safety`
 and `uv-package-manager`. The .NET wrapper uses `csharp-refactoring`,
 `dotnet-breaking-changes` and `msbuild` for its public API and SDK targets.
@@ -93,41 +93,51 @@ Leave generated installations out of Git.
 
 ## Agent harness
 
-See [worker handoff](docs/migration-review.md) and [SeaORM migrations](crates/intelligence-database/README.md).
-Start with [the Rust crate and private user spaces](crates/intelligence/README.md).
+See [worker handoff](docs/migration-review.md) and [SeaORM migrations](harness/crates/intelligence-database/README.md).
+Start with [the Rust crate and private user spaces](apps/orbit/legacy/crates/intelligence/README.md).
 
-See the [operator guide](docs/runs.md), [Cloudflare configuration](apps/cloud/README.md)
-and [native service](deploy/native/README.md). The [feature matrix](docs/parity.md)
+See the [operator guide](docs/runs.md), [Cloudflare configuration](harness/cloud/README.md)
+and [native service](harness/deploy/README.md). The [feature matrix](docs/parity.md)
 tracks the remaining gaps against the two reference implementations. This is
 an integration build. It has no messaging channels or production deployment.
-See [embedded harness scenarios and evidence](docs/harness/README.md).
+See [embedded harness scenarios and evidence](harness/docs/README.md).
 
 ## Check a change
 
-Install rustup, Node.js 26 and Docker. Run these commands at the repository
-root. Rustup reads the pinned toolchain and components from
-`rust-toolchain.toml` on the first Cargo invocation.
+Install rustup, Node.js 26 and Docker. There are two Cargo workspaces, one at
+the repository root and one in `harness`, each with its own lockfile. Run these
+commands at the repository root, then again in `harness` for a harness change.
+Rustup reads the pinned toolchain and components from `rust-toolchain.toml` on
+the first Cargo invocation.
 
 ```sh
 cargo fmt --all -- --check
-cargo run --locked -p workspace-check
-cargo test --locked -p workspace-check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 ```
 
+Check the manifests of each workspace from the directory that holds it.
+
+```sh
+cargo run --locked -p workspace-check
+cd harness && cargo run --locked --manifest-path ../Cargo.toml -p workspace-check
+```
+
+The Cloudflare Worker is a pnpm project. Its [guide](harness/cloud/README.md)
+covers the build and the local tests. The pnpm version is pinned in `package.json`.
+
 Pull requests and pushes to main run these checks on Ubuntu with both
 default features and all features enabled. Keep `--cap-lints` out of the
-workspace Cargo configuration so it cannot weaken inherited lints. Use
+Cargo configuration of both workspaces so it cannot weaken inherited lints. Use
 `cargo fmt --all` to correct formatting. If a manifest change makes the lockfile
-stale, run `cargo check --workspace`, review the root Cargo.lock diff and commit
+stale, run `cargo check --workspace`, review the Cargo.lock diff and commit
 it with the manifest. Fix any Clippy diagnostic or failing test before pushing.
 
 ## Add a library
 
-Create a directory such as `crates/intelligence-knowledge/src` with a
+Create a directory such as `harness/crates/intelligence-knowledge/src` with a
 `lib.rs` inside it. Put this Cargo.toml next to the src directory.
 
 ```toml
@@ -140,10 +150,10 @@ publish.workspace = true
 workspace = true
 ```
 
-The root glob picks up the new crate. The publish line inherits the root's
-`false` value. The lints section applies the workspace ban on unsafe code.
+The glob in `harness/Cargo.toml` picks up the new crate. The publish line inherits
+the workspace's `false` value. The lints section applies the workspace ban on unsafe code.
 If the policy check names a manifest, check both settings in that file.
-Declare shared dependencies under `[workspace.dependencies]` at the root
+Declare shared dependencies under `[workspace.dependencies]` in that file
 and opt in from each consumer. Run `cargo check --workspace` and the checks
 above before committing.
 
@@ -180,6 +190,6 @@ The operator supports [verified goals](docs/runs.md#verified-goals),
 [budgeted skill review](docs/learning.md#budgeted-review-after-completion)
 and [booking evidence](docs/voice.md#booking-evidence).
 
-See [scoped reasoning](apps/orbit/advanced.md) and [worker installation](deploy/sources/installation.md).
+See [scoped reasoning](apps/orbit/legacy/advanced.md) and [worker installation](apps/orbit/legacy/deploy/installation.md).
 
-[How to run the Intelligence Orbit workspace](apps/orbit/workspace.md)
+[How to run the Intelligence Orbit workspace](apps/orbit/legacy/workspace.md)

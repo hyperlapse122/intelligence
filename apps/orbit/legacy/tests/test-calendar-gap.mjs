@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../apps/orbit/workspace/app.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../workspace/app.js", import.meta.url), "utf8");
 test("calendar forms reject a skipped wall time without changing the field", () => {
   process.env.TZ = "America/New_York";
   let focused = false;

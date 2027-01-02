@@ -1,8 +1,8 @@
 # Composing services with the embedded harness
 
 The baseline is 5428be1. That change introduced isolated inboxes and scheduled repair.
-The [parity inventory](../parity.md) records earlier migration goals.
-The [six consumers](../../crates/intelligence/tests/services.rs) use only public APIs.
+The [parity inventory](../../docs/parity.md) records earlier migration goals.
+The [six consumers](../../apps/orbit/legacy/crates/intelligence/tests/services.rs) use only public APIs.
 They run against deterministic model responses and private fixtures. They measure
 whether a host can express a workflow, not model quality or provider availability.
 
@@ -32,11 +32,11 @@ authorization. P1 removes repeated host logic. P2 checks composition and migrati
 
 The portable core owns model messages, pending calls, step ceilings and status.
 The embedded crate owns per-space turns, history, memory and artifacts.
-The operator owns [authorization and reconciliation](../policy.md).
-[Extension adapters](../extensions.md) expose allowlisted MCP tools and pinned skills.
+The operator owns [authorization and reconciliation](../../docs/policy.md).
+[Extension adapters](../../docs/extensions.md) expose allowlisted MCP tools and pinned skills.
 Route selection and provider fallback belong to the host. The embedded host has
 no automatic model transport, wake daemon, budget reservation or trace exporter.
-[Jobs](../runs.md) and [tracing](../tracing.md) document the separate runtime paths.
+[Jobs](../../docs/runs.md) and [tracing](../../docs/tracing.md) document the separate runtime paths.
 Native PostgreSQL and Worker D1 use their own storage contracts. Changes to
 embedded snapshots do not migrate those stores.
 
@@ -76,7 +76,7 @@ do not support latency, cost or code savings claims.
 | Personalized chat | lines 147–162 | Literal search returns the user's saved locale in the next model input. |
 
 The shared fixture supplies credentials and model outputs. No consumer
-imports private modules. The [API guide](../../crates/intelligence/README.md)
+imports private modules. The [API guide](../../apps/orbit/legacy/crates/intelligence/README.md)
 describes the caller's remaining work. The six examples need no product-specific
 core branches. A native provider, remote storage, UI or delivery service
 would require additional code. No live competitive parity, inference quality,
@@ -84,26 +84,26 @@ provider latency, memory consumption or cost was measured.
 
 ### Failure evidence
 
-- [Memory lifecycle](../../crates/intelligence/tests/memory.rs) covers old
+- [Memory lifecycle](../../apps/orbit/legacy/crates/intelligence/tests/memory.rs) covers old
   snapshots, stale approvals, interleaved edits, retries, separation between
   users and delayed proposals after deletion. [Pickle's retention policy](research/A2.md)
   motivated separate control of new retrieval and history. The reset test
   checks the new prompt and preserves deduplication. Copies in other sessions,
   providers and backups need their own retention policies.
-- [External effects](../../crates/intelligence-core/tests/loop.rs) cover a
+- [External effects](../crates/intelligence-core/tests/loop.rs) cover a
   16,384-byte receipt, structured confirmation, failed commands and the
   step budget. The [duplicate delivery report](research/J2.md) motivated
   replay after lost acknowledgement. The partial failure test retries the
   unfinished read after an issue receipt. The host still needs provider lookup
   or idempotency. A new model proposal can repeat an earlier business action.
-- [Operator tests](../../crates/intelligence-integrations/tests/http.rs)
+- [Operator tests](../crates/intelligence-integrations/tests/http.rs)
   cover revocation between model steps and before dispatch. The embedded
   caller must enforce those grants. The [incident review](research/J.md)
   maps a database freeze to the coding cancellation test and lost continuity
   to restored pending actions. Refusing success after a failed transition
   does not detect false prose in a valid model completion. Advice quality
   and sycophancy require separate model evaluations.
-- [Jobs tests](../../crates/intelligence-jobs/tests) ran with a disposable
+- [Jobs tests](../crates/intelligence-jobs/tests) ran with a disposable
   PostgreSQL 17 cluster on a private Unix socket. They exercised competing
   budget reservations, worker replacement, pause and resume, and lock release
   on process death. Timer discovery after reopening is covered in the

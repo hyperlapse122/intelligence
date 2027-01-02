@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test Rust workers against a disposable, loopback-only database.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 name="jobs-test-$$"
 image="intelligence-jobs:$name"
 network=$(docker network create "$name")
@@ -10,7 +11,7 @@ cleanup() {
     docker image rm "$image" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-docker build -q -f deploy/native/jobs.Dockerfile -t "$image" .
+docker build -q -f deploy/jobs.Dockerfile -t "$image" ..
 docker run -d --name "$name-db" --network "$network" --network-alias db     -e POSTGRES_PASSWORD=fixture -p 127.0.0.1::5432 pgvector/pgvector:0.8.1-pg17 >/dev/null
 deadline=$((SECONDS+45))
 until docker exec "$name-db" pg_isready -h 127.0.0.1 -U postgres >/dev/null; do

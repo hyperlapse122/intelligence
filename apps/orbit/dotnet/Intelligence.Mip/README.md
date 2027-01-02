@@ -92,7 +92,7 @@ source-control query for this SHA-256 Git checkout because the installed
 SourceLink GitHub target expects a 40-character revision.
 
 ```sh
-dotnet build dotnet/Intelligence.Mip/Intelligence.Mip.csproj \
+dotnet build apps/orbit/dotnet/Intelligence.Mip/Intelligence.Mip.csproj \
   --artifacts-path /tmp/mip-build -p:EnableSourceControlManagerQueries=false
 ```
 
@@ -112,9 +112,9 @@ the tokens to the trusted probe through standard input. It does not persist
 a token cache. Install the optional MSAL dependency in a private environment.
 
 ```sh
-python -m pip install -r dotnet/Intelligence.Mip/requirements.txt
-dotnet build dotnet/Intelligence.Mip.Probe/Orbit.Probe.csproj --artifacts-path /tmp/orbit-probe -p:EnableSourceControlManagerQueries=false
-python dotnet/Intelligence.Mip/verify.py "$CLIENT_ID" --probe /tmp/orbit-probe/bin/Orbit.Probe/debug/Orbit.Probe
+python -m pip install -r apps/orbit/dotnet/Intelligence.Mip/requirements.txt
+dotnet build apps/orbit/dotnet/Intelligence.Mip.Probe/Orbit.Probe.csproj --artifacts-path /tmp/orbit-probe -p:EnableSourceControlManagerQueries=false
+python apps/orbit/dotnet/Intelligence.Mip/verify.py "$CLIENT_ID" --probe /tmp/orbit-probe/bin/Orbit.Probe/debug/Orbit.Probe
 ```
 
 Open the printed local address. The probe selects the first compatible

@@ -28,7 +28,7 @@ assert_eq!(answer.evidence[0].quote, "Project Atlas ships Friday.");
 ```
 
 For a team, use `Scope::Team("eng")` and supply the current
-[team and source grants](federation.md). Readers can query and rate results.
+[team and source grants](../../../../docs/federation.md). Readers can query and rate results.
 Only team editors can write shared notes. Personal changes check the
 expected revision, including on deletion. Team deletion is unsupported.
 After forgetting a personal note, its revision advances. Reuse the returned
@@ -43,7 +43,7 @@ The trusted host can still call its underlying APIs directly.
 
 ## Personal automation and team feeds
 
-[Build the private runner](../apps/orbit/life.md) and configure
+[Build the private runner](../life.md) and configure
 `Personal` with the authenticated person's own token and database.
 The runner persists the Rust snapshot in encrypted PostgreSQL. Each
 configured personal feed participates by default. Use `"knowledge": false`
@@ -133,4 +133,4 @@ Never map source text or model output directly to mutation requests.
   are outside this log. It is a bounded operational history, not an
   immutable compliance archive.
 
-See [advanced reasoning and long-term audit](../apps/orbit/advanced.md) for the PostgreSQL coordinator.
+See [advanced reasoning and long-term audit](../advanced.md) for the PostgreSQL coordinator.

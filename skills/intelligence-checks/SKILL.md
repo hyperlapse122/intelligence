@@ -7,11 +7,13 @@ From the repository root, map every changed path to its owner in
 `docs/orbit-architecture.md`. Include both sides of a changed contract.
 
 - For moved files, build files, CI workflows, Markdown links or changes under
-  `deploy/`, run `python3 scripts/check-layout.py`. It reads tracked files, so
-  `git add` new files first.
+  `harness/deploy/` or `apps/orbit/legacy/deploy/`, run
+  `python3 scripts/check-layout.py`. It reads tracked files, so `git add` new
+  files first.
 - For a behavior listed in `apps/orbit/tests/behaviors.tsv`, run
   `python3 scripts/check_ledger.py --base origin/main`.
 - For Rust, read the affected Cargo.toml and run `cargo test --locked -p <package>`.
+  Harness crates are a separate Cargo workspace, so run it in `harness` for them.
   For workspace-wide changes, follow “Check a change” in the root README.md.
   Set up the reader environment described there before running live tests.
 - For Orbit, Workers and native clients, use the local verification column

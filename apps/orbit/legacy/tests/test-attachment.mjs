@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../apps/orbit/workspace/conversation.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../workspace/conversation.js", import.meta.url), "utf8");
 
 test("a blank text attachment needs a description and counts Unicode scalars", async () => {
   const field = () => ({value: "", setCustomValidity(error) { this.error = error; }});

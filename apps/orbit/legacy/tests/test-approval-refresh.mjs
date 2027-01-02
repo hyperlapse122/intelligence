@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../apps/orbit/workspace/app.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../workspace/app.js", import.meta.url), "utf8");
 test("a busy poll does not consume a same-count review replacement", async () => {
   const snapshot = { approvals: 1, approval_revision: "new", permissions: [], revision: null };
   const events = [];

@@ -13,7 +13,7 @@ at the configured interval in seconds. Install [reader dependencies](requirement
 | [Apple Notes](apple_notes.md) | Personal notes on macOS, excluding locked notes and attachments | Polling via Apple Events |
 | Documents | Local Markdown and text files | Polling or a trusted local refresh |
 
-[Microsoft Purview file protection](../../dotnet/Intelligence.Mip/README.md) runs separately on an
+[Microsoft Purview file protection](../dotnet/Intelligence.Mip/README.md) runs separately on an
 authorized user's documents. No reader automatically decrypts or publishes
 a protected file.
 
@@ -42,7 +42,7 @@ must already exist. Use a process supervisor to restart the reader after
 reboots. Stop the process before changing its configuration.
 
 ```sh
-python3 -B apps/orbit/sync.py /srv/brain/private/notes.json /srv/brain/private/notes.feed
+python3 -B apps/orbit/legacy/sync.py /srv/brain/private/notes.json /srv/brain/private/notes.feed
 ```
 
 For HTTP readers, use `token_env` to name an environment variable or
@@ -91,8 +91,8 @@ The feed limit is 256 MiB with at most 100,000 items. Individual providers
 can impose smaller limits. HTTP responses are limited to 8 MiB. Notifications
 wake the reader and do not guarantee instantaneous updates.
 
-See [ranked retrieval](../../docs/retrieval.md) for loading the result in Rust.
-Run `python3 -B -m unittest discover -s apps/orbit` for local reader tests
+See [ranked retrieval](docs/retrieval.md) for loading the result in Rust.
+Run `python3 -B -m unittest discover -s apps/orbit/legacy` for local reader tests
 and `cargo test --locked -p intelligence --test live` for the Python-to-Rust test.
 
 The local suite uses synthetic provider responses and Notes fixtures.

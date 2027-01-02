@@ -50,10 +50,10 @@ The product records the evidence for an answer as an interval of the source, `[s
 
 | Message | The question it answers | Product evidence |
 | --- | --- | --- |
-| 답마다 원문을 확인할 수 있어요. (You can check the source of every answer.) | Can I trust this answer? | [Evidence and limits](knowledge-agent.md#evidence-and-limits) |
-| 근거를 찾지 못하면 답을 보류해요. (It withholds an answer when it finds no evidence.) | Does it make things up? | [Evidence and limits](knowledge-agent.md#evidence-and-limits) |
+| 답마다 원문을 확인할 수 있어요. (You can check the source of every answer.) | Can I trust this answer? | [Evidence and limits](../apps/orbit/legacy/docs/knowledge-agent.md#evidence-and-limits) |
+| 근거를 찾지 못하면 답을 보류해요. (It withholds an answer when it finds no evidence.) | Does it make things up? | [Evidence and limits](../apps/orbit/legacy/docs/knowledge-agent.md#evidence-and-limits) |
 | 외부에 보내는 변경은 승인한 내용 그대로 실행해요. (It runs outbound changes exactly as approved.) | Does the AI act on its own? | [Workflow ownership and approval](orbit-architecture.md#workflow-ownership) |
-| 개인 공간과 팀 공간을 나눠요. (Personal and team spaces are separate.) | Can my team see my notes? | [Scope of the knowledge agent](knowledge-agent.md) |
+| 개인 공간과 팀 공간을 나눠요. (Personal and team spaces are separate.) | Can my team see my notes? | [Scope of the knowledge agent](../apps/orbit/legacy/docs/knowledge-agent.md) |
 
 A message claims only what the product does. Features differ by app, so describe an app only with features confirmed in that app. Do not write “환각 없음” (no hallucinations), “완벽한 보안” (perfect security) or “모든 앱 연결” (connects every app), because nothing supports them. See the [feature comparison](parity.md) for the current scope and the remaining gaps.
 
@@ -407,11 +407,11 @@ The list below is for Intelligence Orbit. It still has the earlier look, so chan
 
 | Target | Now | Change |
 | --- | --- | --- |
-| [Web styles](../apps/orbit/workspace/style.css) | Purple `#5247cb`, Pretendard named | Apply the role tokens and ship the Pretendard and Noto Serif KR files |
-| [Web screen](../apps/orbit/workspace/index.html) | Orbit-shaped symbol, empty favicon | Intelligence Orbit logotype and Orbit favicon |
+| [Web styles](../apps/orbit/legacy/workspace/style.css) | Purple `#5247cb`, Pretendard named | Apply the role tokens and ship the Pretendard and Noto Serif KR files |
+| [Web screen](../apps/orbit/legacy/workspace/index.html) | Orbit-shaped symbol, empty favicon | Intelligence Orbit logotype and Orbit favicon |
 | Orbit's Android and Apple app icons | No brand icon | The `[Or)` icon and its small version |
-| [Android app](../apps/android/src/main/kotlin/io/intelligence/orbit/MainActivity.kt) | Indigo shades | Pen Blue, dark theme colors and the quote typeface. Keep the system font for body text |
-| [Apple app](../apps/apple/Orbit/App.swift) | `.indigo` | Pen Blue, dark theme colors and the quote typeface. Keep the system font for body text |
+| [Android app](../apps/orbit/android/src/main/kotlin/io/intelligence/orbit/MainActivity.kt) | Indigo shades | Pen Blue, dark theme colors and the quote typeface. Keep the system font for body text |
+| [Apple app](../apps/orbit/apple/Orbit/App.swift) | `.indigo` | Pen Blue, dark theme colors and the quote typeface. Keep the system font for body text |
 | Text in the Web, Android and Apple apps | Mixes 해요체 and 합니다체 | Match the writing style in section 6 |
 
 ## Changelog

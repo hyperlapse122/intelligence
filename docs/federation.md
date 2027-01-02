@@ -1,6 +1,6 @@
 # Personal and team knowledge
 
-See [knowledge sources](knowledge-sources.md) for document, GitHub issue and Slack message imports.
+See [knowledge sources](../apps/orbit/legacy/docs/knowledge-sources.md) for document, GitHub issue and Slack message imports.
 
 The embedded Rust library federates reads across notebooks in one process.
 The trusted application owns a private `Host` and a separate `Teams` store.
@@ -29,7 +29,7 @@ contains plaintext notes and editor IDs, never grants. Save the changed store
 atomically before acknowledging a write. Use one writer. A membership change
 takes effect on the next borrow. It cannot retract results already delivered.
 
-The embedded host supports [live readers](../apps/orbit/README.md). Distributed synchronization,
+The embedded host supports [live readers](../apps/orbit/legacy/README.md). Distributed synchronization,
 native service routes and Worker storage need their own authorization and
 persistence tests before rollout.
 
@@ -57,7 +57,7 @@ is 64 hits. An empty selection returns nothing.
 For a private reminder, use
 `host.connect(authorization)?.schedule("life", "call", "Call dentist", due)?`.
 The host must still poll and dispatch due work. Scheduling alone sends no
-notification. See the [host guide](../crates/intelligence/README.md).
+notification. See the [host guide](../apps/orbit/legacy/crates/intelligence/README.md).
 
 Run `cargo test --locked -p intelligence --test federation` to exercise the
 public API with two people, two teams, overlapping keys and a restart.

@@ -6,7 +6,7 @@ propose changes. Reserve approval and rejection for the signed-in person's
 explicit decision. Do not expose those methods to a model or feed reader.
 
 For encrypted persistence, automated extraction, delivery and provider
-writes, use the [personal automation runner](../apps/orbit/life.md).
+writes, use the [personal automation runner](../life.md).
 
 ## Create and review
 
@@ -88,7 +88,7 @@ configured sources to be available.
 
 ## External calendars
 
-[Reload the encrypted feeds](../apps/orbit/README.md) and current grants
+[Reload the encrypted feeds](../README.md) and current grants
 before reading a report. Only authorized personal events appear. Team
 collections are excluded even when the same person can search them.
 The reader uses the times returned by Google Calendar, Microsoft Graph

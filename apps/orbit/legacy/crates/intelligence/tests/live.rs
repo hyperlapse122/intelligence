@@ -31,7 +31,7 @@ sync.refresh(dict(source="notes", owner="team:work", adapter="documents",
             ])
             .env("TEST_FEED_KEY","ab".repeat(32))
             .arg(&feed)
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/orbit"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
             .status()
             .unwrap();
         assert!(status.success());
@@ -220,7 +220,7 @@ with patch.object(sync, "authorized_client", return_value=lambda url: {"items":[
                 .arg(&feed)
                 .args([source, owner, reader])
                 .env("TEST_FEED_KEY", "ab".repeat(32))
-                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/orbit"))
+                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
                 .status()
                 .unwrap();
         assert!(status.success());

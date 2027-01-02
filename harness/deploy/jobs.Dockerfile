@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.101.0-bookworm AS build
 WORKDIR /workspace
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates ./crates
+COPY rust-toolchain.toml harness/Cargo.toml harness/Cargo.lock ./
+COPY harness/crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/workspace/target,sharing=locked \
     cargo build --locked --release -p intelligence-jobs && \

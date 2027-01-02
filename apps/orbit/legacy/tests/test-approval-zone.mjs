@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../apps/orbit/workspace/app.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../workspace/app.js", import.meta.url), "utf8");
 const pending = source.slice(source.indexOf("const fmt ="), source.indexOf("const statusNames =")) +
   source.slice(source.indexOf("function eventSummary("), source.indexOf("function studio("));
 

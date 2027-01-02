@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../apps/orbit/workspace/app.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../workspace/app.js", import.meta.url), "utf8");
 for (const feature of ["read", "goals"]) {
   test("confirm local queue removal before disabling " + feature, async () => {
     const view = { focus() {} }, actions = {}, requests = [];

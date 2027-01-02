@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 test("source previews preserve a manual answer and all other citations", async () => {
-  const code = readFileSync(new URL("../apps/orbit/workspace/app.js", import.meta.url), "utf8");
+  const code = readFileSync(new URL("../workspace/app.js", import.meta.url), "utf8");
   const actions = [], open = new Set();
   const render = runInNewContext(
     code.slice(code.indexOf("function evidence("), code.indexOf("function formIntent(")) + "evidence",

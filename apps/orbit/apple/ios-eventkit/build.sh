@@ -7,6 +7,6 @@ mkdir "$out"
 mkdir "$out/EKProbe.app"
 cp Info.plist "$out/EKProbe.app/"
 xcrun --sdk iphonesimulator swiftc -swift-version 6 -target arm64-apple-ios17.0-simulator \
-  -module-cache-path "$out/cache" Host.swift ../../packages/IntelligenceApple/Sources/IntelligenceApple/*.swift \
+  -module-cache-path "$out/cache" Host.swift ../IntelligenceApple/Sources/IntelligenceApple/*.swift \
   -o "$out/EKProbe.app/EKProbe"
 codesign -s - "$out/EKProbe.app"

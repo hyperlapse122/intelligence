@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 export TEST_NATIVE_BIN="${CARGO_TARGET_DIR:-target}/debug/intelligence-native"
 container=$(docker run --rm -d -e POSTGRES_PASSWORD=fixture -p 127.0.0.1::5432 pgvector/pgvector:0.8.1-pg17)
 trap 'docker stop "$container" >/dev/null' EXIT
@@ -12,6 +13,6 @@ until docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; d
         exit 1
     fi
 done
-TEST_CONTAINER="$container" node --test scripts/native-tests.mjs
+TEST_CONTAINER="$container" node --test tests/native-tests.mjs
 
 test "$(docker exec "$container" psql -U postgres -tAc "SELECT count(*) FROM seaql_migrations")" = 1

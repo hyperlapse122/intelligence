@@ -4,7 +4,7 @@ Product names follow the form `Intelligence <name>`. This app is **Intelligence 
 
 ## Sign-in settings
 
-When you update an existing installation, update the Python dependencies and the Rust host together with the [installation script](../../deploy/sources/installation.md). The following is an example server configuration. Omit the whole entry for a provider you do not use.
+When you update an existing installation, update the Python dependencies and the Rust host together with the [installation script](deploy/installation.md). The following is an example server configuration. Omit the whole entry for a provider you do not use.
 
 ```json
 {

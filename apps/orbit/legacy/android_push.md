@@ -43,7 +43,7 @@ Overlapping ticks or an interrupted write can cause duplicate delivery.
 ## Offline delivery check
 
 With the disposable PostgreSQL and Life host test environment configured,
-run `python -B -m unittest discover -s apps/orbit -p test_refresh_delivery.py`.
+run `python -B -m unittest discover -s apps/orbit/legacy -p test_refresh_delivery.py`.
 The test pairs a client, registers a synthetic token, and sends the HTTP
 request through a loopback receiver. It checks subsequent authenticated
 delta fetches, changes to research and personal records, and suppression

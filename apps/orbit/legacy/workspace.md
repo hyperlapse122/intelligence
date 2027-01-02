@@ -6,7 +6,7 @@ The interface is in Korean. This guide gives each label in Korean with its meani
 
 ## Personal mode
 
-Use one account on a personal computer to manage knowledge search, the relationship graph, the calendar, approvals, goals and permissions. It uses the existing [personal service settings](life.md) and [installation steps](../../deploy/sources/installation.md). Use the same configuration file and environment variables as the service that runs scheduled work.
+Use one account on a personal computer to manage knowledge search, the relationship graph, the calendar, approvals, goals and permissions. It uses the existing [personal service settings](life.md) and [installation steps](deploy/installation.md). Use the same configuration file and environment variables as the service that runs scheduled work.
 
 ## Run
 
@@ -38,7 +38,7 @@ Set a new path that the service user can write to, in a directory used only by t
 - Choose your personal space or one of your teams in the **작업 공간** (workspace) selector. Switching clears the search text and results. Work already submitted to the server may continue.
 - Find documents and check the source in **지식 검색** (knowledge search). **관계 따라 찾기** (follow relationships) explores paths through names extracted from the documents. Select a connected item in the graph to move the center to it. If AI is configured, permitted documents and your question may go to that model.
 - In **내 일정** (my calendar), leave the end time empty to create a to-do. Review added events, completed to-dos and canceled events in **승인 요청** (approval requests). After approval, a separate scheduled worker sends changes to outside services.
-- Register a goal in **에이전트 목표** (agent goals) and select **지금 실행** (run now) to see the result. Select **새로 고침** (refresh) to update the status. Scheduled runs need a [timer](../../deploy/sources/installation.md). Open the saved answer of a completed goal with **결과 보기** (view result).
+- Register a goal in **에이전트 목표** (agent goals) and select **지금 실행** (run now) to see the result. Select **새로 고침** (refresh) to update the status. Scheduled runs need a [timer](deploy/installation.md). Open the saved answer of a completed goal with **결과 보기** (view result).
 - **활동 기록** (activity log) lists 100 entries at a time for the selected scope. An allowed entry means that the action was permitted. Check the service's own delivery record for the actual result.
 
 ## Workflow Studio

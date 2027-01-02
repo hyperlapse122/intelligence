@@ -9,7 +9,7 @@ The trusted application supplies the directory, grants and paths. Load each
 configured feed before each query so an update or withdrawal takes effect.
 A failed load hides the previous contents. Propagate the error to the caller
 if the source is required. Live feeds are excluded from `Sources::snapshot`.
-After restart, reload them from the [reader](../apps/orbit/README.md).
+After restart, reload them from the [reader](../README.md).
 
 ```rust,no_run
 use intelligence::{Access, Error, Host, Scope, Sources, Teams, WordVectors};

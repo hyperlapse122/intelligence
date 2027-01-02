@@ -1,10 +1,10 @@
 # Personal automation
 
-See [knowledge agents](../../docs/knowledge-agent.md) for scoped questions, preferences, graph evidence and proactive recommendations.
+See [knowledge agents](docs/knowledge-agent.md) for scoped questions, preferences, graph evidence and proactive recommendations.
 
 Use one private operator configuration per person. The Python service
 authenticates the bearer token and checks permissions. A private Rust child
-process evaluates the [personal ledger](../../docs/life.md) and verifies
+process evaluates the [personal ledger](docs/life.md) and verifies
 each feed's owner, expiry and item grants. Keep the binary, Python objects,
 keys and configuration under trusted application control. Never accept a
 configuration, executable path or approval call from model output.
@@ -16,7 +16,7 @@ Run from the repository root with Python 3.11 or newer and the IANA time zone da
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r apps/orbit/requirements.txt
+python -m pip install -r apps/orbit/legacy/requirements.txt
 cargo build --locked -p intelligence-life-host --release
 ```
 
@@ -76,7 +76,7 @@ on each invocation. No flag grants provider consent or access to team data.
 
 ## Host integration
 
-Add `apps/orbit` to the trusted application import path. Pass the incoming
+Add `apps/orbit/legacy` to the trusted application import path. Pass the incoming
 authorization from the signed-in person. Do not log responses or request bodies.
 
 ```python
@@ -133,10 +133,10 @@ rule as provider writes. The timer cannot deliver while the host is offline.
 
 Point `TEST_POSTGRES_DSN` at a disposable database with schema creation
 rights and set `LIFE_HOST` to the built binary. Run
-`python -B -m unittest discover -s apps/orbit`. Tests use synthetic
+`python -B -m unittest discover -s apps/orbit/legacy`. Tests use synthetic
 model and provider responses and local PostgreSQL. They send no real messages.
 
-For a Linux user service, the [service](../../deploy/sources/life@.service) and [timer](../../deploy/sources/life@.timer)
+For a Linux user service, the [service](deploy/life@.service) and [timer](deploy/life@.timer)
 templates assume the layout above. Install both under the dedicated account's
 `~/.config/systemd/user/`. For instance `life@ada.timer` reads private
 `/srv/brain/ada/life.env` and `/srv/brain/ada/life.json`. Store variable
@@ -144,4 +144,4 @@ assignments in the environment file with mode 0600. Adapt the paths to the
 deployment. Enable the timer only after checking the owner and destinations.
 A user manager must remain running for unattended delivery.
 
-See [installation](../../deploy/sources/installation.md) and [reasoning and goals](advanced.md).
+See [installation](deploy/installation.md) and [reasoning and goals](advanced.md).

@@ -1,4 +1,4 @@
-> Historical checks before the Rust migration. See [current checks](migration-review.md) for the replacement suite.
+> Historical checks before the Rust migration. Paths are the ones in use up to commit 3623108, before the product directories. See [current checks](migration-review.md) for the replacement suite.
 
 # Verification record
 

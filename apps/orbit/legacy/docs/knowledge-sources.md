@@ -1,6 +1,6 @@
 # Import knowledge into a personal or team space
 
-See [live readers](../apps/orbit/README.md) for scheduled and event-driven collection, and [retrieval](retrieval.md) for hybrid search.
+See [live readers](../README.md) for scheduled and event-driven collection, and [retrieval](retrieval.md) for hybrid search.
 
 The embedded library accepts complete exports. The host reads files or
 obtains authorized responses and passes text to the adapters. No adapter

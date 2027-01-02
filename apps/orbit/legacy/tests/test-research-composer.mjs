@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../apps/orbit/workspace/autonomy.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../workspace/autonomy.js", import.meta.url), "utf8");
 
 test("delayed research creation keeps the next draft open", async () => {
   const editor = { open: true, reset: () => assert.fail("unexpected reset") };

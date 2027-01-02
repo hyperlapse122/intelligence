@@ -37,9 +37,9 @@ runner out of Wasm. The [store](src/d1/mod.rs) binds a tenant on connection.
 It uses composite keys for reads and conditional single-statement writes
 for lease claims and revision changes. It requires no interactive transaction.
 
-Run `npm run db:generate` in apps/cloud. The host tool renders the D1
+Run `pnpm run db:generate` in harness/cloud. The host tool renders the D1
 branch's SeaORM table definitions into an ignored Cloudflare migration file.
-Apply it as described in the [Worker guide](../../apps/cloud/README.md).
+Apply it as described in the [Worker guide](../../cloud/README.md).
 No DDL runs on incoming requests. The baseline uses frozen SeaQuery identifiers
 so model edits cannot rewrite it. Append a new numbered migration for schema
 changes. Generation accepts an identical batch and refuses conflicting files
@@ -50,8 +50,8 @@ separate directory before regenerating.
 
 Run `cargo test --locked -p intelligence-database --all-features --all-targets` for fresh
 initialization, competing writers, rollback, tenant isolation and lease
-fencing. Run the [container checks](../../docs/migration-review.md#local-verification)
-for PostgreSQL. In apps/cloud, run `npm run build` and `npm run test:spaces`
+fencing. Run the [container checks](../../../docs/migration-review.md#local-verification)
+for PostgreSQL. In harness/cloud, run `pnpm run build` and `pnpm run test:spaces`
 to exercise the Wasm proxy through Miniflare.
 
 ## Repository boundaries

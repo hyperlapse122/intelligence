@@ -38,7 +38,7 @@ Each poll reads the whole folder in read-only mode without marking messages read
 }
 ```
 
-For reminders use `"kind": "reminders"` with the selected reminder list identifiers. The Swift files in [IntelligenceApple](../../packages/IntelligenceApple/) are host integration code for iOS 17 or later. An existing app must supply authorization, selection, lifecycle and credentials.
+For reminders use `"kind": "reminders"` with the selected reminder list identifiers. The Swift files in [IntelligenceApple](../apple/IntelligenceApple/) are host integration code for iOS 17 or later. An existing app must supply authorization, selection, lifecycle and credentials.
 
 1. Link the IntelligenceApple package product to the app and import IntelligenceApple. Provide the relevant Info.plist purpose string under `NSCalendarsFullAccessUsageDescription` or `NSRemindersFullAccessUsageDescription`. [EventKit](https://developer.apple.com/documentation/eventkit) requires full access for reading. This exporter performs no EventKit writes.
 2. Obtain authorization from a user action through the host or `authorize()`. Let the person choose specific iCloud calendars or lists from the authorized store. EventKit can also expose other accounts. Pass the same `EKCalendar.calendarIdentifier` values in the reader configuration and in `EventKitSource(kind: .calendar, calendarIDs: ids, file: url)` or its `.reminders` equivalent.

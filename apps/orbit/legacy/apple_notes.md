@@ -30,7 +30,7 @@ Omit `accounts` to include **every account** visible to Notes, including account
 Run this command at the repository root. The directory must already exist and only the owner should have access. Supply the [feed key](README.md) through the environment.
 
 ```sh
-python3 -B apps/orbit/sync.py "$HOME/private/notes.json" "$HOME/private/notes.feed"
+python3 -B apps/orbit/legacy/sync.py "$HOME/private/notes.json" "$HOME/private/notes.feed"
 ```
 
 Allow the process that hosts the reader to automate Notes. If access fails, check Automation under Privacy & Security in System Settings. For automatic refresh after login, supervise the same command in the user's graphical session and verify access under that host. No iCloud password or Full Disk Access is needed.

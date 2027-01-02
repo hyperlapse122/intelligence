@@ -1,3 +1,4 @@
+# Paths in this log are the ones in use when each row was written, up to commit 3623108, before the product directories.
 ts	phase	decision	why	evidence	result
 2027-01-01T12:09:41Z	baseline	Exercise embedded Rust consumers first	Existing hosts own I/O and persistence	5428be1 crates/intelligence/tests/embedded.rs	core tests green
 2027-01-01T12:15:51Z	research	Compare documented behavior with independent reports	Bookings need reconciliation and editable context	research/A.md, research/A2.md, research/J2.md	12 slices and two follow-ups

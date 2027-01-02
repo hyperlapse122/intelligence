@@ -4,13 +4,11 @@ See [knowledge agents](../../docs/knowledge-agent.md) for scoped questions, pref
 
 See [Personal Life Operations](../../docs/life.md) for private calendars, tasks and approvals.
 
-See [personal and team knowledge](../../docs/federation.md) for scoped search and team notes.
+See [personal and team knowledge](../../../../../docs/federation.md) for scoped search and team notes.
 
-Add the path dependency `intelligence = { path = "../intelligence/crates/intelligence" }`
-to an application outside the workspace. The [standalone Rust consumer](../../examples/rust-consumer/src/main.rs)
-shows submission, cancellation, model results, snapshot restore and a follow-up.
-Run it from the repository root with
-`cargo run --locked --manifest-path examples/rust-consumer/Cargo.toml`.
+Add the path dependency `intelligence = { path = "../intelligence/apps/orbit/legacy/crates/intelligence" }`
+to an application outside the workspace. The [embedded tests](tests/embedded.rs)
+show submission, model results and snapshot restore.
 
 ## Trust boundary
 
@@ -56,15 +54,15 @@ empty and migrate only verified records and associated object keys. No
 automated assignment of shared history is performed.
 
 For private Worker calls bind the deployed harness as AGENT in the trusted
-consumer and import [spaceClient](../../apps/cloud/space-client.ts).
+consumer and import [spaceClient](../../../../../harness/cloud/space-client.ts).
 Resolve the authenticated sender to a server-held credential. Never use a
 sender-supplied space ID. The binding offers start, read, drive and cancel.
-Run `npm run build` followed by `npm run test:spaces` in apps/cloud with
+Run `pnpm run build` followed by `pnpm run test:spaces` in harness/cloud with
 Node 26 and the local configuration in its README. This launches two local
 Workers and exercises the compiled Rust module and D1. The fixture's
 simulated channel uses local dummy credentials.
 
-Separate [operator crates](../../docs/runs.md) handle distributed work, budgets, approvals, voice, learning and integrations.
+Separate [operator crates](../../../../../docs/runs.md) handle distributed work, budgets, approvals, voice, learning and integrations.
 The host supplies inference and scheduling. The existing platform adapters
 retain their own persistence and execution loops. No new public HTTP route
 is required for the client.
@@ -112,7 +110,7 @@ IDs, original turn records, artifacts and saved memories remain. Apply
 retention rules separately to the underlying store and backups.
 
 See the [public consumer tests](tests/services.rs) and the
-[design and evidence](../../docs/harness/README.md).
+[design and evidence](../../../../../harness/docs/README.md).
 
 ## Edit saved memory
 

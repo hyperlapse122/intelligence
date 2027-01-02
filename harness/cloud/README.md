@@ -9,15 +9,15 @@ operator-configured HTTPS origins.
 
 ## Local development
 
-Install Node.js, the Rust `wasm32-unknown-unknown` target, and
-`worker-build` 0.10.0. Run the following in `apps/cloud`.
+Install Node.js 26, pnpm, the Rust `wasm32-unknown-unknown` target, and
+`worker-build` 0.10.0. Run the following in `harness/cloud`.
 
 ```sh
-npm ci
+pnpm install --frozen-lockfile
 export INTELLIGENCE_D1_ID=11111111-1111-4111-8111-111111111111
-npm run db:generate
-npx cf d1 migrations apply "$INTELLIGENCE_D1_ID" --local
-npm run dev
+pnpm run db:generate
+pnpm exec cf d1 migrations apply "$INTELLIGENCE_D1_ID" --local
+pnpm run dev
 ```
 
 Put a JSON mapping of tenant IDs to unique, randomly generated bearer tokens in
@@ -34,8 +34,8 @@ Create a D1 database named `intelligence-state`, an R2 bucket named
 Use 768 dimensions with cosine similarity for `text-embedding-3-small`.
 Re-embed prior D1 entries before switching search traffic. Keep vectors from
 different models in separate indexes even when dimensions match. Export
-`INTELLIGENCE_D1_ID` and run `npm run db:generate` from this directory. Apply the generated batch to a fresh D1 database with
-`npx cf d1 migrations apply "$INTELLIGENCE_D1_ID"`.
+`INTELLIGENCE_D1_ID` and run `pnpm run db:generate` from this directory. Apply the generated batch to a fresh D1 database with
+`pnpm exec cf d1 migrations apply "$INTELLIGENCE_D1_ID"`.
 
 Set `CLOUDFLARE_ACCOUNT_ID`, `AI_GATEWAY_ID` and `OPENAI_MODEL` for the Worker
 build. Set `AI_GATEWAY_ID=intelligence` and keep authentication and BYOK-only mode enabled. Configure the OpenAI provider
@@ -45,8 +45,8 @@ origins you authorize. An empty value disables browsing. Browser Run uses the
 Worker binding and applies a same-origin request filter. Memory changes can take
 time to appear in Vectorize search.
 
-Use `npm run build` to package the Worker. To validate the package without
-uploading it, run `npx cf deploy --prebuilt --dry-run` from this directory.
+Use `pnpm run build` to package the Worker. To validate the package without
+uploading it, run `pnpm exec cf deploy --prebuilt --dry-run` from this directory.
 
 ## Run API
 
@@ -103,7 +103,7 @@ consume resources even for distant deadlines. Keep the same tenant ID
 and do not remove its token while a run is active. Avoid registering the
 same work in both operator and Agent queues.
 
-Run `npm run test:spaces` after building the Worker locally. The fixture pre-cancels the run before scheduling.
+Run `pnpm run test:spaces` after building the Worker locally. The fixture pre-cancels the run before scheduling.
 
 ## Trusted Service Binding client
 

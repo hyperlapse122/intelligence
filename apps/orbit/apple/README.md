@@ -14,7 +14,7 @@ When the device learns that goal access has been disabled, it deletes unsent edi
 
 ## Pairing and transport
 
-Open the personal permissions page in [Orbit](../orbit/workspace.md) and issue a code. Enter it in the app within five minutes. A new code invalidates the previous one. Each account supports 20 devices. Use a separate code per device. Revocation stops future server access. It cannot erase local files while a device is offline.
+Open the personal permissions page in [Orbit](../legacy/workspace.md) and issue a code. Enter it in the app within five minutes. A new code invalidates the previous one. Each account supports 20 devices. Use a separate code per device. Revocation stops future server access. It cannot erase local files while a device is offline.
 
 For remote access, send only HTTPS POST /native to the loopback workspace service. Set the upstream Host to 127.0.0.1 and its listening port. Forward Authorization and Content-Length, reject cookies and browser origins, disable caching, rate-limit requests and keep request bodies and headers out of logs. The app rejects redirects. Use the base HTTPS origin in the app.
 
@@ -34,8 +34,8 @@ Add this object under the personal configuration key `apns`. Point the named env
 
 Enable schedule, read and notify. Use production only with matching production credentials and device entitlements. A scheduler tick sends a coalesced refresh hint on changes to drafts, workflows, approvals and the local ledger. Apple receives the device token and a content-available flag. The app retrieves content after authorization. A retired token is removed on HTTP 410. Other failed deliveries remain eligible for the next tick. Foreground refresh and manual refresh work without push.
 
-The [EventKit and shared notes package](../../packages/IntelligenceApple/README.md) runs separately from workspace sync. Before allowing multiple writers on a source, enable [revision mode](../orbit/icloud.md#several-devices-on-one-collection) on every listener. Legacy single-device mode cannot reconcile concurrent edits.
+The [EventKit and shared notes package](IntelligenceApple/README.md) runs separately from workspace sync. Before allowing multiple writers on a source, enable [revision mode](../legacy/icloud.md#several-devices-on-one-collection) on every listener. Legacy single-device mode cannot reconcile concurrent edits.
 
 A rejected goal remains in the queue while later submissions can proceed. In Goals, stop retrying an individual item if it is obsolete. This only removes the local copy. A missing receipt can mean the server already accepted the goal. Check the server list before creating a replacement.
 
-The [offline protocol](../../docs/orbit-architecture.md#offline-sync-and-continuity) describes the independent workspace and search validity windows, scope checks, reset behavior and server paging.
+The [offline protocol](../../../docs/orbit-architecture.md#offline-sync-and-continuity) describes the independent workspace and search validity windows, scope checks, reset behavior and server paging.

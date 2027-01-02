@@ -74,7 +74,11 @@ fn policy_for_new_member() {
     fs::create_dir_all(member.join("src")).unwrap();
     fs::create_dir(root.join(".cargo")).unwrap();
     fs::write(member.join("src/lib.rs"), "").unwrap();
-    fs::write(root.join("Cargo.toml"), include_str!("../../../Cargo.toml")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        include_str!("../../../harness/Cargo.toml"),
+    )
+    .unwrap();
     let package = "[package]\nname='example'\nversion='0.1.0'\nedition.workspace=true\n";
     for (private, lint, flags, expected) in [
         (true, true, "", ""),

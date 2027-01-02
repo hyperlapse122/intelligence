@@ -16,8 +16,11 @@ FILES = {
     "web/index.js": "",
     "web/nested/only.ts": "",
     "actions/setup/action.yml": "",
-    "apps/android/shared/src/a.kt": "",
-    "apps/apple/Shared/a.swift": "",
+    "harness/tests/all.sh": "",
+    "tool/Cargo.toml": "",
+    "pnpm-workspace.yaml": "packages:\n  - harness/cloud\nallowBuilds:\n  x: true\n",
+    "apps/orbit/android/shared/src/a.kt": "",
+    "apps/orbit/apple/Shared/a.swift": "",
     "docs/one guide.md": "",
     "deploy/Dockerfile": (
         "FROM rust AS build\nCOPY Cargo.toml \\\n  crates ./\n"
@@ -35,15 +38,20 @@ FILES = {
         '          "$RUNNER_TEMP/bin/tool" && python3 -m unittest discover -s scripts -p test_one.py\n'
         "      - uses: ./actions/setup\n"
         "      - working-directory: docs\n        run: make\n"
-        "      - working-directory: apps/apple\n        run: bash ./verify.sh\n"
+        "      - working-directory: apps/orbit/apple\n        run: bash ./verify.sh\n"
+        "  b:\n    defaults:\n      run:\n        working-directory: harness\n"
+        "    steps:\n      - run: cargo run --manifest-path ../tool/Cargo.toml\n"
+        "      - run: |\n          bash tests/all.sh\n"
+        "      - working-directory: web\n        run: node index.js\n"
+        "  c:\n    steps:\n      - run: bash scripts/run.sh\n"
     ),
-    "apps/apple/project.yml": (
+    "apps/orbit/apple/project.yml": (
         "targets:\n  App:\n    sources: [Orbit]\n    info:\n      path: Made.plist\n"
         "  Widget:\n    sources:\n      - Widget\n      - path: Shared\n"
     ),
-    "apps/android/settings.gradle.kts": 'include(":shared")\n',
-    "apps/android/build.gradle.kts": 'val x = file("src/main")\nval y = file(name)\n',
-    "apps/cloud/package.json": (
+    "apps/orbit/android/settings.gradle.kts": 'include(":shared")\n',
+    "apps/orbit/android/build.gradle.kts": 'val x = file("src/main")\nval y = file(name)\n',
+    "harness/cloud/package.json": (
         '{"scripts": {"build": "cd ../../crates/app && build --out-dir ../../out",'
         ' "start": "cd ../../web && node ./index.js"}}'
     ),
@@ -96,17 +104,21 @@ class LayoutTests(unittest.TestCase):
             (".github/workflows/ci.yml", "test_one.py", "test_two.py"),
             (
                 ".github/workflows/ci.yml",
-                "directory: apps/apple",
-                "directory: apps/mac",
+                "directory: apps/orbit/apple",
+                "directory: apps/orbit/mac",
             ),
             (".github/workflows/ci.yml", "./verify.sh", "./other.sh"),
-            ("apps/apple/project.yml", "[Orbit]", "[Orbit, Old]"),
-            ("apps/apple/project.yml", "- Widget", "- Widgets"),
-            ("apps/apple/project.yml", "path: Shared", "path: Common"),
-            ("apps/android/settings.gradle.kts", ":shared", ":common"),
-            ("apps/android/build.gradle.kts", "src/main", "src/other"),
-            ("apps/cloud/package.json", "crates/app", "crates/old"),
-            ("apps/cloud/package.json", "index.js", "gone.js"),
+            (".github/workflows/ci.yml", "../tool/", "../gone/"),
+            (".github/workflows/ci.yml", "tests/all.sh", "tests/gone.sh"),
+            (".github/workflows/ci.yml", "directory: harness", "directory: harnes"),
+            ("pnpm-workspace.yaml", "harness/cloud", "harness/clouds"),
+            ("apps/orbit/apple/project.yml", "[Orbit]", "[Orbit, Old]"),
+            ("apps/orbit/apple/project.yml", "- Widget", "- Widgets"),
+            ("apps/orbit/apple/project.yml", "path: Shared", "path: Common"),
+            ("apps/orbit/android/settings.gradle.kts", ":shared", ":common"),
+            ("apps/orbit/android/build.gradle.kts", "src/main", "src/other"),
+            ("harness/cloud/package.json", "crates/app", "crates/old"),
+            ("harness/cloud/package.json", "index.js", "gone.js"),
             ("README.md", "one%20guide.md", "two.md"),
             ("README.md", "[d]: web/index.js", "[d]: web/gone.js"),
             ("README.md", "docs/one%20guide.md", "../outside.md"),
@@ -141,15 +153,16 @@ class LayoutTests(unittest.TestCase):
 
     def test_missing_entry_point_is_reported(self):
         self.stage()
-        (self.root / "apps/apple/verify.sh").unlink()
+        (self.root / "apps/orbit/apple/verify.sh").unlink()
         self.assertIn(
-            "Missing project file apps/apple/verify.sh", self.check(stage=False).stderr
+            "Missing project file apps/orbit/apple/verify.sh",
+            self.check(stage=False).stderr,
         )
 
     def test_application_file_in_deploy_is_refused(self):
-        self.write("deploy/server.py", "")
+        self.write("harness/deploy/server.py", "")
         self.assertIn(
-            "Move application files out of deployment assets: deploy/server.py",
+            "Move application files out of deployment assets: harness/deploy/server.py",
             self.check().stderr,
         )
 

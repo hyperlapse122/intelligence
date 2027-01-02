@@ -22,7 +22,7 @@ attempt can repeat the call and incur another provider charge.
 | `INTELLIGENCE_S3_BUCKET` | Optional pre-existing S3-compatible bucket for artifact contents. PostgreSQL stores the contents by default. |
 | `INTELLIGENCE_BIND` | Listen address. The binary defaults to `127.0.0.1:8080`. The image defaults to `0.0.0.0:8080`. |
 
-Use `docker compose -f deploy/native/compose.yaml up --build` from the repository
+Use `docker compose -f harness/deploy/compose.yaml up --build` from the repository
 root with the tenant and provider variables set. Compose includes a PostgreSQL
 database with local development credentials and a named data volume.
 
@@ -46,7 +46,7 @@ old data.
 Build and publish the image for your cluster architecture.
 
 ```sh
-docker build -f deploy/native/Dockerfile -t intelligence-native:local .
+docker build -f harness/deploy/Dockerfile -t intelligence-native:local .
 ```
 
 Install gVisor on the nodes that run this workload. Use the cluster's existing
@@ -96,13 +96,13 @@ See [model selection](../../docs/runs.md#model-selection-and-checkpoint-compatib
 ## Distributed jobs
 
 Build the operator image from the repository root with
-`docker build -f deploy/native/jobs.Dockerfile -t intelligence-jobs:local .`.
+`docker build -f harness/deploy/jobs.Dockerfile -t intelligence-jobs:local .`.
 The optional [worker Deployment](jobs.yaml) runs two gVisor replicas.
 Use a registry image pinned by digest when preparing a cluster rollout.
 Keep the native API and model credentials in the native service.
 
 Provision a dedicated PostgreSQL database per tenant. The worker role creates
-the `agent_jobs` schema on first use. [SeaORM](../../crates/intelligence-database/README.md) manages table versions. Configure the same
+the `agent_jobs` schema on first use. [SeaORM](../crates/intelligence-database/README.md) manages table versions. Configure the same
 `intelligence-jobs` Secret for every replica and the trusted submitting process.
 
 | Variable | Value |
@@ -132,7 +132,7 @@ retrying the same version. An upstream request already in flight can finish.
 SQLite workspaces remain separate. Follow the [handoff guide](../../docs/migration-review.md) to resume pending jobs on the current schema.
 Separate worker modes cover groups and conversations. Approval credentials
 and other operator workflows remain under the trusted operator's control.
-Run `bash scripts/test-distributed.sh` to exercise lock contention and forced
+Run `bash harness/tests/test-distributed.sh` to exercise lock contention and forced
 container termination on an isolated local network.
 
 ## Conversation timers
