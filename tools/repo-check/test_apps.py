@@ -205,7 +205,9 @@ class SecondAppTests(PlantedTest):
         jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  \S|\Z)", text))
         for free in ("pull_request", "push", "repository", "discover", "ledger"):
             jobs.pop(free, None)
-        self.assertEqual(set(jobs), {"app", "harness", "worker", "native-image"})
+        self.assertEqual(
+            set(jobs), {"app", "harness", "platform", "worker", "native-image"}
+        )
         for name, job in jobs.items():
             with self.subTest(job=name):
                 self.assertRegex(job, r"(?m)^      OWNER: ")
