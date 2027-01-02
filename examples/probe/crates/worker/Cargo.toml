@@ -1,0 +1,21 @@
+[package]
+name = "probe-worker"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+harness-client = { path = "../../../../harness/client" }
+http = "1"
+platform-identity.workspace = true
+platform-store-d1 = { path = "../../../../platform/store-d1" }
+platform-vault.workspace = true
+probe-app = { path = "../app" }
+worker = { version = "=0.10.0", features = ["d1"] }

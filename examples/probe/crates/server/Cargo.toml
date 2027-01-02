@@ -1,0 +1,21 @@
+[package]
+name = "probe-server"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+getrandom = "0.4"
+harness-client = { path = "../../../../harness/client", features = ["reqwest"] }
+platform-identity.workspace = true
+platform-store.workspace = true
+platform-store-postgres = { path = "../../../../platform/store-postgres" }
+platform-vault.workspace = true
+probe-app = { path = "../app" }
+# The roots of the machine, because a company network may have its own.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }

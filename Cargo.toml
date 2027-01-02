@@ -1,6 +1,6 @@
 [workspace]
 # One pattern for every app, because Cargo refuses a pattern without a match.
-members = ["platform/*", "apps/**/crates/*"]
+members = ["platform/*", "apps/**/crates/*", "examples/*/crates/*"]
 exclude = ["harness"]
 resolver = "3"
 

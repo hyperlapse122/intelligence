@@ -138,12 +138,6 @@ class SecondAppTests(PlantedTest):
         self.assertIn("1 passed", result.stdout)
 
     def test_example_builds_without_any_app(self):
-        manifest = self.root / "Cargo.toml"
-        manifest.write_text(
-            manifest.read_text().replace(
-                'crates/*"]', 'crates/*", "examples/*/crates/*"]'
-            )
-        )
         shutil.move(self.root / "apps/second", self.root / "examples/second")
         self.run_in(self.root, "git", "add", "-A")
         folder = self.filter("examples/second")

@@ -1,0 +1,28 @@
+id = "probe"
+# The crates of this repository that each crate may use.
+[crates]
+probe-notes = []
+probe-app = ["harness-client", "platform-identity", "platform-store", "platform-vault", "probe-notes"]
+probe-server = ["harness-client", "platform-identity", "platform-store", "platform-store-postgres", "platform-vault", "probe-app"]
+probe-worker = ["harness-client", "platform-identity", "platform-store-d1", "platform-vault", "probe-app"]
+probe-uniffi = ["probe-notes"]
+probe-wasm = ["probe-notes"]
+probe-bindgen = []
+
+[jobs.rust]
+runs-on = "ubuntu-24.04"
+rust = true
+run = '''
+cargo fmt --all -- --check
+cargo clippy --workspace --exclude 'platform-*' --all-targets --locked -- -D warnings
+cargo test --workspace --exclude 'platform-*' --locked 2>&1 | tee "$RUNNER_TEMP/rust.txt"
+grep -q '^test .* ok$' "$RUNNER_TEMP/rust.txt"
+rustup target add wasm32-unknown-unknown
+cargo clippy --locked --target wasm32-unknown-unknown -p probe-worker -p probe-wasm -- -D warnings
+cargo install --locked wasm-bindgen-cli@0.2.132
+cargo build --locked --target wasm32-unknown-unknown -p probe-wasm
+export WASM_BINDINGS="$RUNNER_TEMP/wasm"
+wasm-bindgen --target nodejs --out-dir "$WASM_BINDINGS" \
+  "${CARGO_TARGET_DIR:-$PWD/target}/wasm32-unknown-unknown/debug/probe_wasm.wasm"
+node --test examples/probe/crates/wasm/tests/round-trip.test.mjs
+'''
