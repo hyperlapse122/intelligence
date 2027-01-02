@@ -223,7 +223,8 @@ fn upstream(provider: Provider) -> Result<Upstream, String> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let environment = required("INTELLIGENCE_ENVIRONMENT")?;
-    let catalog = Catalog::load(&required("MODEL_ROUTES")?)?;
+    let catalog = Catalog::load(&required("MODEL_ROUTES")?)
+        .map_err(|error| format!("MODEL_ROUTES: {error}"))?;
     let embedding_model = env::var("INTELLIGENCE_EMBEDDING_MODEL")
         .ok()
         .filter(|model| !model.is_empty());

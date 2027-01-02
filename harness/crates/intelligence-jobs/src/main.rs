@@ -39,10 +39,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .connect(&url)
         .await?;
     let budget = Budget::new(pool.clone(), daily, ceiling).map_err(|_| "Invalid budget")?;
-    let rates = serde_json::from_str(&env::var("JOB_MODEL_RATES").unwrap_or_else(|_| "{}".into()))?;
+    let rates = serde_json::from_str(&env::var("JOB_MODEL_RATES").unwrap_or_else(|_| "{}".into()))
+        .map_err(|error| format!("Invalid JOB_MODEL_RATES: {error}"))?;
     let budget = budget
         .with_rates(rates)
-        .map_err(|_| "Invalid model rates")?;
+        .map_err(|_| "Invalid JOB_MODEL_RATES: a rate is too high")?;
     let (shutdown, mut stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         #[cfg(unix)]

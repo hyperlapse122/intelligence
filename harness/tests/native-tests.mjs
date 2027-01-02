@@ -418,17 +418,18 @@ test('repeated starts apply each migration once', async () => {
   assert.equal(await applied(), before);
 });
 
-async function conversations(t) {
+function jobSettings() {
   const { app, space, keyId, secret, seal } = identities.alpha;
-  const worker = spawn(process.env.TEST_JOBS_BIN, [], {
-    stdio: 'inherit',
-    env: {
-      JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
-      JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
-      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: seal,
-      JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
-    },
-  });
+  return {
+    JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
+    JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
+    JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: seal,
+    JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
+  };
+}
+
+async function conversations(t) {
+  const worker = spawn(process.env.TEST_JOBS_BIN, [], { stdio: 'inherit', env: jobSettings() });
   const exited = once(worker, 'exit');
   const stop = async () => {
     worker.kill();
@@ -468,6 +469,18 @@ test('a conversation keeps the longest answer and goes on', async t => {
     ('book','one','write a book','book_1',1,'scheduled'), ('book','two','and then','book_2',1,'scheduled')`);
   await until("SELECT string_agg(state || ' ' || octet_length(answer), ',' ORDER BY position) FROM agent_jobs.turns WHERE session='book'",
     'completed 131072,completed 18');
+});
+
+test('wrong model rates stop the job worker with the name of their variable', async () => {
+  for (const rates of ['{"m":[3,15]}', '{"m":{"input":3,"output":15,"cached":1}}', '{"m":{"input":3,"output":2000000000}}']) {
+    const env = { ...jobSettings(), JOB_MODEL_RATES: rates };
+    const child = spawn(process.env.TEST_JOBS_BIN, [], { stdio: ['ignore', 'ignore', 'pipe'], env, timeout: 15000 });
+    const exited = once(child, 'exit');
+    let output = '';
+    for await (const chunk of child.stderr) output += chunk;
+    assert.equal((await exited)[0], 1, rates);
+    assert.match(output, /JOB_MODEL_RATES/);
+  }
 });
 
 for (const provider of ['anthropic','openrouter']) test('text stream of '+provider+' uses revised goal and commits only at its end', async t => {
@@ -636,7 +649,7 @@ test('a start needs routes, the key of each named provider and HTTPS addresses',
     assert.match(await start({ [name + '_API_KEY']: '' }), new RegExp(name + '_API_KEY is required'));
   }
   assert.match(await start({ MODEL_ROUTES: '' }), /MODEL_ROUTES is required/);
-  assert.match(await start({ MODEL_ROUTES: unnamed }), /Invalid model catalog/);
+  assert.match(await start({ MODEL_ROUTES: unnamed }), /MODEL_ROUTES: Invalid model catalog/);
   const anthropic = JSON.stringify(providerRoutes.filter(route => route.alias === 'anthropic'));
   const alone = { MODEL_ROUTES: anthropic, OPENROUTER_API_KEY: '', INTELLIGENCE_EMBEDDING_MODEL: '' };
   assert.match(await start({ ...alone, INTELLIGENCE_EMBEDDING_MODEL: 'test' }), /OPENROUTER_API_KEY is required/);

@@ -287,3 +287,13 @@ test("memory without an embedding model is found by its words", async () => {
   assert.equal(repair.outcome,"ok");
   assert.equal(embeddings(),before);
 });
+
+test("wrong model routes name their variable in the log", async t => {
+  const setting=options.workers[1].config.env.MODEL_ROUTES, {value}=setting;
+  t.after(()=>{setting.value=value;return host.restart();});
+  setting.value="nonsense-5e";
+  await host.restart();
+  assert.equal((await call(alpha,"start",{id:"unrouted",goal:"private"})).status,500);
+  assert.match(host.logs(),/MODEL_ROUTES/);
+  assert.doesNotMatch(host.logs(),/nonsense-5e/);
+});

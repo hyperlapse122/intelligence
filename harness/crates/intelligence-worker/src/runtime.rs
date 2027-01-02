@@ -327,7 +327,11 @@ fn grant_response(access: &Access) -> Result<Response> {
 }
 
 fn catalog(env: &Env) -> Result<Catalog> {
-    Catalog::load(&env.var("MODEL_ROUTES")?.to_string()).map_err(worker::Error::from)
+    let routes = env.var("MODEL_ROUTES").map(|routes| routes.to_string());
+    Catalog::load(&routes.unwrap_or_default()).map_err(|error| {
+        worker::console_error!("MODEL_ROUTES: {error}");
+        error.into()
+    })
 }
 
 async fn create_run(
