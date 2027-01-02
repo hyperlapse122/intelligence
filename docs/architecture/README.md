@@ -72,6 +72,7 @@ platform/
   store/ store-postgres/ store-d1/   guarded reads and atomic commits
   identity/                    sign-in, sessions, devices, scope checks
   vault/                       encryption, lookup tags, key versions
+  contract/ contract-worker/   the storage contract and its host in workerd, for tests only
 harness/
   crates/                      intelligence-{core,database,native,worker,jobs,operator,...}
   protocol/ client/            wire types and request signing; the only way in for apps
@@ -106,10 +107,10 @@ There are two Cargo workspaces: `harness/` with its own lockfile, and the root f
 `tools`. The root excludes `harness`. Otherwise Cargo pulls the harness client into the root workspace and the build
 fails. A harness image therefore never needs app source.
 
-An app may use itself, `platform/*`, `harness/client` and `assets/`. The harness may use itself. The build files in the
-repository root belong to nobody: everyone may use the Rust toolchain file and the pnpm files, and apps also `Cargo.toml`
-and `Cargo.lock`. Everything else fails. Each example counts as an app. The owner follows from the real path of a file,
-and no manifest can override it.
+An app may use itself, `platform/*`, `harness/client` and `assets/`. The harness and the platform may each use only
+themselves. The build files in the repository root belong to nobody: everyone may use the Rust toolchain file and the
+pnpm files, and apps also `Cargo.toml` and `Cargo.lock`. Everything else fails. Each example counts as an app. The owner
+follows from the real path of a file, and no manifest can override it.
 
 | Language | What the check reads |
 | --- | --- |
@@ -125,11 +126,12 @@ The crates that each crate may use are listed under `[crates]`, for an app in it
 `harness/crates.toml` and `platform/crates.toml`. Until PR 34 there is one exception: the crate `intelligence` in
 `apps/orbit/legacy` may use `intelligence-core`.
 
-A static check can miss a path, such as one that a Rust macro puts together. So every CI job that builds an app or the
-harness first replaces its checkout, `.git` included, with a copy of what that owner may use. `python3 tools/repo-check
-filter <owner> <folder>` makes the copy, and only the workflow deletes the checkout. For an app, the member list and the
-lockfile of the root workspace are reduced to the copy offline, and the job stops if that adds or changes a version.
-Every language has one planted violation per direction, and CI fails if the checker accepts any of them.
+A static check can miss a path, such as one that a Rust macro puts together. So every CI job that builds an app, the
+platform or the harness first replaces its checkout, `.git` included, with a copy of what that owner may use. `python3
+tools/repo-check filter <owner> <folder>` makes the copy, and only the workflow deletes the checkout. For an app and the
+platform, the member list and the lockfile of the root workspace are reduced to the copy offline, and the job stops if
+that adds or changes a version. Every language has one planted violation per direction, and CI fails if the checker
+accepts any of them.
 
 Each app lists its CI jobs in `app.toml`. CI finds these files by path and runs every job in such a copy. A command
 there cannot use `scripts/`, `tools/` or another app, also not through `$GITHUB_WORKSPACE`. It may run a file that the
@@ -151,6 +153,7 @@ inherit `unsafe_code = "forbid"`. The prototypes of the store, the bindings and 
 | `platform-store` | P | tables, selects, guards, plans, SQL for both databases | |
 | `platform-identity` | P | token checks, sessions, devices, `Access`, and the `Store` trait with its `Sealed` commit | store, vault |
 | `platform-store-postgres`, `-d1` | N, W | database adapters | store, identity |
+| `platform-contract`, `-contract-worker` | N, W | test only: one storage contract for both databases, and its host in workerd | store, identity, vault, one store adapter |
 | `harness-protocol` | P | wire types, claims | |
 | `harness-client` | P | signed requests over an HTTP port | protocol |
 | `intelligence-*` | as today | harness service | each other as today, protocol |
