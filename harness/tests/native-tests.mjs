@@ -576,6 +576,35 @@ test('a run that ends while another host removes expired runs keeps its ID used'
   for (const id of ['over', 'ending']) await request(id, { goal: 'first', expected: 410 });
 });
 
+test('compose passes every variable that the guide lists', async () => {
+  const guide = readFileSync('deploy/README.md', 'utf8').match(/## Configuration\n([^]*?)\n## /)[1];
+  const listed = guide.split('\n').filter(line => line.startsWith('| `'))
+    .flatMap(line => line.split('|')[1].match(/[A-Z][A-Z0-9_]+/g));
+  assert.ok(listed.length > 10);
+  const set = Object.fromEntries(listed.map(name => [name, 'set-' + name]));
+  const service = async env => {
+    const child = spawn('docker', ['compose', '-f', 'deploy/compose.yaml', 'config', '--format', 'json'], {
+      stdio: ['ignore', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+    });
+    let output = '';
+    for await (const chunk of child.stdout) output += chunk;
+    return JSON.parse(output).services.native;
+  };
+  const given = (await service(set)).environment;
+  // Compose owns the database and the address inside of the container.
+  const own = ['DATABASE_URL', 'INTELLIGENCE_BIND'];
+  assert.deepEqual(listed.filter(name => !own.includes(name) && given[name] !== set[name]), []);
+  // The service refuses some empty values, so what is not set must stay away.
+  const bare = (await service({ INTELLIGENCE_ENVIRONMENT: 'x', MODEL_ROUTES: 'x' })).environment;
+  assert.deepEqual(Object.entries(bare).filter(([, value]) => value === ''), []);
+  // Kubernetes passes a whole Secret, and nothing may shadow an entry of it.
+  for (const [file, secret] of [['workload', 'intelligence-native'], ['jobs', 'intelligence-jobs'], ['conversations', 'intelligence-conversations']]) {
+    const manifest = readFileSync('deploy/' + file + '.yaml', 'utf8');
+    assert.match(manifest, new RegExp('envFrom:\\n +- secretRef:\\n +name: ' + secret + '\\n'));
+    assert.doesNotMatch(manifest, /name: (ANTHROPIC|OPENROUTER|MODEL|DATABASE|INTELLIGENCE)_/);
+  }
+});
+
 test('a start needs routes, the key of each named provider and HTTPS addresses', async () => {
   const start = async change => {
     // Nothing may reach the database, so an accepted start would fail there with another message.

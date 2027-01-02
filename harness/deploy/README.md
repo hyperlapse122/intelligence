@@ -19,11 +19,12 @@ minutes.
 | `MODEL_ROUTES` | [Model routes](../../docs/runs.md#model-selection-and-checkpoint-compatibility) as JSON. Each target names its provider. |
 | `ANTHROPIC_API_KEY` | Required when a route names `anthropic`. |
 | `OPENROUTER_API_KEY` | Required when a route names `openrouter` or an embedding model is set. |
-| `INTELLIGENCE_EMBEDDING_MODEL` | Optional OpenRouter embedding model. Memory search then ranks by meaning the entries written with this model. Other entries, or all of them without a model, are searched by words. |
+| `INTELLIGENCE_EMBEDDING_MODEL` | Optional OpenRouter embedding model. Memory search then ranks entries by meaning. An entry without a vector of this model and its width is [found by its words](../../docs/runs.md#memory-search). |
 | `ANTHROPIC_BASE_URL`, `OPENROUTER_BASE_URL` | Optional HTTPS address in front of a provider. The defaults are `https://api.anthropic.com` and `https://openrouter.ai/api/v1`. |
 | `INTELLIGENCE_SEARCH_URL` | Optional trusted JSON search endpoint. The service sends a GET with the query in the `q` parameter. |
 | `INTELLIGENCE_BROWSE_HOSTS` | Optional comma-separated hostnames. Browsing permits exact HTTPS hosts on port 443 that resolve to public addresses. |
 | `INTELLIGENCE_S3_BUCKET` | Optional pre-existing S3-compatible bucket for artifact contents. PostgreSQL stores the contents by default. |
+| `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT`, `AWS_ALLOW_HTTP` | Access to the [artifact bucket](#s3-compatible-artifacts). |
 | `INTELLIGENCE_BIND` | Listen address. The binary defaults to `127.0.0.1:8080`. The image defaults to `0.0.0.0:8080`. |
 
 The service calls the providers itself and trusts the certificate authorities of
@@ -63,8 +64,8 @@ RuntimeClass or register `runtimeclass.yaml` if its container runtime exposes
 the `runsc` handler. Set `runtimeClassName` in `workload.yaml` to the registered
 class. For a mixed-runtime cluster, configure RuntimeClass node selection.
 
-Create the namespace-local Secret `intelligence-native` with the required
-environment entries listed above. Set the deployment image to the reference
+Create the namespace-local Secret `intelligence-native` with the environment
+entries listed above that you use. The Deployment passes all of them on. Set the deployment image to the reference
 published to your registry, preferably by digest. Configure your TLS
 termination before opening the service to clients. The Service is internal
 to the cluster.
@@ -94,8 +95,8 @@ cancel or delete. A step raises the version twice, when it starts and when it en
 duplicate create, or unavailable transition yields 409.
 
 Memory and artifacts share keys across runs within their space. A put replaces
-the current value for its key. Semantic memory search returns up to five rows
-by cosine distance. Browse and search return bounded responses to the model.
+the current value for its key. [Memory search](../../docs/runs.md#memory-search) returns
+entries by meaning and by words. Browse and search return bounded responses to the model.
 
 Use the [run guide](../../docs/runs.md) to drive work, reject proposals,
 and reconcile external receipts. Only a trusted app server should hold a signing
@@ -127,7 +128,7 @@ the `agent_jobs` schema on first use. [SeaORM](../crates/intelligence-database/R
 | JOB_SEAL | [Secret for the run keys](../protocol/README.md#run-key), the same for every worker on this database |
 | JOB_DAILY_MICROS | Shared daily allowance in positive integer micro-units |
 | JOB_CALL_MICROS | Per-call reservation in the same units. The default worker conservatively retains this charge when rates are absent. |
-| JOB_MODEL_RATES | Optional JSON map from model to prompt and completion rates, for example `{"model":[10,20]}` |
+| JOB_MODEL_RATES | Optional JSON map from the model name in the `usage` of a run to its rates, for example `{"model":{"input":3000000,"output":15000000,"cache_read":300000,"cache_write":3750000}}`. A rate is the price of a million tokens in micro-units. Without `cache_read` such tokens cost the input rate. A call that wrote to a cache keeps its whole reservation until `cache_write` is set. |
 | JOB_ROUTE | Optional permitted model alias, default `default` |
 | JOB_CONCURRENCY | Concurrent groups per replica, 1 through 4, default 2 |
 

@@ -9,10 +9,21 @@ services:
       DATABASE_URL: postgres://intelligence:intelligence-local@db:5432/intelligence
       INTELLIGENCE_ENVIRONMENT: ${INTELLIGENCE_ENVIRONMENT:?Set the name of this deployment}
       MODEL_ROUTES: ${MODEL_ROUTES:?Set the model routes}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      INTELLIGENCE_EMBEDDING_MODEL: ${INTELLIGENCE_EMBEDDING_MODEL:-}
-      INTELLIGENCE_BROWSE_HOSTS: ${INTELLIGENCE_BROWSE_HOSTS:-}
+      # Passed on only when set, because the service refuses an empty address or bucket.
+      ANTHROPIC_API_KEY:
+      ANTHROPIC_BASE_URL:
+      OPENROUTER_API_KEY:
+      OPENROUTER_BASE_URL:
+      INTELLIGENCE_EMBEDDING_MODEL:
+      INTELLIGENCE_SEARCH_URL:
+      INTELLIGENCE_BROWSE_HOSTS:
+      INTELLIGENCE_S3_BUCKET:
+      AWS_REGION:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      AWS_ENDPOINT:
+      AWS_ALLOW_HTTP:
     ports:
       - 127.0.0.1:8080:8080
     depends_on:
