@@ -368,6 +368,7 @@ def dispatch(server, authorization, body):
     elif action == "save_draft":
         return _save(app, team, body, key, token)
     elif action in (
+        "autonomy",
         "chat",
         "chat_history",
         "capture",

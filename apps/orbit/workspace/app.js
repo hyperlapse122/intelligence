@@ -13,6 +13,7 @@ const esc = (s) =>
       ],
   );
 const icons = {
+  autonomy: "M12 2v4M4 6h16v14H4zM8 11h1M15 11h1M8 16h8",
   conversation: "M3 3h18v13H9l-6 5zM7 8h10M7 12h6",
   admin: "M3 21h18M5 21V4h10v17M15 10h4v11M8 8h4m-4 4h4m-4 4h4",
   search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
@@ -29,6 +30,7 @@ const icons = {
 const icon = (k) =>
   `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
 const pages = {
+  autonomy: "자율 연구",
   conversation: "대화와 자료 추가",
   search: "지식 검색",
   graph: "관계 그래프",
@@ -206,7 +208,7 @@ async function go(key, message = "") {
     timer = setTimeout(() => watch(epoch), 1500);
     main.innerHTML = `<h1>${pages[key]}</h1><div id="view"></div>`;
     main.focus({ preventScroll: true });
-    await { search, conversation, graph, life, goals, pending, policy, audit, admin }[key]();
+    await { search, autonomy, conversation, graph, life, goals, pending, policy, audit, admin }[key]();
     announce(message);
   });
 }

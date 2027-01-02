@@ -99,6 +99,9 @@ def tick(app, local):
         import goals
 
         attempt("goals", lambda: goals.tick(app))
+        import autonomy
+
+        attempt("autonomy", lambda: autonomy.tick(app))
     if "external" in app.enabled:
         for operation in ready:
             attempt("write:" + operation, lambda op=operation: app.dispatch(op))
