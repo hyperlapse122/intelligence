@@ -46,6 +46,17 @@ clients and `testing-setup` for Android tests. Orbit uses `python-type-safety`
 and `uv-package-manager`. The .NET wrapper uses `csharp-refactoring`,
 `dotnet-breaking-changes` and `msbuild` for its public API and SDK targets.
 
+For interface work, start with `visual-design-foundations` for typography,
+spacing and color, `design-system-patterns` for tokens and themes,
+`accessibility-compliance` for accessible interactions and `improve-animations`
+for motion reviews. Use `mobile-ios-design` and `swiftui-ui-patterns` for
+SwiftUI, and `mobile-android-design` for Jetpack Compose and Material 3.
+
+The planned desktop and web clients have guidance for Tauri v2 development,
+IPC, windows and plugin permissions. The React skills cover TanStack Router,
+Query integration with Router, Start, Table v9 state and DB. These entries
+install guidance only. They do not add application dependencies.
+
 The `cloudflare/skills` entry uses `name = "*"` to install every skill at
 the pinned commit. Review additions and removals before changing its `ref`.
 

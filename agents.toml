@@ -55,3 +55,105 @@ name = "dotnet-breaking-changes"
 source = "dotnet/skills"
 path = "plugins/dotnet/skills/dotnet-breaking-changes"
 ref = "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412"
+
+[[skills]]
+name = "visual-design-foundations"
+source = "wshobson/agents"
+path = "plugins/ui-design/skills/visual-design-foundations"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "design-system-patterns"
+source = "wshobson/agents"
+path = "plugins/ui-design/skills/design-system-patterns"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "accessibility-compliance"
+source = "wshobson/agents"
+path = "plugins/ui-design/skills/accessibility-compliance"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "mobile-ios-design"
+source = "wshobson/agents"
+path = "plugins/ui-design/skills/mobile-ios-design"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "mobile-android-design"
+source = "wshobson/agents"
+path = "plugins/ui-design/skills/mobile-android-design"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "swiftui-ui-patterns"
+source = "dimillian/Skills"
+path = "swiftui-ui-patterns"
+ref = "05ba982bfeb0d77d3c97d4542b0ee15034d05f84"
+
+[[skills]]
+name = "improve-animations"
+source = "emilkowalski/skills"
+path = "skills/improve-animations"
+ref = "f5ea3bc7340940483154e298c5c30905bad43b94"
+
+[[skills]]
+name = "tauri-app-develop"
+source = "pinkpixel-dev/tauri-skills"
+path = "skills/tauri-app-develop"
+ref = "99697aa3006bec7d65bb2a8f8be0d294407186da"
+
+[[skills]]
+name = "tauri-ipc"
+source = "pinkpixel-dev/tauri-skills"
+path = "skills/tauri-ipc"
+ref = "99697aa3006bec7d65bb2a8f8be0d294407186da"
+
+[[skills]]
+name = "tauri-window"
+source = "pinkpixel-dev/tauri-skills"
+path = "skills/tauri-window"
+ref = "99697aa3006bec7d65bb2a8f8be0d294407186da"
+
+[[skills]]
+name = "tauri-app-plugin-permissions"
+source = "pinkpixel-dev/tauri-skills"
+path = "skills/tauri-app-plugin-permissions"
+ref = "99697aa3006bec7d65bb2a8f8be0d294407186da"
+
+[[skills]]
+name = "router-core"
+source = "TanStack/router"
+path = "packages/router-core/skills/router-core"
+ref = "7d0c668aa25625fa5e4a7c66cbe9e941bc9c624e"
+
+[[skills]]
+name = "react-router"
+source = "TanStack/router"
+path = "packages/react-router/skills/react-router"
+ref = "7d0c668aa25625fa5e4a7c66cbe9e941bc9c624e"
+
+[[skills]]
+name = "router-query"
+source = "TanStack/router"
+path = "packages/react-router/skills/compositions/router-query"
+ref = "7d0c668aa25625fa5e4a7c66cbe9e941bc9c624e"
+
+[[skills]]
+name = "react-start"
+source = "TanStack/router"
+path = "packages/react-start/skills/react-start"
+ref = "7d0c668aa25625fa5e4a7c66cbe9e941bc9c624e"
+
+[[skills]]
+name = "table-state"
+source = "TanStack/table"
+path = "packages/react-table/skills/table-state"
+ref = "fd32d8eaf8140fc2c1eba45fa923d50c171a0cf4"
+
+[[skills]]
+name = "react-db"
+source = "TanStack/db"
+path = "packages/react-db/skills/react-db"
+ref = "a422810215c72d841ae3bca0eb7d289879597d6a"
