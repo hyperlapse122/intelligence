@@ -260,21 +260,15 @@ def submit(
             raise ValueError("External write is too large")
         write = json.loads(raw)
     policy = limits.get(app.config)
-    if (
-        write is not None
-        and write["action"].get("kind") == "event"
-        and not policy["events"]
-    ):
-        raise ValueError("Calendar events are disabled for this account")
     minimum = 2 if change is not None or write is not None else 1
     if writes is not None:
         app.guard("goals", team)
-        writes = _events(app, writes, min(policy["events"], policy["budget"] - 1))
+        writes = _events(app, writes, limits.MAX_EVENTS)
         minimum = 1 + len(writes)
     default_budget = budget is _DEFAULT_BUDGET
     if default_budget:
         budget = min(policy["budget"], max(6, minimum + 2))
-    if type(budget) is not int or not minimum <= budget <= policy["budget"]:
+    if type(budget) is not int:
         raise ValueError("Invalid goal budget")
     if expires is not None and (
         type(expires) is not int or not 0 < expires <= 253402300799
@@ -294,9 +288,9 @@ def submit(
             or steps[0] != "reason"
             or any(type(step) is not str or step not in _FIELDS for step in steps)
             or len(set(steps)) != len(steps)
-            or len(steps) + minimum - 1 > budget
         ):
             raise ValueError("Invalid workflow steps")
+        required_budget = len(steps) + minimum - 1
         steps = list(steps)
         if minimum > 1:
             steps.append("propose")
@@ -321,6 +315,20 @@ def submit(
                 raise ValueError("Goal ID already has different inputs")
             _refresh(goal, now)
         else:
+            # Existing receipts already matched the accepted intent. Apply
+            # today's admission limits only when creating a new goal.
+            if (
+                write is not None
+                and write["action"].get("kind") == "event"
+                and not policy["events"]
+            ):
+                raise ValueError("Calendar events are disabled for this account")
+            if writes is not None and len(writes) > policy["events"]:
+                raise ValueError("Invalid calendar batch size")
+            if not minimum <= budget <= policy["budget"]:
+                raise ValueError("Invalid goal budget")
+            if steps is not None and required_budget > budget:
+                raise ValueError("Invalid workflow steps")
             deadline = expires if expires is not None else int(now) + _DEFAULT_LIFETIME
             if deadline <= now:
                 raise ValueError("Goal expiry must be in the future")

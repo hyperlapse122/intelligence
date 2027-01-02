@@ -210,6 +210,13 @@ class DeviceTests(unittest.TestCase):
         }
         queued = self.post(phone, "submit", **request)
         self.assertEqual(queued, self.post(mac, "submit", **request))
+        with patch.dict(self.app.config, limits={"events": 0, "budget": 1}):
+            self.assertEqual(queued, self.post(phone, "submit", **request))
+            self.post(
+                mac, "submit", status=400, **(request | {"request_id": uuid4().hex})
+            )
+            self.post(mac, "submit", status=409, **(request | {"title": "different"}))
+            self.assertEqual(len(self.local("goals")["items"]), 1)
         self.assertNotIn("results", goals.tick(self.app)[0])
         sync = self.post(mac, "sync")
         self.assertTrue(sync["goals"][0]["has_result"])

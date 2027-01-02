@@ -1,8 +1,10 @@
 """Bound work and cached data using an operator-controlled account profile."""
 
+MAX_EVENTS = 256
+
 _RANGES = {
     # Minimum, default, maximum
-    "events": (0, 21, 256),
+    "events": (0, 21, MAX_EVENTS),
     "budget": (1, 24, 512),
     "result_count": (0, 16, 100),
     "result_bytes": (1, 512 * 1024, 2 * 1024 * 1024),
