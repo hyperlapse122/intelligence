@@ -1,5 +1,8 @@
 # Intelligence Orbit project boundaries
 
+This page describes the repository as it is. The [target architecture](architecture/README.md) describes where it goes
+and which pull requests bring it.
+
 | Owner | Responsibilities | Local verification |
 | --- | --- | --- |
 | [Orbit](../apps/orbit/README.md) | Python application, browser assets, identity, workflows, sources and encrypted projections | `uv sync --locked --project apps/orbit` then `uv run --locked --project apps/orbit python -B -m unittest discover -s apps/orbit` |

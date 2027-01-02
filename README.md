@@ -1,5 +1,7 @@
 # Intelligence
 
+The repository is being restructured. See the [target architecture and delivery plan](docs/architecture/README.md).
+
 See [project boundaries and builds](docs/orbit-architecture.md), [Workflow Studio](apps/orbit/workspace.md), [Android app](apps/android/README.md), [iOS and macOS apps](apps/apple/README.md), [Apple collection package](packages/IntelligenceApple/README.md) and [.NET](dotnet/README.md).
 
 For Intelligence Orbit, see [organization sign-in](apps/orbit/organization.md), [configuration checks and recovery](apps/orbit/readiness.md) and [graph storage](apps/orbit/graph_store.md).
