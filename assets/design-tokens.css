@@ -22,6 +22,16 @@
   /* Verbatim source quotes, on every platform. */
   --font-quote: "Noto Serif KR", "Noto Serif CJK KR", AppleMyungjo, serif;
   --font-mono: ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace;
+
+  /* Web, Windows and Linux. Apple and Android use platform metrics. */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+  --space-within: 8px;
+  --space-controls: 12px;
+  --space-card: 24px;
+  --space-group: 32px;
+  --size-control: 40px;
 }
 
 @media (prefers-color-scheme: dark) {
