@@ -74,4 +74,12 @@ Account [limits](../apps/orbit/goals.md) can shorten offline validity to zero. C
 
 ### Design decision
 
-Arena considered a shared dispatcher (A), a distinct corpus cursor (B), host-backed incremental extensions (C), and a policy envelope (D). B preserved old clients and isolated corpus rollback from agenda updates. We kept A's dispatcher, C's Rust projection and D's policy fields. Swarm assigned separate files to each platform and domain. All panel models were from the same vendor, so no independent vendor vote was available.
+Arena compared device manifests (A), a shared embedding contract (B), extensions to the existing authenticated coordinator (C) and scoped, cited views (D). We selected C and incorporated A’s cursor resets, B’s vector format and D’s cited results. Swarm assigned separate files to each platform and domain. All panel models were from the same vendor, so no independent vendor vote was available.
+
+## Phase 2. Conversation and capture
+
+Web, Apple and Android call the same workspace actions through their existing sessions. A device credential is checked again after dispatch. Team membership comes from the current directory. Only personal administrators can edit membership, using the directory revision displayed when they opened the form.
+
+Each scope retains the last 20 turns in encrypted account state. Answers from an older corpus generation disappear from history. The default answer comes from the knowledge host. Setting `ai.chat` to true sends the question and up to three 512-character excerpts to the configured model when AI is allowed. The local answer remains available on provider failure. Linked search matches are related documents and may differ from the host’s answer evidence.
+
+Capture accepts personal attachments up to 640 KiB. Use UTF-8 text or describe an image, audio recording or binary file. Only the description, filename and initial text enter search. The original can be retrieved with `capture_get` by ID subject to memory and read access. Keep the request ID unchanged on retry. The [Android notification channel](../apps/orbit/android_push.md) signals a refresh without including document contents.

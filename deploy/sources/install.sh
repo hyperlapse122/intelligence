@@ -16,7 +16,7 @@ mkdir -p "$dest/workspace"
 install -m 755 "$LIFE_HOST" "$prefix/bin/life_host"
 units="$PWD/deploy/sources"
 cd apps/orbit
-install -m 644 workspace/index.html workspace/app.js workspace/style.css "$dest/workspace/"
+install -m 644 workspace/index.html workspace/*.js workspace/style.css "$dest/workspace/"
 for file in *.py *.md requirements.txt; do
     case "$file" in test_*) continue;; esac
     install -m 644 "$file" "$dest/"

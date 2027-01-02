@@ -87,6 +87,10 @@ def dispatch(app, body):
         }
     if action == "policy":
         return workspace_policy.update(app, team, body)
+    if action in ["chat", "chat_history", "capture", "capture_get"]:
+        import dialogue
+
+        return dialogue.dispatch(app, team, body)
     if action == "hybrid":
         return continuity.search(app, team, body["query"])
     if action == "search":

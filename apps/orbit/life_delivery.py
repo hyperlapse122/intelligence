@@ -10,8 +10,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import life_store
 import psycopg
+
+import life_store
 from life import Personal, digest
 
 FAILURES = (
@@ -160,6 +161,10 @@ def tick(app, local):
                         )
 
             attempt("due", reminders)
+    if app.config.get("fcm") and {"notify", "read"} <= app.enabled:
+        import android_push
+
+        attempt("fcm", lambda: android_push.flush(app))
     if app.config.get("apns") and {"notify", "read"} <= app.enabled:
         import native_push
 
