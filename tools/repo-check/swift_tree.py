@@ -51,6 +51,8 @@ targets:
     postBuildScripts:
       - script: cp $SRCROOT/../../../harness/crates/core/kit/Package.swift .
         name: Copy
+      - script: DATA="$SRCROOT/../../two/data.txt"; cat "$DATA"
+        name: Variable
 """,
         )
 
@@ -66,6 +68,7 @@ targets:
             (f"{TWO}/kit", "Xcode package"),
             (f"{TWO}/Bridge.h", "Xcode setting"),
             ("harness/crates/core/kit", "Xcode setting"),
+            (f"{TWO}/data.txt", "Xcode setting"),
         ):
             with self.subTest(target=target, how=how):
                 self.assert_refused(errors, project, target, how)

@@ -6,7 +6,7 @@ Examples:
   python3 tools/repo-check check swift           on a Mac with Xcode and XcodeGen
   python3 tools/repo-check jobs                  the CI matrix of all apps, as JSON
   python3 tools/repo-check filter apps/orbit /tmp/orbit
-                                                 a checkout with the inputs of one app
+                                                 a copy of what one app may use
 """
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ def main() -> int:
         "names", nargs="*", metavar="name", help=", ".join((*ON_LINUX, "swift"))
     )
     commands.add_parser("jobs", help="print the CI matrix")
-    copy = commands.add_parser("filter", help="copy the allowed inputs of one app")
-    copy.add_argument("app", help="folder of the app, such as apps/orbit")
+    copy = commands.add_parser("filter", help="copy the allowed inputs of one owner")
+    copy.add_argument("owner", help="harness, or the folder of an app")
     copy.add_argument("destination", type=Path, help="new folder")
     copy.add_argument(
         "--rust",
@@ -57,7 +57,7 @@ def main() -> int:
     elif args.command == "jobs":
         print(json.dumps({"include": import_module("apps").jobs(repo)}))
     else:
-        import_module("filter").copy(repo, args.app, args.destination, args.rust)
+        import_module("filter").copy(repo, args.owner, args.destination, args.rust)
     if repo.errors:
         print("\n".join(repo.errors), file=sys.stderr)
         return 1

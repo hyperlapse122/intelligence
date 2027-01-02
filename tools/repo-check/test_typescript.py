@@ -155,3 +155,86 @@ class TypeScriptTests(PlantedTest):
         )
         self.write(f"{WEB}/a.ts", 'import "store/a";\n')
         self.assertEqual(self.errors(), [])
+
+    def install(self, name, files):
+        """Lay out a package as pnpm does."""
+        store = f"node_modules/.pnpm/{name.replace('/', '+')}@1.0.0/node_modules/{name}"
+        for file, text in files.items():
+            self.write(f"{store}/{file}", text)
+        link = self.root / WEB / "node_modules" / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(self.root / store)
+
+    def test_registry_packages_with_and_without_an_installation(self):
+        self.write(".gitignore", "node_modules/\n")
+        names = ("@tsconfig/strictest", "@types/geojson", "@types/two__scoped", "pkg")
+        self.write(
+            f"{WEB}/package.json",
+            json.dumps({"devDependencies": {name: "1.0.0" for name in names}}),
+        )
+        self.write(
+            f"{WEB}/tsconfig.base.json",
+            '{"extends": ["@tsconfig/strictest/tsconfig.json", "pkg/tsconfig"]}',
+        )
+        self.write(f"{WEB}/tsconfig.json", '{"extends": "./tsconfig.base.json"}')
+        code = """
+            import type { Feature } from "geojson";
+            import type { Scoped } from "@two/scoped/part";
+        """
+        self.write(f"{WEB}/a.ts", code)
+
+        def both_states():
+            yield "missing"
+            self.install("@tsconfig/strictest", {"tsconfig.json": "{}"})
+            self.install("pkg", {"tsconfig.json": "{}"})
+            self.install("@types/geojson", {"index.d.ts": "export type Feature = 1;"})
+            self.install("@types/two__scoped", {"part.d.ts": "export type Scoped = 1;"})
+            yield "installed"
+
+        for state in both_states():
+            with self.subTest(state=state):
+                self.assertEqual(self.errors(), [])
+                self.write(f"{WEB}/b.ts", 'import "absent";')
+                self.write(f"{WEB}/tsconfig.b.json", '{"extends": "@absent/a/b.json"}')
+                errors = "\n".join(self.errors())
+                self.assertIn('b.ts: cannot resolve "absent"', errors)
+                self.assertIn('tsconfig.b.json: cannot resolve "@absent/a/b', errors)
+                (self.root / WEB / "b.ts").unlink()
+                (self.root / WEB / "tsconfig.b.json").unlink()
+
+    def test_config_of_a_workspace_package(self):
+        self.write(".gitignore", "node_modules/\n")
+        self.write(f"{TWO}/tsconfig.json", "{}")
+        self.write(f"{WEB}/tsconfig.json", '{"extends": "@two/ui/tsconfig.json"}')
+        self.assert_refused(self.errors(), f"{WEB}/tsconfig.json", TWO, "extends")
+        link = self.root / WEB / "node_modules/@two/ui"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.root / TWO)
+        self.assert_refused(self.errors(), f"{WEB}/tsconfig.json", TWO, "extends")
+
+    def test_alias_to_an_asset(self):
+        paths = {
+            "~/*": ["./src/*"],
+            "@logo": ["./src/logo.svg"],
+            "two/*": [f"{UP}{TWO}/src/*"],
+        }
+        self.write(
+            f"{WEB}/tsconfig.json", json.dumps({"compilerOptions": {"paths": paths}})
+        )
+        for name in (f"{WEB}/src/app.css", f"{WEB}/src/logo.svg", f"{TWO}/src/a.css"):
+            self.write(name, "")
+        self.write(
+            f"{WEB}/src/a.ts",
+            """
+            import "~/app.css";
+            import css from "~/app.css?url";
+            import logo from "~/logo.svg#part";
+            import exact from "@logo";
+            import { made } from "~/made/by-a-tool";
+        """,
+        )
+        self.assertEqual(self.errors(), [])
+        for name in ("two/a.css", "two/a.css?url", "two/made.css"):
+            with self.subTest(name=name):
+                self.write(f"{WEB}/src/a.ts", f'import "{name}";\n')
+                self.assert_refused(self.errors(), f"{WEB}/src/a.ts", f"{TWO}/src")

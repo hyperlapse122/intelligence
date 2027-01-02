@@ -7,7 +7,21 @@ import subprocess
 from pathlib import Path
 
 APP_FOLDERS = ("apps", "examples")
-SHARED_WITH_APPS = ("platform", "assets", "harness/client")
+# Root build files that belong to nobody.
+ROOT_FILES = (
+    "rust-toolchain.toml",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+)
+# The root Cargo workspace excludes the harness.
+SHARED_WITH_APPS = (
+    "platform",
+    "assets",
+    "harness/client",
+    "Cargo.toml",
+    "Cargo.lock",
+)
 # Until PR 34 deletes the embedded agent host. Both sides are the exact crate directories.
 EXCEPTIONS = {
     ("apps/orbit/legacy/crates/intelligence", "harness/crates/intelligence-core")
@@ -30,6 +44,8 @@ def is_app(name: str) -> bool:
 
 def may_use(source: str, target: str) -> bool:
     if owner(source) == owner(target) or (source, target) in EXCEPTIONS:
+        return True
+    if target in ROOT_FILES:
         return True
     return is_app(owner(source)) and any(
         within(target, folder) for folder in SHARED_WITH_APPS
@@ -59,6 +75,11 @@ class Repository:
         """Return the real path relative to the repository, or None outside of it."""
         real = os.path.relpath(os.path.realpath(self.root / path), self.root)
         return None if within(real, "..") else real
+
+    def ignored(self, path: str | Path) -> bool:
+        """Tell whether Git ignores a path, so that a build may create it."""
+        command = ["git", "-C", str(self.root), "check-ignore", "-q", f"{path}"]
+        return subprocess.run(command, stderr=subprocess.DEVNULL).returncode == 0
 
     def error(self, message: str) -> None:
         if message not in self.errors:

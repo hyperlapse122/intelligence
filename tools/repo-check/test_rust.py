@@ -176,17 +176,75 @@ class RustTests(PlantedTest):
                     self.errors(), f"{FOLDERS[ONE]}/src/lib.rs", target, how.strip()
                 )
 
-    def test_path_that_cannot_be_read_is_refused(self):
+    def test_path_with_an_escape_is_refused(self):
+        self.write(f"{FOLDERS[ONE]}/src/lib.rs", '#[path = "\\u{2e}./a.rs"] mod a;')
+        self.assertIn("without a backslash", "\n".join(self.errors()))
+
+    def test_file_outside_of_the_repository(self):
+        self.write(
+            f"{FOLDERS[ONE]}/src/lib.rs",
+            'const A: &str = include_str!("/etc/passwd");',
+        )
+        self.assertIn("leaves the repository", "\n".join(self.errors()))
+
+    def compile(self, crate):
+        result = subprocess.run(
+            ["cargo", "check", "--offline", "-q", "-p", crate],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_paths_that_the_compiler_finds(self):
+        folder = f"{FOLDERS[ONE]}/src"
+        for name in (
+            "nested/inner.rs",
+            "nested/deep/inner.rs",
+            "file/nested/inner.rs",
+            "elsewhere/inner.rs",
+            "elsewhere/plain.rs",
+        ):
+            self.write(f"{folder}/{name}", "")
+        self.write(f"{folder}/a.txt", "")
+        self.write(
+            f"{folder}/lib.rs",
+            """
+            mod file;
+            pub mod nested {
+                const BRACE: &str = "}";
+                #[path = "inner.rs"] pub mod a;
+                pub mod deep { #[path = "inner.rs"] pub mod a; }
+                #[path = "../nested/inner.rs"] pub mod b;
+            }
+            #[path = "elsewhere"] pub mod other {
+                #[path = "inner.rs"] pub mod a;
+                pub mod plain;
+            }
+            macro_rules! text { ($name:literal) => { include_str!(concat!("./", $name)) } }
+            pub const TEXT: &str = text!("a.txt");
+            macro_rules! below { () => { include_str!("../a.txt") } }
+        """,
+        )
+        self.write(
+            f"{folder}/file.rs", 'mod nested { #[path = "inner.rs"] mod inner; }'
+        )
+        self.compile("one")
+        self.assertEqual(self.errors(), [])
+
+    def test_modules_of_another_app(self):
+        file, two = f"{FOLDERS[ONE]}/src/lib.rs", FOLDERS[TWO]
         for code in (
-            "include_str!(PATH)",
-            'include!("gone.rs")',
-            '#[path = "\\u{2e}./a.rs"] mod a;',
+            f'mod a {{ #[path = "../../../../../../{two}/src/text.rs"] mod b; }}',
+            f'#[path = "../../../../../{two}/src"] mod a {{ pub mod text; }}',
+            f'mod a {{ fn f() {{}} mod b {{}} #[path = "../../../../../../{two}/src/text.rs"] mod c; }}',
+            f'const A: &str = include_str!(concat!("../../../../../", "{two}/src/text.rs"));',
         ):
             with self.subTest(code=code):
-                self.write(f"{FOLDERS[ONE]}/src/lib.rs", code)
-                self.assertRegex(
-                    "\n".join(self.errors()), "write the path|cannot be found"
-                )
+                self.write(f"{FOLDERS[ONE]}/src/a/b.rs", "")
+                self.write(file, f"#![allow(dead_code)]\n{code}")
+                self.compile("one")
+                self.assert_refused(self.errors(), file, f"{two}/src")
 
     def test_crate_uses_only_what_its_list_allows(self):
         self.depend(ONE, PLATFORM)
@@ -265,3 +323,5 @@ class RustTests(PlantedTest):
         self.assertIn(
             "apps/one/hidden/Cargo.toml: is in neither", "\n".join(self.errors())
         )
+        # Cargo refuses a pattern without a match, so the first crate brings it.
+        self.assertIn("add its folder to members", "\n".join(self.errors()))

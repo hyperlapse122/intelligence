@@ -15,11 +15,23 @@ STRING = r'(?:r(?P<hash>#*)"(?P<raw>.*?)"(?P=hash)|"(?P<text>(?:\\.|[^"\\])*)")'
 NO_COMMENTS = re.compile(
     rf"""(?P<keep>{STRING}|'(?:\\.|[^\\'])')|//[^\n]*|/\*.*?\*/""", re.S
 )
-INCLUDE = re.compile(r"\b(include(?:_str|_bytes)?)\s*!\s*[(\[{]\s*")
-FROM_ENV = re.compile(
-    r'concat\s*!\s*[(\[{]\s*env\s*!\s*\(\s*"(\w+)"\s*,?\s*\)([^)\]}]*)'
+INCLUDE = re.compile(
+    r"\b(include(?:_str|_bytes)?)\s*!\s*[(\[{]\s*(?:concat\s*!\s*[(\[{]\s*)?"
 )
-MODULE = re.compile(rf"#\s*\[\s*(?:cfg_attr\s*\([^\]]*?,\s*)?path\s*=\s*{STRING}", re.S)
+CRATE = r'env\s*!\s*\(\s*"CARGO_MANIFEST_DIR"\s*,?\s*\)'
+PART = re.compile(rf"(?:(?P<crate>{CRATE})|{STRING})\s*,?\s*", re.S)
+# What decides the folder of a module. Any string that is not a #[path] is skipped.
+MODULE = re.compile(
+    "|".join(
+        (
+            rf"(?P<path>#\s*\[\s*(?:cfg_attr\s*\([^\]]*?,\s*)?path\s*=\s*)?{STRING}",
+            r"'(?:\\.|[^\\'])'",
+            r"\bmod\s+(?:r#)?(?P<name>\w+)\s*(?P<body>[{;])",
+            r"(?P<brace>[{}])",
+        )
+    ),
+    re.S,
+)
 
 
 def value(match: re.Match[str]) -> str:
@@ -90,33 +102,65 @@ def check_workspace(repo: Repository, manifest: str) -> set[str]:
     return manifests
 
 
+def module_paths(text: str, file: PurePosixPath):
+    """Yield each #[path] with the places that it can name.
+
+    Inside an inline module the path starts in the folder of that module. Below
+    a.rs that folder is in a/, unless a.rs is a crate root or is itself loaded by
+    #[path]. The text does not tell, so both are candidates.
+    """
+    scopes = [[file.parent]]
+    paths: list[str] = []
+    for match in MODULE.finditer(text):
+        if match["path"]:
+            paths.append(value(match))
+        elif match["name"]:
+            starts = scopes[-1]
+            for path in paths:
+                yield "#[path]", path, [start / path for start in starts]
+            if match["body"] == "{":
+                if len(scopes) == 1 and not paths:
+                    starts = [file.parent, file.with_suffix("")]
+                names = paths or [match["name"]]
+                scopes.append([start / name for start in starts for name in names])
+            paths = []
+        elif match["brace"] == "{":
+            scopes.append(scopes[-1])
+        elif match["brace"] and len(scopes) > 1:
+            scopes.pop()
+
+
+def included_paths(text: str, folder: PurePosixPath, crate: PurePosixPath):
+    """Yield each include with its place, unless a macro or build.rs makes the path."""
+    for match in INCLUDE.finditer(text):
+        start, path, at = folder, "", match.end()
+        while part := PART.match(text, at):
+            if part["crate"]:
+                start, path = crate, "./"
+            else:
+                path += value(part)
+            at = part.end()
+        if path and text[at : at + 1] in {")", "]", "}"}:
+            yield f"{match[1]}!", path, [start / path]
+
+
 def check_source(repo: Repository, name: str) -> None:
     text = NO_COMMENTS.sub(lambda match: match["keep"] or " ", repo.read(name))
-    here = PurePosixPath(name).parent
-    found = [("#[path]", here, value(match)) for match in MODULE.finditer(text)]
-    for match in INCLUDE.finditer(text):
-        how = f"{match[1]}!"
-        if literal := re.compile(STRING, re.S).match(text, match.end()):
-            found.append((how, here, value(literal)))
-            continue
-        built = FROM_ENV.match(text, match.end())
-        if built and built[1] == "CARGO_MANIFEST_DIR":
-            crate = next(
-                folder
-                for folder in (here, *here.parents)
-                if f"{folder}/Cargo.toml" in repo.files
-            )
-            tail = "".join(value(part) for part in re.finditer(STRING, built[2], re.S))
-            found.append((how, crate, tail.lstrip("/")))
-        elif not built or built[1] != "OUT_DIR":
-            repo.error(f"{name}: write the path of {how} as text")
-    for how, folder, path in found:
-        target = folder / path
-        # Inside an inline module #[path] starts in another folder.
-        if "\\" in path or not (repo.root / target).exists():
-            repo.error(f"{name}: {how} names {path}, which cannot be found")
-        else:
-            repo.use(name, target, how)
+    file = PurePosixPath(name)
+    folders = (
+        folder for folder in file.parents if f"{folder}/Cargo.toml" in repo.files
+    )
+    crate = next(folders, file.parent)
+    for how, path, targets in (
+        *module_paths(text, file),
+        *included_paths(text, file.parent, crate),
+    ):
+        if "\\" in path:
+            repo.error(f"{name}: write the path of {how} without a backslash")
+        # A missing file stops the compiler, in CI without the files of other owners.
+        for target in targets:
+            if (repo.root / target).exists():
+                repo.use(name, target, how)
 
 
 def check(repo: Repository) -> None:
@@ -127,7 +171,10 @@ def check(repo: Repository) -> None:
     for name in repo.files:
         file = PurePosixPath(name)
         if file.name == "Cargo.toml" and name not in known:
-            repo.error(f"{name}: is in neither Cargo workspace, so nothing checks it")
+            repo.error(
+                f"{name}: is in neither Cargo workspace, so nothing checks it. Cargo refuses"
+                " a pattern without a match, so add its folder to members with the first crate"
+            )
         elif file.parent.name == ".cargo" and file.name in {"config", "config.toml"}:
             if "cap-lints" in str(tomllib.loads(repo.read(name))):
                 repo.error(f"{name}: remove --cap-lints")

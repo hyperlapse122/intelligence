@@ -1,7 +1,11 @@
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -134,12 +138,11 @@ class SecondAppTests(PlantedTest):
     def test_example_builds_without_any_app(self):
         manifest = self.root / "Cargo.toml"
         manifest.write_text(
-            manifest.read_text().replace('crates/*"]', 'crates/*", "examples/*"]')
+            manifest.read_text().replace(
+                'crates/*"]', 'crates/*", "examples/*/crates/*"]'
+            )
         )
-        shutil.move(
-            self.root / "apps/second/crates/second", self.root / "examples/second"
-        )
-        shutil.move(self.root / "apps/second/app.toml", self.root / "examples/second")
+        shutil.move(self.root / "apps/second", self.root / "examples/second")
         self.run_in(self.root, "git", "add", "-A")
         folder = self.filter("examples/second")
         self.assertFalse((folder / "apps").exists())
@@ -166,6 +169,90 @@ class SecondAppTests(PlantedTest):
         )
         self.assertIn("orbit/app.toml", result.stderr)
         self.assertNotEqual(result.returncode, 0)
+
+    def isolate(self, owner, rust="false"):
+        """Run the step of ci.yml that leaves a job only what its owner may use."""
+        text = (self.root / ".github/workflows/ci.yml").read_text()
+        step = re.search(r"(?m)^( *)- &isolate\n(?:\1  .*\n|\n)+", text)
+        self.assertIsNotNone(step, "ci.yml has no step that isolates a job")
+        script = textwrap.dedent(step[0].split("run: |\n")[1])
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        environment = {
+            **os.environ,
+            "GITHUB_WORKSPACE": str(self.root),
+            "RUNNER_TEMP": temp.name,
+            "OWNER": owner,
+            "RUST": rust,
+        }
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=self.root,
+            env=environment,
+            check=True,
+            capture_output=True,
+        )
+        return environment
+
+    def test_every_build_job_is_isolated_before_it_builds(self):
+        text = (self.root / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  \S|\Z)", text))
+        for free in ("pull_request", "push", "repository", "discover"):
+            jobs.pop(free, None)
+        self.assertEqual(set(jobs), {"app", "harness", "worker", "native-image"})
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                self.assertRegex(job, r"(?m)^      OWNER: ")
+                before, isolated, _ = re.split(
+                    r"(?m)^( *- [&*]isolate)$", job, maxsplit=1
+                )
+                self.assertTrue(isolated)
+                self.assertNotRegex(before, r"cargo (?!fetch)|pnpm (?!/)|docker |bash ")
+
+    def test_job_that_reads_the_workspace_finds_only_its_app(self):
+        environment = self.isolate("apps/second", "true")
+        self.assertEqual(
+            sorted(path.name for path in self.root.iterdir()),
+            """Cargo.lock Cargo.toml apps assets harness package.json pnpm-lock.yaml
+            pnpm-workspace.yaml rust-toolchain.toml""".split(),
+        )
+        for path, found in (
+            ("apps/second/app.toml", True),
+            ("assets/design-tokens.css", True),
+            ("tools/repo-check/__main__.py", False),
+            ("apps/orbit/app.toml", False),
+            (".git/HEAD", False),
+        ):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["bash", "-c", f'cat "$GITHUB_WORKSPACE/{path}"'],
+                    env=environment,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, found)
+        result = self.run_in(self.root, "cargo", "test", "--locked", "--offline")
+        self.assertIn("1 passed", result.stdout)
+
+    def test_hidden_use_of_an_app_fails_in_the_isolated_harness(self):
+        source = self.root / "harness/crates/intelligence-core/src/lib.rs"
+        source.write_text(
+            source.read_text()
+            + 'macro_rules! hidden { ($m:ident) => { $m!("../../../../apps/orbit/app.toml") } }\n'
+            + "pub const HIDDEN: &str = hidden!(include_str);\n"
+        )
+        self.tool("check", "rust")
+        self.isolate("harness")
+        self.assertEqual(
+            sorted(path.name for path in self.root.iterdir()),
+            """harness package.json pnpm-lock.yaml pnpm-workspace.yaml
+            rust-toolchain.toml""".split(),
+        )
+        build = "cargo check --locked --offline -p intelligence-core".split()
+        result = self.run_in(self.root / "harness", *build, check=False)
+        self.assertIn("apps/orbit/app.toml", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        source.write_text(source.read_text().split("macro_rules! hidden")[0])
+        self.run_in(self.root / "harness", *build)
 
     def test_lockfile_that_would_gain_a_package_is_refused(self):
         lock = self.root / "Cargo.lock"
@@ -195,3 +282,25 @@ class AppFileTests(PlantedTest):
             with self.subTest(message=message):
                 self.write("apps/second/app.toml", text)
                 self.assertIn(message, "\n".join(self.errors()))
+
+    def test_entry_points(self):
+        app = 'entrypoints = ["{}"]\n' + SECOND
+        self.write("harness/protocol/a.json", "")
+        self.write("harness/client/a.rs", "")
+        for path in ("app.toml", "../../harness/client/a.rs"):
+            self.write("apps/second/app.toml", app.replace("{}", path))
+            self.assertEqual(self.errors(), [])
+        path = "../../harness/protocol/a.json"
+        self.write("apps/second/app.toml", app.replace("{}", path))
+        self.assert_refused(
+            self.errors(), "apps/second/app.toml", "harness/protocol", "entry point"
+        )
+        self.write("apps/second/app.toml", app.replace("{}", "gone"))
+        self.assertIn(
+            "apps/second/app.toml: gone does not exist", "\n".join(self.errors())
+        )
+
+    def test_plain_file_is_not_an_app(self):
+        self.write("apps/README.md", "")
+        self.write("examples/README.md", "")
+        self.assertEqual(self.errors(), [])

@@ -4,6 +4,9 @@ packages:
   - apps/*/web
   - apps/*/desktop
   - apps/*/packages/*
+  - examples/*/web
+  - examples/*/desktop
+  - examples/*/packages/*
 overrides:
   ws: 8.23.4
 allowBuilds:

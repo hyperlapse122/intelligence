@@ -7,14 +7,12 @@ import re
 import subprocess
 from pathlib import PurePosixPath
 
+from files import parent_paths
 from owners import Repository, may_use
 
 IMPORT = re.compile(
     r"(?m)^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?"
     r"import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var|actor)\s+)?(\w+)"
-)
-VARIABLE = re.compile(
-    r"^(?:-[A-Z]\w*?)?\$[({]?(?:SRCROOT|PROJECT_DIR|SOURCE_ROOT)[)}]?/?"
 )
 Modules = dict[str, set[str]]  # Module name to the folders that define it.
 
@@ -70,15 +68,13 @@ def read_project(
         elif kind in {"XCBuildConfiguration", "PBXShellScriptBuildPhase"}:
             values = item.get("buildSettings", {}).values()
             fields = ("shellScript", "inputPaths", "inputFileListPaths")
-            for value in [*values, *(item.get(field, "") for field in fields)]:
-                for word in " ".join(
-                    [value] if isinstance(value, str) else value
-                ).split():
-                    path = VARIABLE.sub("", word.strip("\"'"))
-                    if path.startswith("@"):
-                        continue  # A place inside the built app.
-                    if ".." in path.split("/") or path.startswith(str(repo.root)):
-                        repo.use(here, here / path, "Xcode setting")
+            values = [*values, *(item.get(field, "") for field in fields)]
+            lines = [" ".join(v) if isinstance(v, list) else v for v in values]
+            text = "\n".join(lines)
+            used = [path for _, path in parent_paths(repo, folder, text)]
+            used += re.findall(rf"{re.escape(str(repo.root))}/[\w@.+/-]*", text)
+            for path in used:
+                repo.use(here, path, "Xcode setting")
 
 
 def check_imports(repo: Repository, modules: Modules) -> None:

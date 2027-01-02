@@ -1,4 +1,4 @@
-"""Copy only what one app may use, so that a build proves that nothing else is needed."""
+"""Copy only what one owner may use, so that a build proves that nothing else is needed."""
 
 from __future__ import annotations
 
@@ -9,20 +9,11 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from owners import EXCEPTIONS, Repository, within
+from owners import EXCEPTIONS, ROOT_FILES, SHARED_WITH_APPS, Repository, within
 
-BUILD_FILES = {
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    # The crates below harness inherit from it.
-    "harness/Cargo.toml",
-}
-# The client is the only part that an app may name. It needs the protocol.
-INPUTS = ("platform", "assets", "harness/client", "harness/protocol")
+# The client is the only part of the harness that an app may name. It needs the
+# protocol, and the crates below harness inherit from the manifest.
+CLIENT_NEEDS = ("harness/protocol", "harness/Cargo.toml")
 
 
 def reduce_members(manifest: Path) -> None:
@@ -65,14 +56,16 @@ def reduce_lockfile(folder: Path) -> None:
         raise SystemExit(f"The reduced lockfile adds or changes {names}")
 
 
-def copy(repo: Repository, app: str, destination: Path, rust: bool) -> None:
-    if f"{app}/app.toml" not in repo.files:
-        raise SystemExit(f"{app} is not an app")
-    folders = [app, *INPUTS]
-    folders += [target for source, target in EXCEPTIONS if within(source, app)]
+def copy(repo: Repository, owner: str, destination: Path, rust: bool) -> None:
+    kept = [owner, *ROOT_FILES]
+    if f"{owner}/app.toml" in repo.files:
+        kept += [*SHARED_WITH_APPS, *CLIENT_NEEDS]
+        kept += [target for source, target in EXCEPTIONS if within(source, owner)]
+    elif owner != "harness":
+        raise SystemExit(f"{owner} is neither an app nor harness")
     destination.mkdir(parents=True)
     for name in sorted({*repo.files, *repo.links}):
-        if name in BUILD_FILES or any(within(name, folder) for folder in folders):
+        if any(within(name, path) for path in kept):
             (destination / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(repo.root / name, destination / name, follow_symlinks=False)
     for manifest in ("harness/Cargo.toml", "Cargo.toml"):
@@ -81,4 +74,4 @@ def copy(repo: Repository, app: str, destination: Path, rust: bool) -> None:
     if rust:
         reduce_lockfile(destination)
     else:
-        (destination / "Cargo.lock").unlink()
+        (destination / "Cargo.lock").unlink(missing_ok=True)

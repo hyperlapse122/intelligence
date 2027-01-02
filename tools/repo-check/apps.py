@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import PurePosixPath
+from posixpath import normpath
 
 from owners import APP_FOLDERS, Repository
 
@@ -22,6 +23,7 @@ def jobs(repo: Repository) -> list[dict[str, object]]:
         "/".join(PurePosixPath(name).parts[:2])
         for name in repo.files
         if name.startswith(tuple(f"{folder}/" for folder in APP_FOLDERS))
+        and name.count("/") > 1
     }
     for folder in sorted(folders):
         file = f"{folder}/app.toml"
@@ -33,6 +35,10 @@ def jobs(repo: Repository) -> list[dict[str, object]]:
             repo.error(f"{file}: unknown key {', '.join(sorted(unknown))}")
         if app.get("id") != PurePosixPath(folder).name:
             repo.error(f"{file}: id must be the name of the folder")
+        for path in app.get("entrypoints", ()):
+            if normpath(f"{folder}/{path}") not in repo.files:
+                repo.error(f"{file}: {path} does not exist")
+            repo.use(file, f"{folder}/{path}", "entry point")
         if not app.get("jobs"):
             repo.error(f"{file}: add a CI job")
         for name, job in app.get("jobs", {}).items():
