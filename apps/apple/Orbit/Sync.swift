@@ -1,0 +1,117 @@
+import Foundation
+
+extension Store {
+    func lockCache() {
+        snapshot = nil
+        output = ""
+        local = nil
+        conflict = nil
+        authorized = false
+        online = false
+        queue = []
+        generation = UUID()
+    }
+
+    func expire() {
+        if let checked = searchValidation, !Offline.valid(["validated":checked]) { output = "" }
+        if let snapshot, !Offline.valid(snapshot) {
+            lockCache()
+            teams = []
+            message = "오프라인 사용 시간이 지났습니다. 다시 연결해 주세요."
+        }
+    }
+
+    func restore() {
+        guard let s = account else { return }
+        do {
+            let data = try s.loadJSON(team,"state")
+            guard Offline.valid(data), data["person"] as? String == s.person,
+                  let members = data["teams"] as? [String], team.map(members.contains) ?? true else { return }
+            snapshot = Offline.display(data)
+            if team == nil || teams.isEmpty { teams = members }
+            authorized = (data["features"] as? [String] ?? []).contains("goals")
+            if authorized {
+                local = try s.read(team)
+                queue = try s.queuedGoals(team)
+            }
+        } catch { lockCache() }
+    }
+
+    func delta(_ s: Session) async throws -> Object {
+        let old = try s.loadJSON(team,"state")
+        let payload = try await call("delta",["cursor":old["cursor"] as? String ?? ""])
+        guard payload["person"] as? String == s.person, let members = payload["teams"] as? [String],
+              team.map(members.contains) ?? true else { throw Problem.denied }
+        try s.removeMissing(members)
+        let permissions = payload["features"] as? [String] ?? []
+        if !permissions.contains("goals") {
+            local = nil
+            conflict = nil
+            queue = []
+            authorized = false
+            try? FileManager.default.removeItem(at:s.location(team))
+            try? FileManager.default.removeItem(at:s.file(team,"queue"))
+        }
+        if !Offline.readable(payload) || !Set(old["features"] as? [String] ?? []).isSubset(of: Set(permissions)) {
+            output = ""
+            try? FileManager.default.removeItem(at:s.file(team,"corpus"))
+        }
+        var state = try Offline.merge(old,payload)
+        if !permissions.contains("goals"), let rows = state["rows"] as? [String:Object] {
+            state["rows"] = rows.filter { $0.value["collection"] as? String != "goals" }
+        }
+        try s.saveJSON(state,team,"state")
+        var view = Offline.display(state)
+        view["draft"] = payload["draft"]
+        view["pending"] = payload["pending"]
+        online = true
+        return view
+    }
+
+    func corpus(_ s: Session) async throws {
+        guard let snapshot, Offline.readable(snapshot) else { return }
+        do {
+            try await s.refreshCorpus(team, invalidate: { output = "" }) { stamp, offset in
+                try await call("corpus",["stamp":stamp,"offset":offset])
+            }
+        } catch Problem.restricted {
+            // A corpus denial does not revoke the draft and submission queue.
+            output = ""
+        }
+    }
+
+    func enqueue(_ args: Object) throws {
+        guard let s = account, let snapshot, Offline.valid(snapshot), authorized,
+              args["writes"] == nil || team == nil else { throw Problem.invalid }
+        var items = try s.loadJSON(team,"queue")["items"] as? [Object] ?? []
+        var item = args
+        item["request_id"] = requestID()
+        item["team"] = scope
+        items.append(item)
+        try s.saveJSON(["items":items],team,"queue")
+        queue = items
+    }
+
+    func stopRetrying(_ item: Object, at index: Int) {
+        expire()
+        guard !busy, authorized, let s = account else { return }
+        do {
+            queue = try s.removeGoal(team,at:index,matching:item)
+            message = "이 기기에서 재전송을 중단했습니다."
+        } catch { message = "대기 목록이 바뀌었습니다. 새로고침한 뒤 다시 시도해 주세요." }
+    }
+
+    func flush(_ s: Session) async throws -> Bool {
+        guard authorized else { return false }
+        queue = try s.queuedGoals(team)
+        defer { if let current = try? s.queuedGoals(team) { queue = current } }
+        let changed = try await s.deliverGoals(team) { item in
+            try await call("submit",item)
+        }
+        if try !s.queuedGoals(team).isEmpty {
+            output = ""
+            message = "전송을 확인하지 못한 목표가 있습니다. 목표에서 재전송을 중단할 수 있습니다."
+        }
+        return changed
+    }
+}

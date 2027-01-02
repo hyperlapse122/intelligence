@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.fixture.EKProbe</string>
+<key>CFBundleName</key><string>EKProbe</string>
+<key>CFBundleExecutable</key><string>EKProbe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>MinimumOSVersion</key><string>17.0</string>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/><key>UISceneConfigurations</key><dict/></dict>
+<key>UILaunchScreen</key><dict/>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Verify a synthetic event in a temporary local calendar.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Verify a synthetic reminder in a temporary local list.</string>
+</dict></plist>

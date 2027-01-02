@@ -1,0 +1,11 @@
+[Unit]
+Description=Personal automation for %i
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/brain
+EnvironmentFile=/srv/brain/%i/life.env
+ExecStart=/srv/brain/venv/bin/python -B /srv/brain/deploy/sources/life_delivery.py /srv/brain/%i/life.json
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes

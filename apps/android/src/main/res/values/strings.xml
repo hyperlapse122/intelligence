@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Intelligence Orbit</string>
+    <string name="agenda">일정</string>
+    <string name="search">검색</string>
+    <string name="goals">목표</string>
+    <string name="draft">초안</string>
+</resources>

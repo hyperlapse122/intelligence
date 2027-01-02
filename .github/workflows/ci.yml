@@ -26,7 +26,22 @@ jobs:
       - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.23.0
+      - run: python3 scripts/check-layout.py
       - run: cargo fmt --all -- --check
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/source-env"
+          "$RUNNER_TEMP/source-env/bin/python" -m pip install -r apps/orbit/requirements.txt
+          echo "$RUNNER_TEMP/source-env/bin" >> "$GITHUB_PATH"
+      - run: |
+          cargo build --locked -p intelligence-life-host
+          export LIFE_HOST="${CARGO_TARGET_DIR:-$PWD/target}/debug/life_host"
+          export PATH="$(pg_config --bindir):$PATH"
+          db="$(mktemp -d)"
+          initdb -D "$db/data" -A trust -U postgres
+          pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
+          trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
+          export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
+          python3 -B -m unittest discover -s apps/orbit
       - run: cargo run --locked -p workspace-check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -42,3 +57,38 @@ jobs:
       - run: cargo build --locked -p intelligence-native
       - run: bash scripts/test-native.sh
       - run: bash scripts/test-distributed.sh
+
+  mip:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: dotnet build dotnet/Intelligence.sln -c Release --artifacts-path "$RUNNER_TEMP/mip" -p:EnableSourceControlManagerQueries=false
+  apple:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - working-directory: packages/IntelligenceApple
+        run: |
+          xcodebuild -scheme IntelligenceApple -showdestinations > "$RUNNER_TEMP/destinations"
+          device=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.*id:([A-Fa-f0-9-]{36}).*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+          test -n "$device"
+          xcodebuild test -scheme IntelligenceApple -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/apple"
+      - name: Build Intelligence Orbit for iOS and macOS and check offline drafts
+        run: |
+          command -v xcodegen || brew install xcodegen
+          bash apps/apple/verify.sh
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - working-directory: apps/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug

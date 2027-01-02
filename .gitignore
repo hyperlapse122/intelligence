@@ -1,1 +1,8 @@
 /target/
+__pycache__/
+.ruff_cache/
+.venv/
+**/.build/
+**/.swiftpm/
+dotnet/**/bin/
+dotnet/**/obj/

@@ -1,5 +1,11 @@
 # Private user spaces
 
+See [knowledge agents](../../docs/knowledge-agent.md) for scoped questions, preferences, graph evidence and proactive recommendations.
+
+See [Personal Life Operations](../../docs/life.md) for private calendars, tasks and approvals.
+
+See [personal and team knowledge](../../docs/federation.md) for scoped search and team notes.
+
 Add the path dependency `intelligence = { path = "../intelligence/crates/intelligence" }`
 to an application outside the workspace. The [standalone Rust consumer](../../examples/rust-consumer/src/main.rs)
 shows submission, cancellation, model results, snapshot restore and a follow-up.
@@ -50,10 +56,10 @@ empty and migrate only verified records and associated object keys. No
 automated assignment of shared history is performed.
 
 For private Worker calls bind the deployed harness as AGENT in the trusted
-consumer and import [spaceClient](../../deploy/cloud/space-client.ts).
+consumer and import [spaceClient](../../apps/cloud/space-client.ts).
 Resolve the authenticated sender to a server-held credential. Never use a
 sender-supplied space ID. The binding offers start, read, drive and cancel.
-Run `npm run build` followed by `npm run test:spaces` in deploy/cloud with
+Run `npm run build` followed by `npm run test:spaces` in apps/cloud with
 Node 26 and the local configuration in its README. This launches two local
 Workers and exercises the compiled Rust module and D1. The fixture's
 simulated channel uses local dummy credentials.

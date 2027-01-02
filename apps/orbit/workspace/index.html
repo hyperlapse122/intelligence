@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Intelligence Orbit · 지식 작업 공간</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">본문으로 이동</a>
+    <aside>
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+          <g stroke="currentColor" fill="none" stroke-width="2.7">
+            <ellipse
+              cx="18"
+              cy="18"
+              rx="16"
+              ry="7"
+              transform="rotate(-40 18 18)"
+            />
+            <ellipse
+              cx="18"
+              cy="18"
+              rx="16"
+              ry="7"
+              transform="rotate(40 18 18)"
+            />
+          </g>
+          <circle fill="currentColor" cx="18" cy="18" r="3" /></svg
+        ><span>Intelligence <b>Orbit</b></span>
+      </div>
+      <label class="scope"
+        >작업 공간<select id="scope" disabled>
+          <option>연결 중…</option>
+        </select></label
+      >
+      <nav aria-label="작업 메뉴"></nav>
+      <button id="logout" class="quiet" hidden>로그아웃</button>
+    </aside>
+    <main>
+      <header>
+        <span id="crumb">작업 공간</span>
+        <div id="tools"></div>
+      </header>
+      <div id="live" role="status" aria-live="polite"></div>
+      <div id="notice" role="status"></div>
+      <section id="content" tabindex="-1" aria-label="작업 내용"></section>
+    </main>
+    <dialog aria-labelledby="heading">
+      <div class="bar">
+        <h2 id="heading"></h2>
+        <button id="close" aria-label="닫기"></button>
+      </div>
+      <div id="detail"></div>
+    </dialog>
+  </body>
+</html>

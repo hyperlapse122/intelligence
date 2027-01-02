@@ -2,13 +2,13 @@
 
 For a new Rust host start with the [embedded client](../crates/intelligence/README.md)
 and the [consumer example](../examples/rust-consumer/src/main.rs). A trusted
-Worker can use the private [service binding](../deploy/cloud/space-client.ts).
+Worker can use the private [service binding](../apps/cloud/space-client.ts).
 Resolve the authenticated user to a space on the server. Never let a message
 choose its own credentials, database, file root, budget or principal.
 
 ## Operator
 
-Use the [native service](../deploy/native/README.md) or [Worker](../deploy/cloud/README.md)
+Use the [native service](../deploy/native/README.md) or [Worker](../apps/cloud/README.md)
 with one trusted operator context per person. Keep SQLite files on private,
 encrypted storage. They contain prompts, results and approval records.
 Use the workspace crates as path dependencies. The native operator owns local
@@ -69,7 +69,7 @@ goal checks and `intelligence_tools::monitor` for [reminders](monitor.md).
 Run `cargo test --workspace --locked --all-features`. For the container
 fixtures run `cargo build --locked -p intelligence-native`, then
 `bash scripts/test-native.sh` and `bash scripts/test-distributed.sh`.
-The [Cloudflare guide](../deploy/cloud/README.md) covers local RPC tests.
+The [Cloudflare guide](../apps/cloud/README.md) covers local RPC tests.
 
 ## Model selection and checkpoint compatibility
 

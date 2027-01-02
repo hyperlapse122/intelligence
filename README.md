@@ -1,15 +1,32 @@
 # Intelligence
 
+See [project boundaries and builds](docs/orbit-architecture.md), [Workflow Studio](apps/orbit/workspace.md), [Android app](apps/android/README.md), [iOS and macOS apps](apps/apple/README.md), [Apple collection package](packages/IntelligenceApple/README.md) and [.NET](dotnet/README.md).
+
+For Intelligence Orbit, see [organization sign-in](apps/orbit/organization.md), [configuration checks and recovery](apps/orbit/readiness.md) and [graph storage](apps/orbit/graph_store.md).
+
+See [knowledge agents](docs/knowledge-agent.md) for scoped questions, preferences, graph evidence and proactive recommendations.
+
 Intelligence is a Rust workspace for a federated knowledge system, personal
 workflows and an agent harness. The portable Rust core runs on native servers and Cloudflare Workers.
 It serializes conversation and tool state with Serde.
+
+See [personal workflows](docs/life.md), [automation](apps/orbit/life.md), [live sources](apps/orbit/README.md) and [federated retrieval](docs/retrieval.md) for the embedded knowledge system.
+
+Before running the Rust integration tests, activate a Python 3.11+ environment
+with the reader dependencies. The live tests invoke its `python3` executable.
+
+```sh
+python3 -m venv /tmp/intelligence-reader-env
+. /tmp/intelligence-reader-env/bin/activate
+python -m pip install -r apps/orbit/requirements.txt
+```
 
 ## Agent harness
 
 See [worker handoff](docs/migration-review.md) and [SeaORM migrations](crates/intelligence-database/README.md).
 Start with [the Rust crate and private user spaces](crates/intelligence/README.md).
 
-See the [operator guide](docs/runs.md), [Cloudflare configuration](deploy/cloud/README.md)
+See the [operator guide](docs/runs.md), [Cloudflare configuration](apps/cloud/README.md)
 and [native service](deploy/native/README.md). The [feature matrix](docs/parity.md)
 tracks the remaining gaps against the two reference implementations. This is
 an integration build. It has no messaging channels or production deployment.
@@ -92,3 +109,7 @@ The [한국AI통신 bridge](docs/voice.md) supports ElevenLabs announcements and
 The operator supports [verified goals](docs/runs.md#verified-goals),
 [budgeted skill review](docs/learning.md#budgeted-review-after-completion)
 and [booking evidence](docs/voice.md#booking-evidence).
+
+See [scoped reasoning](apps/orbit/advanced.md) and [worker installation](deploy/sources/installation.md).
+
+[Intelligence Orbit 통합 작업 공간 실행 방법](apps/orbit/workspace.md)

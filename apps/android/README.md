@@ -1,0 +1,17 @@
+# Intelligence Orbit for Android
+
+Open this folder in Android Studio or run `./gradlew testDebugUnitTest lintDebug assembleDebug` with JDK 21 and Android SDK 37.0. Install the debug APK in `build/outputs/apk/debug/` on Android 9 or later. For isolated builds, set `ORBIT_BUILD_DIR` to an absolute output directory.
+
+## Connect and work offline
+
+1. Use the [Orbit web app](../orbit/workspace.md) to issue a one-time personal device code. Enter the HTTPS origin and the code in the Android app. The [server proxy](../apple/README.md#pairing-and-transport) must preserve Authorization.
+2. Sync each workspace you want to carry offline. The personal view has this week's agenda, search, goals, a shared draft and approval requests. Team views omit personal life data. The home screen widget opens a destination without displaying private content.
+3. Search matches all entered terms across the locally stored title, body and source. An initial download requires read, ask, graph, index and resolve. Reconnect after 24 hours. A device cannot learn about access changes while disconnected.
+4. Use the draft save button before leaving the editor. If someone else saved first, review both versions. Keep the server version or edit your text and explicitly replace the displayed revision.
+5. Saving a goal records it on the device before sending. The same request ID survives a restart. A queued goal may include up to 21 calendar proposals. Check the schedule in your device time zone. Approval and execution require the server. Stopping retries does not undo a request already received by the server.
+
+WorkManager requests a refresh every 30 minutes with network access. Android controls the actual timing. Reopening the app or tapping sync refreshes the selected workspace. Android Keystore protects the AES-GCM key. The encrypted state lives in internal no-backup storage. Disconnect erases the local account, downloaded data and unsent changes. Use the web permissions page to revoke the server registration.
+
+See [offline protocol](../../docs/orbit-architecture.md#offline-sync-and-continuity) for recovery and retention rules.
+
+Use **서버에서 질문하기** for an online answer. A failed queue item remains visible while later valid submissions can proceed. The app removes a queued item only on a matching receipt or explicit local removal. After a draft conflict, verify the displayed server text before replacing it.

@@ -27,6 +27,13 @@ pub struct MemoryEntry<'a> {
 }
 
 impl Data {
+    pub(super) fn matches<'a>(&'a self, query: &str) -> impl Iterator<Item = MemoryEntry<'a>> {
+        self.memory
+            .iter()
+            .filter(move |(k, v)| k.contains(query) || v.contains(query))
+            .map(|(k, v)| self.entry(k, v))
+    }
+
     pub(super) fn revision(&self, key: &str) -> u64 {
         self.metadata.get(key).map_or(0, |m| m.revision)
     }
@@ -74,13 +81,7 @@ impl Session<'_> {
     }
     /// Literal, case-sensitive matches in key order, capped at 64 entries.
     pub fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry<'_>> {
-        self.data
-            .memory
-            .iter()
-            .filter(|(k, v)| k.contains(query) || v.contains(query))
-            .take(limit.min(64))
-            .map(|(k, v)| self.data.entry(k, v))
-            .collect()
+        self.data.matches(query).take(limit.min(64)).collect()
     }
     pub fn correct(&mut self, key: &str, revision: u64, value: &str) -> Result<(), Error> {
         self.edit(key, revision, Some(value))

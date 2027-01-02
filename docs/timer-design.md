@@ -1,6 +1,6 @@
 # Conversation timer research
 
-The [Cloudflare Agent](../deploy/cloud/README.md#conversation-timers) and [PostgreSQL operator](../deploy/native/README.md#conversation-timers) now implement the two paths below. The Agent uses a per-session repair schedule in place of a global registry.
+The [Cloudflare Agent](../apps/cloud/README.md#conversation-timers) and [PostgreSQL operator](../deploy/native/README.md#conversation-timers) now implement the two paths below. The Agent uses a per-session repair schedule in place of a global registry.
 
 The SQLite operator currently appends due inputs only when the host calls
 `wake`, `ready_sessions` or `advance`. Keep it for a single local operator.

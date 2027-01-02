@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <MipSdkVersion>1.18.148</MipSdkVersion>
+    <MipSdkPath>$(NuGetPackageRoot)microsoft.informationprotection.file.ubuntu2404/$(MipSdkVersion)</MipSdkPath>
+    <MipConfiguration>release</MipConfiguration>
+    <MipConfiguration Condition="'$(Configuration.ToLower())' == 'debug'">debug</MipConfiguration>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.InformationProtection.File.Ubuntu2404" Version="[$(MipSdkVersion)]" />
+    <Reference Include="Microsoft.InformationProtection">
+      <HintPath>$(MipSdkPath)/lib/dotnet/Microsoft.InformationProtection.dll</HintPath>
+    </Reference>
+    <None Include="$(MipSdkPath)/dotnet/linux2/native/$(MipConfiguration)/*.so;$(MipSdkPath)/build/native/bins/$(MipConfiguration)/x86_64/*.so"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
