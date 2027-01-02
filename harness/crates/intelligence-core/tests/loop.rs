@@ -110,7 +110,7 @@ fn an_invalid_batch_is_paid_for_and_none_of_it_runs() {
     }
     refuses(&run, json!({"tool_calls":"x"}));
     refuses(&run, json!({"content":" "}));
-    refuses(&run, json!({"content":"x".repeat(65537)}));
+    refuses(&run, json!({"content":"x".repeat(128 * 1024 + 1)}));
     run.apply(Command::Cancel).unwrap();
     assert!(run.effect().is_none());
     assert!(run.apply(Command::Retry).is_err());
@@ -164,7 +164,7 @@ fn enforce_budget_before_side_effect() {
 #[test]
 fn compaction_preserves_goal_and_whole_call_groups() {
     let mut run = Run::new("collect".into()).unwrap();
-    for i in 0..24 {
+    for i in 0..40 {
         run.apply(model(
             json!({"tool_calls":[call(&format!("id{i}"),"memory_get",json!({"key":"a"}))]}),
         ))
@@ -183,7 +183,7 @@ fn compaction_preserves_goal_and_whole_call_groups() {
     for group in messages[2..].chunks(2) {
         assert_eq!(group[0]["tool_calls"][0]["id"], group[1]["tool_call_id"]);
     }
-    assert_eq!(messages.last().unwrap()["tool_call_id"], "id23");
+    assert_eq!(messages.last().unwrap()["tool_call_id"], "id39");
 }
 
 #[test]

@@ -103,7 +103,8 @@ Each target names its `provider`, `anthropic` or `openrouter`, and a model ID of
 provider. Set `reasoning_effort` to `low`, `medium` or `high` only when both the
 model and its optional fallback support it. Reasoning counts toward `max_tokens`, which
 can be up to 16384. A model call ends after two minutes, so a slow model with a high
-limit can end as `Unknown`.
+limit can end as `Unknown`. The text of an answer can have up to 128 KiB, which holds that
+many tokens.
 
 `fallback` is another model of the same provider. Only HTTP 429, 503 and 529 trigger
 it, because the first model did not run then. These make the run

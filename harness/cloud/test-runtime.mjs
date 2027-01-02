@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { until as eventually } from "../tests/model.mjs";
+import { longest } from "../tests/providers.mjs";
 import { authorization, createKey } from "../tests/sign.mjs";
 
 const assistant=items=>({role:"assistant",content:null,tool_calls:items.map(({id,name,args})=>({id,type:"function",function:{name,arguments:JSON.stringify(args)}}))});
@@ -118,6 +119,14 @@ export function runtimeTests(host) {
     assert.equal(await repaired(),null);
     await register("k2");
     assert.equal(await repaired(),"embedder");
+  });
+
+  test("a conversation keeps the longest answer and goes on", async () => {
+    const path="/conversations/book/timers/";
+    host.providers.script("write a book",{content:longest()});
+    for (const [id,input] of [["one","write a book"],["two","and then"]]) await request(path+id,{method:"PUT",body:{input,due:1}});
+    await until(path+"two",view=>view.state==="completed");
+    assert.ok((await request(path+"one")).answer===longest());
   });
 
   test("conversation timers keep their terms, owner and result", async () => {

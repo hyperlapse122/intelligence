@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use intelligence_core::memory;
-use intelligence_core::provider::{EMBEDDINGS, End, Provider, Reply, embedding};
+use intelligence_core::provider::{EMBEDDINGS, End, Provider, REPLY_LIMIT, Reply, embedding};
 use intelligence_core::stream::Completion;
 use intelligence_core::trace::{HEADER, TraceId, TraceResult};
 use intelligence_database::{
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{App, trace};
 
-const PROVIDER_LIMIT: usize = 262_144;
+const EMBEDDING_LIMIT: usize = 262_144;
 const TOOL_LIMIT: usize = 16_384;
 /// A call and its fallback must end before the lease of the step does.
 const MODEL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -196,7 +196,7 @@ impl App {
         let status = response.status();
         let Some(sink) = sink.filter(|_| status.is_success()) else {
             let limit = if status.is_success() {
-                PROVIDER_LIMIT
+                REPLY_LIMIT
             } else {
                 TOOL_LIMIT
             };
@@ -253,7 +253,8 @@ impl App {
             EMBEDDINGS,
             &embedding(model, input, None),
         )?;
-        let bytes = read_bounded(upstream(id, "embedding", request).await?, PROVIDER_LIMIT).await?;
+        let bytes =
+            read_bounded(upstream(id, "embedding", request).await?, EMBEDDING_LIMIT).await?;
         let response: Embeddings =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid embedding response")?;
         let [embedding] = response.data.as_slice() else {

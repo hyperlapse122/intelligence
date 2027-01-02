@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { memoryTests } from './memory.mjs';
 import { HELD, deferred, heldModel, until as eventually } from './model.mjs';
-import { mockProviders, providerRoutes, providerTests, toolCall as tool } from './providers.mjs';
+import { longest, mockProviders, providerRoutes, providerTests, toolCall as tool } from './providers.mjs';
 import { sealedRunTests } from './sealed.mjs';
 import { signInTests } from './sign-in.mjs';
 import { authorization, createKey, registration, runKey } from './sign.mjs';
@@ -459,6 +459,15 @@ test('a locked timer blocks its session only and rollback allows replay', async 
   const last = await request('timer_2');
   assert.match(last.run.messages[1].content, /\["first", "answer to first"\]/);
   assert.equal(await psql("SELECT state FROM agent_jobs.conversation_timers WHERE run='timer_4'"), 'scheduled');
+});
+
+test('a conversation keeps the longest answer and goes on', async t => {
+  providers.script('write a book', { content: longest() });
+  await conversations(t);
+  await psql(`INSERT INTO agent_jobs.conversation_timers (session, operation, input, run, due, state) VALUES
+    ('book','one','write a book','book_1',1,'scheduled'), ('book','two','and then','book_2',1,'scheduled')`);
+  await until("SELECT string_agg(state || ' ' || octet_length(answer), ',' ORDER BY position) FROM agent_jobs.turns WHERE session='book'",
+    'completed 131072,completed 18');
 });
 
 for (const provider of ['anthropic','openrouter']) test('text stream of '+provider+' uses revised goal and commits only at its end', async t => {

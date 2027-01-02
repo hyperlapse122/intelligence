@@ -1,7 +1,7 @@
 use intelligence_core::space::valid_id;
 use intelligence_core::{
     Command, Effect, memory,
-    provider::{EMBEDDINGS, End, Provider, Reply, embedding},
+    provider::{EMBEDDINGS, End, Provider, REPLY_LIMIT, Reply, embedding},
     stream::Completion,
     trace::{HEADER, TraceId, TraceResult},
 };
@@ -24,7 +24,6 @@ use worker::{
 };
 
 const MAX_TOOL_TEXT: usize = 16 * 1024;
-const MAX_REPLY: usize = 256 * 1024;
 /// What the Vectorize index was created with.
 const DIMENSIONS: u32 = 768;
 const MAX_REPAIRED_SPACES: u64 = 100;
@@ -132,7 +131,7 @@ async fn complete(
     let status = response.status_code();
     let success = (200..300).contains(&status);
     let Some(sink) = sink.filter(|_| success) else {
-        let limit = if success { MAX_REPLY } else { MAX_TOOL_TEXT };
+        let limit = if success { REPLY_LIMIT } else { MAX_TOOL_TEXT };
         let bytes = read_body(&mut response, limit).await;
         let model = body["model"].as_str().unwrap_or_default();
         return Ok(provider.reply(model, status, &bytes));

@@ -1,10 +1,14 @@
 //! Incremental text completions of either provider. Deltas are provisional until commit.
-use crate::provider::{End, Provider, Reply};
+use crate::{
+    TEXT_LIMIT,
+    provider::{End, Provider, Reply},
+};
 use serde_json::{Map, Value, json};
 
-/// Framing takes far more room than the text, which has its own limit.
-const RAW_LIMIT: usize = 4 * 1024 * 1024;
-const TEXT_LIMIT: usize = 65536;
+/// Only the current line and the text are kept, so the whole stream may be far longer. A chunk of
+/// one token takes some hundred bytes, and reasoning comes in such chunks too.
+const LINE_LIMIT: usize = 256 * 1024;
+const STREAM_LIMIT: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -53,7 +57,7 @@ impl Completion {
     pub fn push(&mut self, bytes: &[u8]) -> String {
         let before = self.text.len();
         self.size = self.size.saturating_add(bytes.len());
-        if self.size > RAW_LIMIT {
+        if self.size > STREAM_LIMIT {
             self.phase = Phase::Lost;
         }
         for &byte in bytes {
@@ -62,6 +66,9 @@ impl Completion {
             }
             if byte != b'\n' {
                 self.pending.push(byte);
+                if self.pending.len() > LINE_LIMIT {
+                    self.phase = Phase::Lost;
+                }
                 continue;
             }
             let line = std::mem::take(&mut self.pending);

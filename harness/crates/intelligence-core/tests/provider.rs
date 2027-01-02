@@ -1,11 +1,14 @@
 use intelligence_core::{
-    Command, Effect, Run,
+    Command, Effect, Run, Status,
     provider::{End, Provider, Reply, embedding},
     routing::Route,
     stream::Completion,
     usage::{Rates, Usage},
 };
 use serde_json::{Value, json};
+
+/// What an answer may hold.
+const TEXT_LIMIT: usize = 128 * 1024;
 
 fn route(provider: &str) -> Route {
     serde_json::from_value(json!({"alias":"r","tools":["memory_get","artifact_get","delegate"],
@@ -443,7 +446,7 @@ fn anthropic_stream() {
         assert_eq!(end(reply), rejected(want));
     }
     let tool = json!({"type":"content_block_start","content_block":{"type":"tool_use"}});
-    let long = json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"x".repeat(65536)}});
+    let long = json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"x".repeat(TEXT_LIMIT)}});
     for (event, want) in [
         (tool, "Unexpected stream action"),
         (long, "Answer too large"),
@@ -476,8 +479,39 @@ fn a_stream_that_never_ends_is_given_up() {
         let mut c = Completion::new(provider);
         let line = [b':'; 64 * 1024];
         let chunks = std::iter::from_fn(|| (!c.ended()).then(|| c.push(&line))).take(100);
-        assert!(chunks.count() < 100);
+        assert_eq!(chunks.count(), 5, "256 KiB without the end of a line");
         assert_eq!(end(c.finish()), json!("Uncertain"));
+
+        let mut c = Completion::new(provider);
+        let mut line = line;
+        line[line.len() - 1] = b'\n';
+        let chunks = std::iter::from_fn(|| (!c.ended()).then(|| c.push(&line))).take(1000);
+        assert_eq!(chunks.count(), 513, "32 MiB of short lines");
+        assert_eq!(end(c.finish()), json!("Uncertain"));
+    }
+}
+
+#[test]
+fn the_longest_answer_is_whole_as_json_and_as_a_stream() {
+    for (size, whole) in [(TEXT_LIMIT, true), (TEXT_LIMIT + 1, false)] {
+        let text = "x".repeat(size);
+        let reply = json!({"stop_reason":"end_turn","content":[{"type":"text","text":text}],"usage":{"output_tokens":16384}});
+        let mut c = Completion::new(Provider::Anthropic);
+        for event in [
+            json!({"type":"content_block_delta","delta":{"type":"text_delta","text":text}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+            json!({"type":"message_stop"}),
+        ] {
+            c.push(format!("data: {event}\n").as_bytes());
+        }
+        for reply in [
+            Provider::Anthropic.reply("m", 200, reply.to_string().as_bytes()),
+            c.finish(),
+        ] {
+            let mut run = routed("anthropic");
+            run.apply(Command::Model { reply }).unwrap();
+            assert_eq!(matches!(run.status, Status::Completed(_)), whole, "{size}");
+        }
     }
 }
 

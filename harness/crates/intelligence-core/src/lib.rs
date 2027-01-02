@@ -116,6 +116,11 @@ pub struct Run {
     pending: VecDeque<Call>,
 }
 
+/// Bytes of text in one message of a model. The most tokens that a route may allow fit, in English
+/// and in Korean, because a longer answer is paid for and lost.
+const TEXT_LIMIT: usize = 128 * 1024;
+/// Bytes of the history that a run keeps. The longest answer leaves room for what follows it.
+const HISTORY_LIMIT: usize = 2 * TEXT_LIMIT;
 /// Characters of the output of a tool that a run keeps.
 const OUTPUT_LIMIT: usize = 8192;
 
@@ -596,7 +601,7 @@ impl Run {
     }
 
     fn next(&mut self) {
-        self.trim_history(131072);
+        self.trim_history(HISTORY_LIMIT);
         self.status = if self.pending.front().is_some_and(|c| {
             external(c) || matches!(c.name.as_str(), "memory_put" | "artifact_put" | "browse")
         }) {
@@ -618,7 +623,7 @@ fn replay(msg: &Value) -> Result<Option<Value>, String> {
 /// Providers refuse a blank text in a later request.
 fn text(msg: &Value) -> Result<Option<String>, String> {
     match msg["content"].as_str().filter(|s| !s.trim().is_empty()) {
-        Some(text) if text.len() > 65536 => Err("missing or oversized answer".into()),
+        Some(text) if text.len() > TEXT_LIMIT => Err("missing or oversized answer".into()),
         text => Ok(text.map(String::from)),
     }
 }

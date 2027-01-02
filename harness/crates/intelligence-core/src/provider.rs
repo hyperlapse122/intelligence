@@ -13,6 +13,9 @@ pub enum Provider {
     OpenRouter,
 }
 
+/// Bytes of a reply that a host reads. The longest text fits with escapes and reasoning.
+pub const REPLY_LIMIT: usize = 1024 * 1024;
+
 /// What came of a model call. A provider also charges for calls without an answer, so what it
 /// reported as used stands apart from how the call ended.
 #[derive(Clone, Debug, Serialize, Deserialize)]

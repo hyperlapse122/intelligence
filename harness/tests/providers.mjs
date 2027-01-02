@@ -69,6 +69,8 @@ export function mockProviders({ held, credentials, reply }) {
     of: goal => calls.filter(call => call.goal === goal),
     async handle(request, response) {
       let text = '';
+      // A character may arrive in two chunks.
+      request.setEncoding('utf8');
       for await (const chunk of request) text += chunk;
       const body = JSON.parse(text);
       const [, provider, ...path] = request.url.split('/');
@@ -139,6 +141,12 @@ const raw = {
     error: (error_type, code = 504) => ({ error: { code, message: 'private-text-91c2', metadata: { error_type } } }),
   },
 };
+
+/** An answer of the 128 KiB that a run takes. */
+export function longest() {
+  const line = '긴답변입니다\n', size = Buffer.byteLength(line), rest = 128 * 1024 % size;
+  return line.repeat(Math.floor(128 * 1024 / size)) + 'x'.repeat(rest);
+}
 
 /**
  * `host.providers` is the mock that the host calls. `host.stream(who, id)` steps a new run, reads
@@ -284,6 +292,25 @@ export function providerTests(host) {
       assert.deepEqual([run.tokens, run.unmetered_requests, calls.length], [30, 0, 1]);
     });
 
+    check('the longest answer of ' + provider + ' is saved and stays in the next requests', async () => {
+      const { json, stream, end, done } = raw[provider];
+      const text = longest();
+      const streamed = await live(provider, 'long stream ' + provider, stream(text, done) + end);
+      assert.ok(streamed.run.status.Completed === text, JSON.stringify(streamed.run.status).slice(0, 80));
+
+      // Some servers escape every character outside of ASCII.
+      const escaped = json(text, done).replace(/[^\0-\x7f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+      let { run, version, id, calls } = await drive(provider, 'long ' + provider, { status: 200, body: escaped },
+        { tool_calls: [toolCall('memory_get', { key: 'missing' })] }, { content: 'finished' });
+      assert.ok(run.status.Completed === text, JSON.stringify(run.status).slice(0, 80));
+      await post(id, 'enqueue', { body: JSON.stringify({ message_id: 'next', content: 'Shorten it.' }) });
+      do ({ run, version } = await post(id, 'step', { version })); while (run.status === 'Ready');
+      assert.equal(run.status.Completed, 'finished');
+      calls = providers.of('long ' + provider);
+      assert.equal(calls.length, 3);
+      for (const { body } of calls.slice(1)) assert.ok(body.messages.some(({ content }) => content === text));
+    });
+
     check('text that ' + provider + ' writes beside a tool call stays in the history', async () => {
       const text = 'I will check the note first.';
       const call = { content: text, tool_calls: [toolCall('memory_get', { key: 'missing' })] };
@@ -318,6 +345,16 @@ export function providerTests(host) {
       for (const secret of ['private-text-91c2', 'odd_private_kind', ...host.secrets]) assert.ok(!seen.includes(secret), secret);
     });
   }
+
+  check('a long reasoning before a streamed answer does not lose it', async () => {
+    const thought = { model: 'dated', choices: [{ index: 0, delta: { role: 'assistant', content: '', reasoning: ' the',
+      reasoning_details: [{ type: 'reasoning.text', text: ' the', format: 'anthropic-claude-v1', index: 0 }] }, finish_reason: null }] };
+    const { stream, end, done } = raw.openrouter;
+    const body = sse([thought]).repeat(25000) + stream('The answer.', done) + end;
+    assert.ok(body.length > 5e6);
+    const { run, calls } = await live('openrouter', 'long reasoning', body);
+    assert.deepEqual([run.status, calls.length], [{ Completed: 'The answer.' }, 1]);
+  });
 
   check('openrouter gets reasoning without details back as it came', async () => {
     const { run, calls } = await drive('openrouter', 'raw reasoning',
