@@ -8,8 +8,12 @@ publish.workspace = true
 intelligence-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ring = "0.17"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
+sha2 = "0.10"
 jiff = "0.2"
+
+[dev-dependencies]
+ring = "0.17"
 
 [lints]
 workspace = true

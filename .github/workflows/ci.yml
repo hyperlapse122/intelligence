@@ -55,7 +55,7 @@ jobs:
       - run: cargo test --locked -p intelligence-database --all-features --example d1-migration
       - run: cargo test --locked -p intelligence-integrations -- --ignored
       - run: rustup target add wasm32-unknown-unknown
-      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence-worker -- -D warnings
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -p intelligence-worker -- -D warnings
       - run: cargo run --locked -p intelligence-database --example d1-migration --features sqlite,d1 -- "$RUNNER_TEMP/d1-migrations"
       - run: cargo build --locked --target wasm32-unknown-unknown -p intelligence-worker
       - run: cargo build --locked -p intelligence-native
