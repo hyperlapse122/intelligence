@@ -25,7 +25,8 @@ python -m pip install -r apps/orbit/requirements.txt
 
 [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md)
 runs the setup action in [t3.json](t3.json) when it creates a worktree.
-For an existing checkout or a worktree created with Git, run the same command
+T3 skips setup when an agent creates a worktree below Full access. In that
+case, in existing checkouts, or after `git worktree add`, run the same command
 at the repository root. Use Node.js 26 with npm. The first run needs registry
 access unless npm has cached the pinned CLI.
 
