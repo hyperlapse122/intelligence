@@ -51,6 +51,7 @@ struct InsightPanel: View {
     @State private var day = Date()
     @State private var duration = 30
     @State private var editing: RecordForm?
+    @State private var generations: [String:Int] = [:]
     @State private var deletion: Int?
     @State private var summary: Object = [:]
     private let operations = ["map","pre","post","decisions","risks","onboarding","policy","audit"]
@@ -114,6 +115,8 @@ struct InsightPanel: View {
     private func reload() {
         if page == .teamReport { report(); return }
         send("list") { data in
+            deletion = nil
+            generations = data["generations"] as? [String:Int] ?? [:]
             rows = data[page == .research ? "goals" : "items"] as? [Object] ?? []
             selected = [:]; summary = [:]
             if rows.isEmpty { notice = "아직 등록한 항목이 없습니다." }
@@ -300,8 +303,14 @@ struct InsightPanel: View {
         }.confirmationDialog("이 기록을 삭제할까요?",isPresented:Binding(get:{ deletion != nil },set:{ if !$0 { deletion = nil } }),titleVisibility:.visible,presenting:deletion) { i in
             Button("삭제",role:.destructive) {
                 guard rows.indices.contains(i) else { return }
-                send("delete",["expected":rows[i],"kind":rows[i]["kind"] as? String ?? "","id":rows[i]["id"] as? String ?? ""]) { _ in
-                    rows.remove(at:i); summary = [:]
+                guard let kind = rows[i]["kind"] as? String, let id = rows[i]["id"] as? String else { return }
+                let generation = generations["\(kind):\(id)"] ?? 0
+                send("delete",["expected":rows[i],"kind":kind,"id":id,"generation":generation]) { result in
+                    if result["restored"] as? Bool == true {
+                        notice = "다른 기기에서 복원한 기록을 유지했습니다. 기록을 새로고침해 주세요."
+                    } else {
+                        rows.remove(at:i); summary = [:]
+                    }
                 }
             }
         }
