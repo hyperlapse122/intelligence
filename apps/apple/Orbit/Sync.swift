@@ -118,7 +118,7 @@ extension Store {
         guard authorized else { return false }
         queue = try s.queuedGoals(team)
         defer { if let current = try? s.queuedGoals(team) { queue = current } }
-        let changed = try await s.deliverGoals(team,eventLimit:eventLimit) { item in
+        let changed = try await s.deliverGoals(team) { item in
             try await call("submit",item)
         }
         if try !s.queuedGoals(team).isEmpty {

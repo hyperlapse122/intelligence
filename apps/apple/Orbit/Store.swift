@@ -238,7 +238,7 @@ import Network
         expire()
         if action == "submit" {
             await perform {
-                guard authorized, (args["writes"] as? [Object] ?? []).count <= eventLimit,
+                guard authorized, Offline.canEnqueue(args,eventLimit:eventLimit),
                       args["writes"] == nil || team == nil else { throw Problem.invalid }
                 if lifetime == 0 && !online { throw Problem.offline }
                 try enqueue(args)
