@@ -1,4 +1,5 @@
 use intelligence_jobs::{Budget, BudgetError};
+use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::test]
@@ -70,33 +71,30 @@ async fn concurrent_reservation_and_settlement() {
         goal_budget.reserve("goal2", 0, 2).await,
         Err(BudgetError::GoalLimit)
     ));
-    assert!(
-        goal_budget
-            .settle_usage("goal1", 0, 1, 1, 1_000_000, 1_000_000)
-            .await
-            .unwrap()
-    );
+    assert!(goal_budget.settle("goal1", 0, 2).await.unwrap());
     goal_budget.reserve("goal2", 0, 2).await.unwrap();
-    let priced = goal_budget
-        .clone()
-        .with_rates(std::collections::BTreeMap::from([(
-            "test".into(),
-            [1_000_000, 2_000_000],
-        )]))
-        .unwrap();
-    let before = serde_json::json!({"run":{"usage":[]}});
-    let after = serde_json::json!({"run":{"usage":[{"model":"test","prompt_tokens":2,"completion_tokens":3}]}});
-    assert!(
-        priced
-            .settle_response("goal2", 0, &before, &after)
-            .await
-            .unwrap()
-    );
-    let actual: i64 = sqlx::query_scalar("SELECT actual FROM charges WHERE run='goal2'")
-        .fetch_one(&scoped)
-        .await
-        .unwrap();
-    assert_eq!(actual, 8);
+    let rates = |value| serde_json::from_value(value).unwrap();
+    let priced = |value| goal_budget.clone().with_rates(rates(value));
+    let before = json!({"run":{"usage":[]}});
+    let after = json!({"run":{"usage":[{"model":"test","prompt_tokens":22,"completion_tokens":3,
+        "cache_read_tokens":10,"cache_write_tokens":10}]}});
+    // Without the rate for a cache write the whole reservation stays.
+    let partial = priced(json!({"test":{"input":1_000_000,"output":2_000_000}})).unwrap();
+    let settled = partial.settle_response("goal2", 0, &before, &after);
+    assert!(!settled.await.unwrap());
+    let actual = || sqlx::query_scalar("SELECT actual FROM charges WHERE run='goal2'");
+    let open: Option<i64> = actual().fetch_one(&scoped).await.unwrap();
+    assert_eq!(open, None);
+    let full = json!({"test":{"input":1_000_000,"output":2_000_000,"cache_read":100_000,"cache_write":1_500_000}});
+    let settled = priced(full)
+        .unwrap()
+        .settle_response("goal2", 0, &before, &after)
+        .await;
+    assert!(settled.unwrap());
+    let paid: Option<i64> = actual().fetch_one(&scoped).await.unwrap();
+    assert_eq!(paid, Some(2 + 1 + 15 + 6));
+    let dear = json!({"test":{"input":1,"output":1,"cache_write":1_000_000_001_u64}});
+    assert!(matches!(priced(dear), Err(BudgetError::Invalid)));
     scoped.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&pool)

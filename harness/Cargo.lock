@@ -1420,6 +1420,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures",
+ "intelligence-core",
  "intelligence-database",
  "intelligence-storage",
  "intelligence-transport",

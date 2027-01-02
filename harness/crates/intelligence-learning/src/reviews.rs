@@ -149,7 +149,9 @@ impl Reviews {
             self.budget.reserve(&operation, 0).await?;
             let response = gateway(answer.to_owned(), current.clone()).await?;
             let usage = &response["usage"];
-            let entry = json!({"model":response["model"],"prompt_tokens":usage["prompt_tokens"],"completion_tokens":usage["completion_tokens"]});
+            let cached = &usage["prompt_tokens_details"];
+            let entry = json!({"model":response["model"],"prompt_tokens":usage["prompt_tokens"],"completion_tokens":usage["completion_tokens"],
+                "cache_read_tokens":cached["cached_tokens"],"cache_write_tokens":cached["cache_write_tokens"]});
             self.budget
                 .settle(
                     &operation,

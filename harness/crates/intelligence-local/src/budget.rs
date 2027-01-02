@@ -1,6 +1,7 @@
 use super::*;
+use intelligence_core::usage::{Rates, charge};
 use intelligence_database::local_store::budget::{self as store, Ledger};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub struct GoalLimit;
@@ -16,14 +17,14 @@ pub struct Budget {
     pub(crate) review: bool,
     daily: i64,
     ceiling: i64,
-    rates: HashMap<String, (u64, u64)>,
+    rates: BTreeMap<String, Rates>,
 }
 impl Budget {
     pub fn new(
         workspace: Workspace,
         daily: i64,
         ceiling: i64,
-        rates: HashMap<String, (u64, u64)>,
+        rates: BTreeMap<String, Rates>,
         review: bool,
     ) -> Result<Self> {
         ensure!(
@@ -32,10 +33,7 @@ impl Budget {
                 .all(|n| (1..=1_000_000_000_000).contains(&n)),
             "Invalid spending limits"
         );
-        ensure!(
-            rates.values().all(|&(a, b)| a.max(b) <= 1_000_000_000),
-            "Invalid price"
-        );
+        ensure!(rates.values().all(Rates::valid), "Invalid price");
         Ok(Self {
             workspace,
             daily,
@@ -80,27 +78,11 @@ impl Budget {
         tx.commit().await?;
         Ok(())
     }
+    /// An unknown price retains the full reservation.
     pub async fn settle(&self, run: &str, before: &Value, after: &Value) -> Result<()> {
-        let usage = after["run"]["usage"].as_array().context("Missing usage")?;
-        if usage.len()
-            != before["run"]["usage"]
-                .as_array()
-                .context("Missing prior usage")?
-                .len()
-                + 1
-        {
-            return Ok(());
-        }
-        let entry = &usage[usage.len() - 1];
-        let (Some(&(a, b)), Some(p), Some(c)) = (
-            entry["model"].as_str().and_then(|m| self.rates.get(m)),
-            entry["prompt_tokens"].as_u64(),
-            entry["completion_tokens"].as_u64(),
-        ) else {
+        let Some(actual) = charge(&self.rates, before, after) else {
             return Ok(());
         };
-        let actual =
-            i64::try_from((p as u128 * a as u128 + c as u128 * b as u128).div_ceil(1_000_000))?;
         let version = before["version"].as_i64().context("Missing version")?;
         self.ledger()
             .settle(&self.workspace.db, run, version, actual)

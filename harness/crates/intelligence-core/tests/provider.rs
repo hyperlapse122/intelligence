@@ -3,6 +3,7 @@ use intelligence_core::{
     provider::{End, Provider, Reply, embedding},
     routing::Route,
     stream::Completion,
+    usage::{Rates, Usage},
 };
 use serde_json::{Value, json};
 
@@ -314,6 +315,68 @@ fn an_error_shows_a_documented_kind_only() {
     }
     assert_eq!(error(Anthropic, "timeout_error"), json!("Uncertain"));
     assert_eq!(error(OpenRouter, "timeout"), json!("Uncertain"));
+}
+
+#[test]
+fn cached_input_has_its_own_price() {
+    let rates = |read, write| Rates {
+        input: 1_000_000,
+        output: 5_000_000,
+        cache_read: read,
+        cache_write: write,
+    };
+    let full = rates(Some(100_000), Some(1_250_000));
+    let bodies = [
+        (
+            Provider::Anthropic,
+            json!({"content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":40,"output_tokens":7}}),
+        ),
+        (
+            Provider::OpenRouter,
+            json!({"usage":{"prompt_tokens":150,"completion_tokens":7,"total_tokens":157,"prompt_tokens_details":{"cached_tokens":100,"cache_write_tokens":40}}}),
+        ),
+    ];
+    for (provider, body) in bodies {
+        let usage = provider.reply("m", 200, body.to_string().as_bytes()).usage;
+        assert_eq!(
+            (usage.prompt_tokens, usage.total_tokens),
+            (Some(150), Some(157))
+        );
+        assert_eq!(
+            (usage.cache_read_tokens, usage.cache_write_tokens),
+            (Some(100), Some(40))
+        );
+        assert_eq!(full.cost(&usage), Some(10 + 10 + 50 + 35));
+        // Without a rate of its own a read costs as much as other input, and a write is unknown.
+        assert_eq!(
+            rates(None, full.cache_write).cost(&usage),
+            Some(10 + 100 + 50 + 35)
+        );
+        assert_eq!(rates(full.cache_read, None).cost(&usage), None);
+        let unwritten = Usage {
+            cache_write_tokens: None,
+            ..usage.clone()
+        };
+        assert_eq!(rates(None, None).cost(&unwritten), Some(150 + 35));
+        let impossible = Usage {
+            prompt_tokens: Some(139),
+            ..usage
+        };
+        assert_eq!(full.cost(&impossible), None);
+    }
+    let one = Usage {
+        prompt_tokens: Some(1),
+        completion_tokens: Some(0),
+        ..Usage::default()
+    };
+    let cheap = Rates {
+        input: 1,
+        output: 1,
+        cache_read: None,
+        cache_write: None,
+    };
+    assert_eq!(cheap.cost(&one), Some(1), "a part of a unit counts as one");
+    assert_eq!(cheap.cost(&Usage::default()), None);
 }
 
 fn events(list: &[Value]) -> String {

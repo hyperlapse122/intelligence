@@ -427,10 +427,9 @@ async fn grouped_work_survives_worker_replacement() {
     );
     let budget = Budget::new(pool.clone(), 1000, 50)
         .unwrap()
-        .with_rates(std::collections::BTreeMap::from([(
-            "test".into(),
-            [1_000_000, 2_000_000],
-        )]))
+        .with_rates(
+            serde_json::from_value(json!({"test":{"input":1_000_000,"output":2_000_000}})).unwrap(),
+        )
         .unwrap();
     budget.initialize().await.unwrap();
     let endpoint = format!("http://{address}");
