@@ -9,7 +9,10 @@ pub mod memory {
         pub key: String,
         #[sea_orm(column_type = "Text")]
         pub value: String,
-        pub indexed: Option<bool>,
+        /// The model and the width of its vector in the index, or nothing until it has one.
+        #[sea_orm(column_type = "Text", nullable)]
+        pub embedding_model: Option<String>,
+        pub embedding_width: Option<i32>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

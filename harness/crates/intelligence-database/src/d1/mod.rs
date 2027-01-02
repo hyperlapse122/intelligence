@@ -6,13 +6,30 @@ use crate::entities::cloud::memory;
 pub use proxy::connect;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
-    sea_query::{Expr, ExprTrait, OnConflict, Query},
+    QueryOrder, QuerySelect, QueryTrait,
+    sea_query::{Expr, ExprTrait, OnConflict, Query, SimpleExpr},
 };
 
 /// Work that no request asks for needs an app that could still sign one. Any key of the app
 /// counts, so that a key change does not leave accepted memory out of the index.
 const APP_HAS_KEY: &str = "substr(tenant, 1, instr(tenant, '_') - 1) IN (SELECT app FROM app_keys)";
+
+/// The model that a deployment embeds with and the width of its vectors. Only vectors with the same
+/// two are comparable.
+#[derive(Clone, Copy)]
+pub struct Embedder<'a> {
+    pub model: &'a str,
+    pub width: u32,
+}
+impl Embedder<'_> {
+    /// Entries without a comparable vector in the index.
+    fn missing(self) -> SimpleExpr {
+        Expr::cust_with_values(
+            "(embedding_model IS NOT ? OR embedding_width IS NOT ?)",
+            [sea_orm::Value::from(self.model), self.width.into()],
+        )
+    }
+}
 
 pub struct Store {
     db: DatabaseConnection,
@@ -28,12 +45,16 @@ impl Store {
     }
     /// Spaces of apps with a registered key and memory that waits for the index, in random order so that
     /// one that keeps failing cannot hold back the others.
-    pub async fn pending(db: &DatabaseConnection, limit: u64) -> Result<Vec<Self>, DbErr> {
-        use memory::Column::{Indexed, Tenant};
+    pub async fn pending(
+        db: &DatabaseConnection,
+        embedder: Embedder<'_>,
+        limit: u64,
+    ) -> Result<Vec<Self>, DbErr> {
+        use memory::Column::Tenant;
         let spaces: Vec<String> = memory::Entity::find()
             .select_only()
             .column(Tenant)
-            .filter(Indexed.is_null().or(Indexed.eq(false)))
+            .filter(embedder.missing())
             .filter(Expr::cust(APP_HAS_KEY))
             .group_by(Tenant)
             .order_by_asc(Expr::cust("random()"))
@@ -56,9 +77,11 @@ impl Store {
         &self.tenant
     }
 
-    /// Vectorize supplies ranking only. Resolve identifiers inside this space in one read.
+    /// Vectorize supplies ranking only. Resolve identifiers inside this space in one read, without
+    /// entries that changed since.
     pub async fn ranked_memory(
         &self,
+        embedder: Embedder<'_>,
         hits: &[(String, f64)],
     ) -> Result<Vec<(String, f64, String, String)>, DbErr> {
         use memory::Column::{Key, Tenant, Value};
@@ -79,6 +102,7 @@ impl Store {
             .from(memory::Entity)
             .and_where(Expr::col(Tenant).eq(self.tenant()))
             .and_where(Expr::col(sea_orm::sea_query::Alias::new("rowid")).is_in(ids))
+            .and_where(embedder.missing().not())
             .to_owned();
         let mut records = std::collections::BTreeMap::new();
         for row in self.db.query_all(DbBackend::Sqlite.build(&q)).await? {
@@ -98,8 +122,12 @@ impl Store {
             .collect())
     }
     /// Entries ranked by the share of the words of the query that they contain, in the shape of
-    /// [`Self::ranked_memory`].
-    pub async fn matching(&self, query: &str) -> Result<Vec<(String, f64, String, String)>, DbErr> {
+    /// [`Self::ranked_memory`] and without those that it can find.
+    pub async fn matching(
+        &self,
+        embedder: Option<Embedder<'_>>,
+        query: &str,
+    ) -> Result<Vec<(String, f64, String, String)>, DbErr> {
         use memory::Column::{Key, Tenant, Value};
         let words: Vec<_> = query.split_whitespace().take(16).collect();
         let mut score = Expr::cust("0");
@@ -118,6 +146,7 @@ impl Store {
             .expr_as(Expr::cust("'memory-' || rowid"), "vector_id")
             .filter(Tenant.eq(&self.tenant))
             .filter(score.clone().gt(0))
+            .apply_if(embedder, |rows, embedder| rows.filter(embedder.missing()))
             .order_by(score, sea_orm::Order::Desc)
             .order_by_asc(Key)
             .limit(5)
@@ -132,22 +161,26 @@ impl Store {
     /// Retry an idempotent index update once. A superseded write must not be replayed.
     pub async fn remember_indexed(
         &self,
+        embedder: Embedder<'_>,
         key: &str,
         value: &str,
         mut upsert: impl AsyncFnMut(&str) -> Result<(), DbErr>,
     ) -> Result<(), DbErr> {
         let id = self.remember(key, value).await?;
-        self.index(key, value, &id, &mut upsert).await
+        self.index(embedder, key, value, &id, &mut upsert).await
     }
 
-    pub async fn pending_index(&self) -> Result<Option<(String, String, String)>, DbErr> {
+    pub async fn pending_index(
+        &self,
+        embedder: Embedder<'_>,
+    ) -> Result<Option<(String, String, String)>, DbErr> {
         use memory::Column::*;
         memory::Entity::find()
             .select_only()
             .columns([Key, Value])
             .expr_as(Expr::cust("CAST(rowid AS TEXT)"), "vector_id")
             .filter(Tenant.eq(&self.tenant))
-            .filter(Indexed.is_null().or(Indexed.eq(false)))
+            .filter(embedder.missing())
             .filter(Expr::cust(APP_HAS_KEY))
             .order_by_asc(Key)
             .into_tuple()
@@ -157,6 +190,7 @@ impl Store {
 
     pub async fn index(
         &self,
+        embedder: Embedder<'_>,
         key: &str,
         value: &str,
         id: &str,
@@ -169,8 +203,13 @@ impl Store {
             upsert(id).await?;
         }
         use memory::Column::*;
+        // A value that changed in the meantime is left with a vector of the old one.
+        let current = |set: sea_orm::Value| {
+            Expr::cust_with_values("CASE WHEN value = ? THEN ? END", [value.into(), set])
+        };
         memory::Entity::update_many()
-            .col_expr(Indexed, Value.eq(value))
+            .col_expr(EmbeddingModel, current(embedder.model.into()))
+            .col_expr(EmbeddingWidth, current(embedder.width.into()))
             .filter(Tenant.eq(&self.tenant))
             .filter(Key.eq(key))
             .exec(&self.db)
@@ -187,7 +226,8 @@ impl Store {
             .on_conflict(
                 OnConflict::columns([Tenant, Key])
                     .update_column(Value)
-                    .value(Indexed, false)
+                    .value(EmbeddingModel, None::<String>)
+                    .value(EmbeddingWidth, None::<i32>)
                     .to_owned(),
             )
             .returning(Query::returning().expr(Expr::cust("CAST(rowid AS TEXT) AS vector_id")))
@@ -212,6 +252,11 @@ impl Store {
 mod tests {
     use super::*;
 
+    const CURRENT: Embedder = Embedder {
+        model: "current",
+        width: 768,
+    };
+
     #[tokio::test]
     async fn retry_reuses_the_vector_id_and_does_not_replay_superseded_writes() -> Result<(), DbErr>
     {
@@ -229,7 +274,7 @@ mod tests {
         .await?;
         let mut attempts = Vec::new();
         store
-            .remember_indexed("memo", "value", async |id| {
+            .remember_indexed(CURRENT, "memo", "value", async |id| {
                 attempts.push(id.to_owned());
                 if attempts.len() == 1 {
                     Err(DbErr::Custom("timeout".into()))
@@ -240,10 +285,10 @@ mod tests {
             .await?;
         assert_eq!(attempts.len(), 2);
         assert_eq!(attempts[0], attempts[1]);
-        assert!(store.pending_index().await?.is_none());
+        assert!(store.pending_index(CURRENT).await?.is_none());
         let mut calls = 0;
         let result = store
-            .remember_indexed("memo", "stale", async |_| {
+            .remember_indexed(CURRENT, "memo", "stale", async |_| {
                 calls += 1;
                 store.remember("memo", "current").await?;
                 Err(DbErr::Custom("timeout".into()))
@@ -251,10 +296,12 @@ mod tests {
             .await;
         assert!(result.is_err());
         assert_eq!(calls, 1);
-        let (key, value, id) = store.pending_index().await?.unwrap();
+        let (key, value, id) = store.pending_index(CURRENT).await?.unwrap();
         assert_eq!(value, "current");
-        store.index(&key, &value, &id, async |_| Ok(())).await?;
-        assert!(store.pending_index().await?.is_none());
+        store
+            .index(CURRENT, &key, &value, &id, async |_| Ok(()))
+            .await?;
+        assert!(store.pending_index(CURRENT).await?.is_none());
         assert_eq!(store.recall("memo").await?.as_deref(), Some("current"));
         Ok(())
     }
@@ -282,8 +329,15 @@ mod tests {
         ] {
             db.execute_unprepared(change).await?;
             // A search repairs its own space, and the schedule looks for spaces first.
-            assert_eq!(store.pending_index().await?.is_some(), allowed, "{change}");
-            assert_eq!(Store::pending(&db, 1).await?.len(), usize::from(allowed));
+            assert_eq!(
+                store.pending_index(CURRENT).await?.is_some(),
+                allowed,
+                "{change}"
+            );
+            assert_eq!(
+                Store::pending(&db, CURRENT, 1).await?.len(),
+                usize::from(allowed)
+            );
         }
         Ok(())
     }
@@ -303,13 +357,13 @@ mod tests {
         store.remember("flower", "a red ORCHID in spring").await?;
         store.remember("meal", "soup").await?;
         space("bob_home").remember("other", "red orchid").await?;
-        let found = store.matching("red orchid").await?;
+        let found = store.matching(None, "red orchid").await?;
         let found: Vec<_> = found
             .iter()
             .map(|(_, score, key, _)| (key.as_str(), *score))
             .collect();
         assert_eq!(found, [("flower", 1.), ("color", 0.5)]);
-        assert!(store.matching("x' = 'x").await?.is_empty());
+        assert!(store.matching(None, "x' = 'x").await?.is_empty());
         Ok(())
     }
 
@@ -331,6 +385,11 @@ mod tests {
         assert_eq!(alice.remember("k", "second").await?, id);
         assert_eq!(bob.recall("k").await?, None);
         let other = bob.remember("k", "private").await?;
+        for (store, id, value) in [(&alice, &id, "second"), (&bob, &other, "private")] {
+            store
+                .index(CURRENT, "k", value, id, async |_| Ok(()))
+                .await?;
+        }
         assert_ne!(other, id);
         let hits = vec![
             (format!("memory-{other}"), 1.),
@@ -339,10 +398,75 @@ mod tests {
             ("invalid".to_owned(), 0.5),
         ];
         assert_eq!(
-            alice.ranked_memory(&hits).await?,
+            alice.ranked_memory(CURRENT, &hits).await?,
             vec![(format!("memory-{id}"), 0.8, "k".into(), "second".into())]
         );
         assert_eq!(alice.recall("k").await?.as_deref(), Some("second"));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_entry_is_found_by_its_words_until_it_has_a_comparable_vector() -> Result<(), DbErr>
+    {
+        let db = sea_orm::Database::connect("sqlite::memory:").await?;
+        let mut migrations = crate::d1_migrations();
+        let vectors = migrations.pop().unwrap();
+        for (_, sql) in migrations {
+            db.execute_unprepared(&sql).await?;
+        }
+        db.execute_unprepared(
+            "INSERT INTO app_keys (app, id, public_key) VALUES ('alice', 'k1', 'x');
+             INSERT INTO memory (rowid, tenant, key, value, indexed) VALUES (7, 'alice_home', 'a', 'orchid', 1)",
+        )
+        .await?;
+        db.execute_unprepared(&vectors.1).await?;
+        let store = Store {
+            db: db.clone(),
+            tenant: "alice_home".into(),
+        };
+        let hits = [("memory-7".to_owned(), 1.)];
+        // Neither way finds an entry that the other one finds too.
+        let check = async |embedder: Embedder<'_>, indexed: bool| {
+            let near = store.ranked_memory(embedder, &hits).await?.len();
+            let words = store.matching(Some(embedder), "orchid").await?.len();
+            let waits = store.pending_index(embedder).await?.is_some();
+            let spaces = Store::pending(&db, embedder, 9).await?.len();
+            let found = (near, words, waits, spaces);
+            assert_eq!(
+                found,
+                if indexed {
+                    (1, 0, false, 0)
+                } else {
+                    (0, 1, true, 1)
+                }
+            );
+            assert_eq!(store.matching(None, "orchid").await?.len(), 1);
+            Ok::<_, DbErr>(())
+        };
+        check(CURRENT, false).await?;
+        let (key, value, id) = store.pending_index(CURRENT).await?.unwrap();
+        assert_eq!(id, "7");
+        store
+            .index(CURRENT, &key, &value, &id, async |_| Ok(()))
+            .await?;
+        check(CURRENT, true).await?;
+        check(
+            Embedder {
+                model: "other",
+                ..CURRENT
+            },
+            false,
+        )
+        .await?;
+        check(
+            Embedder {
+                width: 3,
+                ..CURRENT
+            },
+            false,
+        )
+        .await?;
+        store.remember("a", "another orchid").await?;
+        check(CURRENT, false).await
     }
 }

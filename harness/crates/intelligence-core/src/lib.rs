@@ -1,5 +1,6 @@
 //! Portable, checkpointable chat-completion loop. The host owns I/O and locking.
 pub mod journal;
+pub mod memory;
 pub mod provider;
 pub mod routing;
 pub mod space;
@@ -114,6 +115,9 @@ pub struct Run {
     messages: Vec<Value>,
     pending: VecDeque<Call>,
 }
+
+/// Characters of the output of a tool that a run keeps.
+const OUTPUT_LIMIT: usize = 8192;
 
 const EXTERNAL: [(&str, &[&str]); 17] = [
     ("file_read", &["path"]),
@@ -440,7 +444,8 @@ impl Run {
             (Ready, Command::Tool { output })
                 if self.child.as_ref().is_some_and(|r| r.output.is_none()) =>
             {
-                self.child.as_mut().unwrap().output = Some(output.chars().take(8192).collect());
+                self.child.as_mut().unwrap().output =
+                    Some(output.chars().take(OUTPUT_LIMIT).collect());
             }
             (Ready, Command::Tool { output })
                 if self.pending.front().is_some_and(|c| c.name != "delegate") =>
@@ -550,7 +555,7 @@ impl Run {
         let content = if matches!(self.status, Status::External) {
             output
         } else {
-            output.chars().take(8192).collect()
+            output.chars().take(OUTPUT_LIMIT).collect()
         };
         self.messages
             .push(json!({"role":"tool","tool_call_id":call.id,"content":content}));

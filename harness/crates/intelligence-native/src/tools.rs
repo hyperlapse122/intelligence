@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use intelligence_core::memory;
 use intelligence_core::provider::{EMBEDDINGS, End, Provider, Reply, embedding};
 use intelligence_core::stream::Completion;
 use intelligence_core::trace::{HEADER, TraceId, TraceResult};
@@ -301,16 +302,30 @@ impl App {
             "memory_search" => {
                 let Query { query } = parse(arguments)?;
                 let vector = self.embed(id, checked(&query, 4_096)?).await?;
-                let rows = db.search(&query, vector).await.map_err(storage_error)?;
-                let mut entries = Vec::new();
-                for (key, value) in rows {
-                    entries.push(json!({"key":key,"value":value}));
-                    if json!({"matches": entries}).to_string().len() > 8192 {
-                        entries.pop();
-                        break;
+                let embedding = vector
+                    .as_ref()
+                    .map(|(model, vector)| (*model, vector.len()));
+                let matching = db
+                    .matching(&query, embedding)
+                    .await
+                    .map_err(storage_error)?;
+                let nearest = match vector {
+                    Some((model, vector)) => {
+                        db.nearest(model, vector).await.map_err(storage_error)?
                     }
-                }
-                json!({"matches": entries}).to_string()
+                    None => Vec::new(),
+                };
+                let entries = |rows: Vec<(String, Value)>| {
+                    rows.into_iter()
+                        .map(|(key, value)| {
+                            let text = value
+                                .as_str()
+                                .map_or_else(|| value.to_string(), String::from);
+                            json!({"key":key,"value":memory::excerpt(&text)})
+                        })
+                        .collect()
+                };
+                json!({"matches": memory::join(entries(nearest), entries(matching))}).to_string()
             }
             "artifact_put" => {
                 let Entry { key, value } = parse(arguments)?;

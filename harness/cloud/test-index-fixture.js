@@ -24,28 +24,16 @@ const upstream = model => async request => {
   return network(new Request(model + "/" + request.url.slice(base.length), request));
 };
 
-let attempts = 0;
-let written;
-const SEARCH = {
-  async upsert([vector]) {
-    attempts++;
-    if (vector.namespace !== "alpha_home" || vector.values.length !== 768 || vector.metadata) {
-      throw new Error("Unexpected vector payload");
-    }
-    if (attempts === 1) {
-      written = vector.id;
-      throw new Error("Simulated lost acknowledgement");
-    }
-    if (vector.id !== written) throw new Error("Changed vector ID on retry");
-  },
-  async query(_, options) {
-    if (attempts !== 3 || options.namespace !== "alpha_home") throw new Error("Invalid index retry");
-    return {matches: [
-      {id:"memory-999",score:0.99,metadata:{text:"foreign"}},
-      {id:written,score:0.8,metadata:{text:"stale"}},
-      {id:written,score:0.7}
-    ]};
-  }
+const index = model => {
+  const ask = async (method, body) => {
+    const response = await network(model + "/index/" + method, {method:"POST", body:JSON.stringify(body)});
+    if (!response.ok) throw new Error("Simulated lost acknowledgement");
+    return response.json();
+  };
+  return {
+    upsert: vectors => ask("upsert", vectors),
+    query: (vector, options) => ask("query", {vector:[...vector], ...options}),
+  };
 };
 
 export default class TestHarness extends Harness {
@@ -54,9 +42,9 @@ export default class TestHarness extends Harness {
     globalThis.fetch = upstream(env.TEST_MODEL);
   }
   async scheduled(event) {
-    return super.scheduled.call({env:{...this.env,SEARCH},ctx:this.ctx},event);
+    return super.scheduled.call({env:{...this.env,SEARCH:index(this.env.TEST_MODEL)},ctx:this.ctx},event);
   }
   async fetch(request) {
-    return super.fetch.call({env:{...this.env, SEARCH},ctx:this.ctx},request);
+    return super.fetch.call({env:{...this.env,SEARCH:index(this.env.TEST_MODEL)},ctx:this.ctx},request);
   }
 }

@@ -2,6 +2,7 @@ import { runtimeTests } from "./test-runtime.mjs";
 import { commandCall } from "./space-client.ts";
 import { heldModel, until } from "../tests/model.mjs";
 import { mockProviders, providerRoutes, providerTests, toolCall } from "../tests/providers.mjs";
+import { memoryTests } from "../tests/memory.mjs";
 import { sealedRunTests } from "../tests/sealed.mjs";
 import { signInTests } from "../tests/sign-in.mjs";
 import { authorization, createKey, registration, runKey } from "../tests/sign.mjs";
@@ -74,7 +75,31 @@ const providers = mockProviders({
   },
   reply: (goal,messages,body) => ({content:body.stream?"hello":"ok"}),
 });
-const provider = createServer(providers.handle).listen(0,"127.0.0.1");
+// Vectorize in this process, so that it outlives a restart of the Worker.
+const index = {vectors:new Map(),upserts:[],
+  upsert([vector]) {
+    assert.deepEqual([vector.values.length,vector.metadata],[768,undefined]);
+    index.vectors.set(vector.id,vector);
+    return index.upserts.push(vector)>1;  // The acknowledgement of the first one gets lost.
+  },
+  query({vector,namespace,topK}) {
+    const size=v=>Math.hypot(...v);
+    const near=[...index.vectors.values()].filter(v=>v.namespace===namespace).map(({id,values})=>
+      ({id,score:values.reduce((sum,value,i)=>sum+value*vector[i],0)/size(values)/size(vector)}));
+    near.sort((a,b)=>b.score-a.score);
+    // An entry of another space and a repeated one must not reach a result.
+    return {matches:[{id:"memory-999",score:0.99,metadata:{text:"foreign"}},...near.slice(0,topK),...near.slice(0,1)]};
+  },
+};
+async function serve(request,response) {
+  const [,service,method]=request.url.split("/");
+  if (service!=="index") return providers.handle(request,response);
+  let text="";
+  for await (const chunk of request) text+=chunk;
+  const result=index[method](JSON.parse(text));
+  response.writeHead(result?200:500).end(JSON.stringify(result));
+}
+const provider = createServer(serve).listen(0,"127.0.0.1");
 await once(provider,"listening");
 const storage = mkdtempSync(tmpdir()+"/harness-worker-");
 const logs = [];
@@ -99,7 +124,7 @@ const options = {resourcePersistencePath:storage,
 let mf = new Miniflare(options);
 
 const host = {
-  name:"Worker", environment, model, providers, secrets:["gateway-token-4d1f"],
+  name:"Worker", environment, model, providers, index, secrets:["gateway-token-4d1f"],
   async connect() {
     host.db = await mf.getD1Database("STATE","harness");
     host.harness = await mf.getWorker("harness");
@@ -110,6 +135,11 @@ const host = {
     mf = new Miniflare(options);
     await host.connect();
   },
+  async embedding(model="embedder") {
+    options.workers[1].config.env.INTELLIGENCE_EMBEDDING_MODEL.value=model;
+    await host.restart();
+  },
+  found: ({matches}) => matches.map(({metadata})=>metadata.key),
   stream: async (who,id) => (await consume(who,"/stream/"+id)).text(),
   async expire() {
     const {outcome} = await host.harness.scheduled({scheduledTime:new Date(),cron:"*/5 * * * *"});
@@ -234,11 +264,10 @@ test("an approved call takes one bounded receipt", async () => {
 });
 
 runtimeTests(host);
+memoryTests(host);
 
 test("memory without an embedding model is found by its words", async () => {
-  const setting=options.workers[1].config.env.INTELLIGENCE_EMBEDDING_MODEL;
-  setting.value="";
-  await host.restart();
+  await host.embedding("");
   const embeddings=()=>providers.calls.filter(({path})=>path==="embeddings").length;
   const before=embeddings();
   assert.ok(before>0);

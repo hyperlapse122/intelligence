@@ -7,6 +7,8 @@ mod m20270102_000001_apps;
 mod m20270103_000001_sealed_runs;
 #[cfg(feature = "postgres")]
 mod m20270104_000001_plain_memory;
+#[cfg(all(feature = "d1", feature = "sqlite"))]
+mod m20270104_000002_memory_vectors;
 #[cfg(feature = "postgres")]
 mod native;
 #[cfg(feature = "postgres")]
@@ -78,6 +80,7 @@ fn chain(target: Target) -> Vec<Box<dyn MigrationTrait>> {
             baseline,
             Box::new(m20270102_000001_apps::Migration),
             Box::new(m20270103_000001_sealed_runs::Migration { old_runs: "runs" }),
+            Box::new(m20270104_000002_memory_vectors::Migration),
         ],
         #[cfg(feature = "sqlite")]
         Target::Local => vec![baseline],
@@ -107,10 +110,13 @@ pub fn d1_migrations() -> Vec<(String, String)> {
         .to_vec();
     runs.extend(tables(&m20270103_000001_sealed_runs::tables()));
     runs.push(m20270103_000001_sealed_runs::index().to_string(SqliteQueryBuilder));
+    let vectors = m20270104_000002_memory_vectors::changes()
+        .map(|change| change.to_string(SqliteQueryBuilder))
+        .to_vec();
     chain(Target::Cloud)
         .iter()
         .map(|version| version.name().to_owned())
-        .zip([batch(baseline), batch(apps), batch(runs)])
+        .zip([baseline, apps, runs, vectors].map(batch))
         .collect()
 }
 
@@ -134,68 +140,68 @@ pub(super) async fn validate(target: Target, manager: &SchemaManager<'_>) -> Res
     }
 }
 
-#[cfg(all(test, feature = "sqlite", feature = "d1"))]
-#[test]
-fn cloud_models_match_the_staged_schema() {
-    use crate::entities::{
-        access::{app_keys, app_requests, apps},
-        cloud::memory,
-        inbox, run,
-    };
-    let schema = sea_orm::Schema::new(sea_orm::DbBackend::Sqlite);
-    let expected = [
-        schema.create_table_from_entity(memory::Entity),
-        schema.create_table_from_entity(apps::Entity),
-        schema.create_table_from_entity(app_keys::Entity),
-        schema.create_table_from_entity(app_requests::Entity),
-        schema.create_table_from_entity(run::Entity),
-        schema.create_table_from_entity(inbox::Entity),
-    ]
-    .map(|table| table.to_string(SqliteQueryBuilder));
-    let batches: String = d1_migrations().into_iter().map(|(_, sql)| sql).collect();
-    let mut staged: Vec<&str> = Vec::new();
-    for sql in batches.split_terminator(";\n") {
-        if let Some(name) = sql.strip_prefix("DROP TABLE ") {
-            let created = format!("CREATE TABLE {name} ");
-            staged.retain(|table| !table.replace("IF NOT EXISTS ", "").starts_with(&created));
-        } else if sql.starts_with("CREATE TABLE") {
-            staged.push(sql);
-        }
-    }
-    assert_eq!(
-        staged, expected,
-        "Update the migration chain when changing a cloud model"
-    );
-}
-
 #[cfg(all(test, feature = "d1", feature = "sqlite"))]
-#[tokio::test]
-async fn cloudflare_batches_match_seaorm_up() -> Result<(), DbErr> {
-    use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let direct = sea_orm::Database::connect("sqlite::memory:").await?;
-    let staged = sea_orm::Database::connect("sqlite::memory:").await?;
-    let batches = d1_migrations();
-    let versions = chain(Target::Cloud);
-    assert_eq!(batches.len(), versions.len());
-    for (version, (name, sql)) in versions.iter().zip(batches) {
-        assert_eq!(version.name(), name);
-        version.up(&SchemaManager::new(&direct)).await?;
-        staged.execute_unprepared(&sql).await?;
+mod cloud_tests {
+    use super::*;
+    use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+
+    async fn empty() -> Result<DatabaseConnection, DbErr> {
+        sea_orm::Database::connect("sqlite::memory:").await
     }
-    let schema = Statement::from_string(
-        DbBackend::Sqlite,
-        "SELECT group_concat(sql, '|') AS ddl FROM (SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name)",
-    );
-    let expected = direct
-        .query_one(schema.clone())
-        .await?
-        .unwrap()
-        .try_get::<String>("", "ddl")?;
-    let actual = staged
-        .query_one(schema)
-        .await?
-        .unwrap()
-        .try_get::<String>("", "ddl")?;
-    assert_eq!(expected, actual);
-    Ok(())
+    /// The definition of every object of a type, in the order of their names.
+    async fn schema(db: &DatabaseConnection, kind: &str) -> Result<Vec<String>, DbErr> {
+        let sql = "SELECT sql FROM sqlite_schema WHERE type = ? AND sql IS NOT NULL ORDER BY name";
+        let query = Statement::from_sql_and_values(DbBackend::Sqlite, sql, [kind.into()]);
+        let rows = db.query_all(query).await?;
+        rows.iter().map(|row| row.try_get("", "sql")).collect()
+    }
+
+    #[tokio::test]
+    async fn cloud_models_match_the_staged_schema() -> Result<(), DbErr> {
+        use crate::entities::{
+            access::{app_keys, app_requests, apps},
+            cloud::memory,
+            inbox, run,
+        };
+        let schema_of = sea_orm::Schema::new(DbBackend::Sqlite);
+        let (staged, expected) = (empty().await?, empty().await?);
+        for (_, sql) in d1_migrations() {
+            staged.execute_unprepared(&sql).await?;
+        }
+        for table in [
+            schema_of.create_table_from_entity(memory::Entity),
+            schema_of.create_table_from_entity(apps::Entity),
+            schema_of.create_table_from_entity(app_keys::Entity),
+            schema_of.create_table_from_entity(app_requests::Entity),
+            schema_of.create_table_from_entity(run::Entity),
+            schema_of.create_table_from_entity(inbox::Entity),
+        ] {
+            expected.execute(DbBackend::Sqlite.build(&table)).await?;
+        }
+        assert_eq!(
+            schema(&staged, "table").await?,
+            schema(&expected, "table").await?,
+            "Update the migration chain when changing a cloud model"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cloudflare_batches_match_seaorm_up() -> Result<(), DbErr> {
+        let (direct, staged) = (empty().await?, empty().await?);
+        let batches = d1_migrations();
+        let versions = chain(Target::Cloud);
+        assert_eq!(batches.len(), versions.len());
+        for (version, (name, sql)) in versions.iter().zip(batches) {
+            assert_eq!(version.name(), name);
+            version.up(&SchemaManager::new(&direct)).await?;
+            staged.execute_unprepared(&sql).await?;
+        }
+        for kind in ["table", "index"] {
+            let found = schema(&staged, kind).await?;
+            assert!(!found.is_empty());
+            assert_eq!(schema(&direct, kind).await?, found);
+        }
+        Ok(())
+    }
 }

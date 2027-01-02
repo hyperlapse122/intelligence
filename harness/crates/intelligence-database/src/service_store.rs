@@ -40,26 +40,12 @@ impl<'a, C: ConnectionTrait> Store<'a, C> {
             .one(self.db)
             .await
     }
-    /// Nearest entries first when the deployment embeds memory, then entries that share words.
-    pub async fn search(
+    /// Entries ranked by how many words of the query they contain, without those that
+    /// [`Self::nearest`] can find with an embedding of this model and width.
+    pub async fn matching(
         &self,
         query: &str,
-        embedding: Option<(&str, Vec<f32>)>,
-    ) -> Result<Vec<(String, Json)>, DbErr> {
-        let model = embedding.as_ref().map(|(model, _)| *model);
-        let mut rows = match embedding {
-            Some((model, vector)) => self.nearest(model, vector).await?,
-            None => Vec::new(),
-        };
-        rows.extend(self.matching(query, model).await?);
-        Ok(rows)
-    }
-    /// Entries ranked by how many words of the query they contain, without those that `model`
-    /// embedded.
-    async fn matching(
-        &self,
-        query: &str,
-        model: Option<&str>,
+        embedding: Option<(&str, usize)>,
     ) -> Result<Vec<(String, Json)>, DbErr> {
         use memory::Column::*;
         let mut score = Expr::cust("0");
@@ -74,8 +60,11 @@ impl<'a, C: ConnectionTrait> Store<'a, C> {
             .columns([Key, Value])
             .filter(Tenant.eq(self.tenant))
             .filter(score.clone().gt(0));
-        if let Some(model) = model {
-            rows = rows.filter(EmbeddingModel.is_null().or(EmbeddingModel.ne(model)));
+        if let Some((model, width)) = embedding {
+            rows = rows.filter(Expr::cust_with_values(
+                "(embedding_model IS DISTINCT FROM $1 OR vector_dims(embedding) <> $2)",
+                [model.into(), sea_orm::Value::from(width as i32)],
+            ));
         }
         rows.order_by(score, sea_orm::Order::Desc)
             .order_by_asc(Key)
@@ -84,7 +73,8 @@ impl<'a, C: ConnectionTrait> Store<'a, C> {
             .all(self.db)
             .await
     }
-    async fn nearest(
+    /// Entries with a comparable vector, the nearest first.
+    pub async fn nearest(
         &self,
         model: &str,
         embedding: Vec<f32>,

@@ -84,16 +84,18 @@ export function runtimeTests(host) {
     const approved=await post("/runs/memory/approve",undefined,memory.version);
     const written=await post("/runs/memory/step",undefined,approved.version);
     assert.equal(written.run.status,"Ready");
-    await host.db.prepare("UPDATE memory SET indexed=0,value='current' WHERE tenant='alpha_home' AND key='memo'").run();
-    await host.db.prepare("UPDATE memory SET indexed=1 WHERE tenant='beta_home'").run();
-    await host.db.prepare("INSERT INTO memory(tenant,key,value,indexed) VALUES('removed_home','memo','old',0)").run();
+    const [lost,repeated]=host.index.upserts;
+    assert.equal(repeated.id,lost.id);
+    await host.db.prepare("UPDATE memory SET embedding_model=NULL,value='current' WHERE tenant='alpha_home' AND key='memo'").run();
+    await host.db.prepare("UPDATE memory SET embedding_model='embedder',embedding_width=768 WHERE tenant='beta_home'").run();
+    await host.db.prepare("INSERT INTO memory(tenant,key,value) VALUES('removed_home','memo','old')").run();
     for (const path of ["/index-repair","/expire"]) {
       assert.equal((await host.send(path,{method:"POST"})).status,401);
     }
     const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
     assert.equal(repair.outcome,"ok");
-    assert.equal((await host.db.prepare("SELECT indexed FROM memory WHERE tenant='removed_home'").first()).indexed,0);
-    assert.equal((await host.db.prepare("SELECT indexed FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).indexed,1);
+    assert.equal((await host.db.prepare("SELECT embedding_model FROM memory WHERE tenant='removed_home'").first()).embedding_model,null);
+    assert.equal((await host.db.prepare("SELECT embedding_model FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).embedding_model,"embedder");
     const ranked=await post("/runs/memory/step",undefined,written.version);
     assert.equal(ranked.run.status,"Ready");
     const results=JSON.parse(ranked.run.messages.at(-1).content);
@@ -107,15 +109,15 @@ export function runtimeTests(host) {
     const unregister=()=>host.sql("DELETE FROM app_keys WHERE app='alpha'");
     t.after(async()=>{await unregister();await register("k1");});
     const repaired=async()=>{
-      await host.sql("UPDATE memory SET indexed=0 WHERE tenant='alpha_home' AND key='memo'");
+      await host.sql("UPDATE memory SET embedding_model=NULL WHERE tenant='alpha_home' AND key='memo'");
       const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
       assert.equal(repair.outcome,"ok");
-      return (await host.db.prepare("SELECT indexed FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).indexed;
+      return (await host.db.prepare("SELECT embedding_model FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).embedding_model;
     };
     await unregister();
-    assert.equal(await repaired(),0);
+    assert.equal(await repaired(),null);
     await register("k2");
-    assert.equal(await repaired(),1);
+    assert.equal(await repaired(),"embedder");
   });
 
   test("conversation timers keep their terms, owner and result", async () => {

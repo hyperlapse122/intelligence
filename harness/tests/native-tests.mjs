@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { memoryTests } from './memory.mjs';
 import { HELD, deferred, heldModel, until as eventually } from './model.mjs';
 import { mockProviders, providerRoutes, providerTests, toolCall as tool } from './providers.mjs';
 import { sealedRunTests } from './sealed.mjs';
@@ -140,12 +141,20 @@ const host = {
   logs: () => printed,
   restart: () => restart(undefined, 'SIGKILL'),
   stream: async (who, id) => (await openStream(who, id, 0)).text(),
+  async embedding(model = 'test') {
+    embedding = model;
+    await restart();
+  },
+  found: ({ matches }) => matches.map(match => match.key),
+  // The model decides how long a vector is.
+  freeWidth: true,
   // The first removal comes with the start.
   expire: () => restart(),
 };
 signInTests(host);
 sealedRunTests(host);
 providerTests(host);
+memoryTests(host);
 
 async function openStream(who, id, version) {
   const step = { method: 'POST', path: '/runs/' + id + '/step', version };
