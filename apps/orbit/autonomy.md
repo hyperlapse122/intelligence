@@ -56,4 +56,4 @@ goal sends `expected: [revision, spent, status]`. A stale command returns
 409 before reserving more budget. Reload the goal before another action.
 Older callers without these fields retain the original invocation semantics.
 
-If a source changes before a step starts, the worker releases its reservation and pauses the plan for replanning. Failures after execution begins still count against the budget. Refresh always reads current state.
+If a source changes before a step starts, the worker pauses the plan for replanning without spending units. After validation the worker rechecks its lease and commits the cost before starting work. Cancellation after that point cannot recall an in-flight operation. Failures after execution begins still count against the budget. Refresh always reads current state.

@@ -303,3 +303,31 @@ class AutonomyTests(unittest.TestCase):
         goal = self.call("create", query="Atlas")
         self.assertEqual(goal["budget"], 1)
         self.assertEqual(self.call("run", id=goal["id"])["status"], "exhausted")
+
+    def test_pause_resume_fences_old_device(self):
+        goal = self.call("create", query="Atlas")
+        key = goal["id"]
+        self.call("pause", id=key)
+        self.call("resume", id=key)
+        with self.assertRaises(FileExistsError):
+            self.call("run", id=key, expected=[goal["revision"], 0, "ready"])
+        self.assertEqual(self.call("get", id=key)["spent"], 0)
+
+    def test_cancel_during_validation_skips_model_and_spend(self):
+        self.app.config["ai"] = {"model": "remote"}
+        key = self.call("create", query="Atlas")["id"]
+        validate = autonomy._validate
+
+        def before_start(app, team, goal, **kwargs):
+            result = validate(app, team, goal, **kwargs)
+            if goal["status"] == "running":
+                self.call("cancel", id=key)
+            return result
+
+        with (
+            patch("autonomy._validate", side_effect=before_start),
+            patch("life_ai._completion") as model,
+        ):
+            result = self.call("run", id=key)
+        model.assert_not_called()
+        self.assertEqual((result["status"], result["spent"]), ("cancelled", 0))
