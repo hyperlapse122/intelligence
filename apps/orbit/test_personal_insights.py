@@ -402,3 +402,14 @@ class PersonalInsightsTests(unittest.TestCase):
         self.assertTrue(second["pending"])
         self.assertEqual(second["change"]["Create"]["title"], "Vocabulary")
         self.assertEqual(self.app.pending()["local"], {"second": second["change"]})
+
+    def test_delayed_create_cannot_restore_deleted_record(self):
+        item = {"kind": "habit", "id": "new", "name": "Walk"}
+        self.call("save", record=item, expected=None)
+        other = Personal(self.config, self.auth)
+        self.call("delete", app=other, kind="habit", id="new", expected=item)
+        with self.assertRaises(FileExistsError):
+            self.call("save", record=item, expected=None)
+        self.assertEqual(self.call("list")["items"], [])
+        self.save("habit", "replacement", name="Walk")
+        self.assertEqual(self.call("list")["items"][0]["id"], "replacement")
