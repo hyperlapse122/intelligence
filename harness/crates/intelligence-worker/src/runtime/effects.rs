@@ -5,6 +5,7 @@ use intelligence_core::{
 };
 
 use super::trace;
+use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use worker::d1::serde_wasm_bindgen;
@@ -17,6 +18,7 @@ use worker::{
 
 const MAX_TOOL_TEXT: usize = 16 * 1024;
 const MAX_INDEX_TEXT: usize = 2 * 1024;
+const MAX_REPAIRED_SPACES: u64 = 100;
 
 pub async fn execute(
     env: &Env,
@@ -53,7 +55,6 @@ pub async fn execute(
                 return Err(Error::from("Gateway request failed"));
             }
             if !sink.is_undefined() {
-                use futures_util::StreamExt;
                 let mut chunks = response.stream()?;
                 let mut decoder = intelligence_core::stream::Completion::default();
                 while let Some(chunk) = chunks.next().await {
@@ -175,11 +176,28 @@ async fn embed(env: &Env, input: &str, trace: &TraceId) -> Result<Vec<f32>> {
     Ok(vector)
 }
 
-pub(super) async fn repair(
+/// One waiting row per space, with at most four embedding requests in flight.
+pub(super) async fn repair_all(
     env: &Env,
-    db: &intelligence_database::d1::Store,
+    db: &intelligence_database::orm::DatabaseConnection,
     trace: &TraceId,
-) -> Result<()> {
+) -> Result<worker::Response> {
+    let spaces = intelligence_database::d1::Store::pending(db, MAX_REPAIRED_SPACES)
+        .await
+        .map_err(super::storage_error)?;
+    let failures = futures_util::stream::iter(&spaces)
+        .map(|space| repair(env, space, trace))
+        .buffer_unordered(4)
+        .filter(|result| std::future::ready(result.is_err()))
+        .count()
+        .await;
+    if failures > 0 {
+        return Err(Error::from("Index repair incomplete"));
+    }
+    worker::Response::empty()
+}
+
+async fn repair(env: &Env, db: &intelligence_database::d1::Store, trace: &TraceId) -> Result<()> {
     // Repair at most one interrupted write per search, even after an isolate restart.
     if let Some((key, value, id)) = db.pending_index().await.map_err(super::storage_error)? {
         let vector = embed(env, &value, trace).await?;

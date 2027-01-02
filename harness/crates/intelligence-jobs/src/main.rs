@@ -1,4 +1,5 @@
 use futures_util::{StreamExt, stream};
+use harness_client::{Client, Signer};
 use intelligence_jobs::{Budget, conversations::Conversations, worker::Worker};
 use sqlx::postgres::PgPoolOptions;
 use std::{env, error::Error, time::Duration};
@@ -6,10 +7,21 @@ use std::{env, error::Error, time::Duration};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let url = env::var("JOB_DATABASE_URL")?;
-    let tenant = env::var("JOB_TENANT")?;
-    let token = env::var("JOB_TOKEN")?;
-    let endpoint = env::var("JOB_ENDPOINT")?;
+    let signer = Signer::new(
+        &env::var("JOB_APP")?,
+        &env::var("JOB_ENVIRONMENT")?,
+        &env::var("JOB_KEY_ID")?,
+        &env::var("JOB_KEY")?,
+    )
+    .ok_or("Invalid JOB_APP, JOB_ENVIRONMENT, JOB_KEY_ID or JOB_KEY")?;
     let route = env::var("JOB_ROUTE").unwrap_or_else(|_| "default".into());
+    let client = Client::new(
+        harness_client::http()?,
+        signer,
+        &env::var("JOB_ENDPOINT")?,
+        &env::var("JOB_SPACE")?,
+        &route,
+    )?;
     let daily = env::var("JOB_DAILY_MICROS")?.parse::<i64>()?;
     let ceiling = env::var("JOB_CALL_MICROS")?.parse::<i64>()?;
     let admin = PgPoolOptions::new()
@@ -55,8 +67,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("JOB_CONCURRENCY must be 1 to 4".into());
     }
     if env::var("JOB_MODE").as_deref() == Ok("conversations") {
-        let queue = Conversations::new(pool.clone(), budget, endpoint, token, tenant, route)
-            .map_err(|_| "Invalid conversation configuration")?;
+        let queue = Conversations::new(pool.clone(), budget, client);
         queue
             .initialize()
             .await
@@ -80,8 +91,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             tokio::select! {_=stopped.changed()=>{},_=tokio::time::sleep(Duration::from_secs(5))=>{}}
         }
     } else {
-        let worker = Worker::new(pool.clone(), budget, endpoint, tenant, token, route)
-            .map_err(|_| "Invalid worker configuration")?;
+        let worker = Worker::new(pool.clone(), budget, client);
         worker
             .jobs()
             .initialize()

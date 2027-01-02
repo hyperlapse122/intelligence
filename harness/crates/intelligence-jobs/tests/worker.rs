@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
     routing::post,
 };
+use harness_client::{Client, Signer};
 use intelligence_jobs::{Budget, jobs::Terms, worker::Worker};
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgPoolOptions};
@@ -129,18 +130,21 @@ async fn grouped_work_survives_worker_replacement() {
         Worker::new(
             pool.clone(),
             budget.clone(),
-            endpoint.clone(),
-            "a".into(),
-            "a".repeat(32),
-            "default".into(),
+            Client::new(
+                harness_client::http().unwrap(),
+                Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+                &endpoint,
+                "a",
+                "default",
+            )
+            .unwrap(),
         )
-        .unwrap()
     };
     let first = make();
     first.jobs().initialize().await.unwrap();
     let terms = Terms {
         owner: vec![
-            Some("a".into()),
+            Some("test_a".into()),
             Some(endpoint.clone()),
             None,
             Some("default".into()),
@@ -203,7 +207,7 @@ async fn grouped_work_survives_worker_replacement() {
     let old = intelligence_core::journal::encode(&terms).unwrap();
     sqlx::query("INSERT INTO jobs(id,terms,state,generation,deadline,progress) VALUES($1,$2,'waiting',9,extract(epoch from now())+120,extract(epoch from now()))").bind(key).bind(old).execute(&pool).await.unwrap();
     use sha2::{Digest, Sha256};
-    let identity = format!(r#"[["a", "{endpoint}", null, "default"], "takeover"]"#);
+    let identity = format!(r#"[["test_a", "{endpoint}", null, "default"], "takeover"]"#);
     let group = format!("job_{:x}", Sha256::digest(identity.as_bytes()))[..52].to_string();
     let stored = format!(r#"["{endpoint}", null, ["first", "second"], "combine"]"#);
     sqlx::query("INSERT INTO run_groups VALUES($1,$2,0)")

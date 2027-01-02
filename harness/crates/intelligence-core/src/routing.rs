@@ -59,6 +59,13 @@ struct Entry {
     delegate_tools: Option<BTreeSet<String>>,
 }
 
+/// Who asks for a route, and the routes that their request may use.
+#[derive(Clone, Copy)]
+pub struct Caller<'a> {
+    pub space: &'a str,
+    pub routes: &'a BTreeSet<String>,
+}
+
 #[derive(Clone)]
 pub struct Catalog(BTreeMap<String, Entry>);
 
@@ -208,12 +215,15 @@ impl Catalog {
         Ok(Self(entries))
     }
 
-    pub fn select(&self, tenant: &str, alias: Option<&str>) -> Option<Route> {
+    pub fn select(&self, caller: Caller<'_>, alias: Option<&str>) -> Option<Route> {
         let alias = alias.unwrap_or("default");
+        if !caller.routes.contains(alias) {
+            return None;
+        }
         let e = self.0.get(alias)?;
         e.tenants
             .iter()
-            .any(|t| t == "*" || t == tenant)
+            .any(|t| t == "*" || t == caller.space)
             .then(|| Route {
                 alias: alias.to_owned(),
                 primary: e.primary.clone(),
@@ -223,8 +233,8 @@ impl Catalog {
             })
     }
 
-    pub fn check(&self, tenant: &str, run: &mut Run) -> bool {
-        let Some(route) = self.select(tenant, run.route.as_ref().map(|r| r.alias.as_str())) else {
+    pub fn check(&self, caller: Caller<'_>, run: &mut Run) -> bool {
+        let Some(route) = self.select(caller, run.route.as_ref().map(|r| r.alias.as_str())) else {
             return false;
         };
         if run

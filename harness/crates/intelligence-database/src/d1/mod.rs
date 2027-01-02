@@ -2,6 +2,8 @@
 #[cfg(target_arch = "wasm32")]
 mod proxy;
 use crate::entities::cloud::{memory, runs};
+#[cfg(target_arch = "wasm32")]
+pub use proxy::connect;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -19,15 +21,36 @@ pub enum Change<'a> {
 }
 
 impl Store {
-    #[cfg(target_arch = "wasm32")]
-    pub async fn connect(
-        db: worker::D1Database,
-        space: intelligence_core::space::Space<'_>,
-    ) -> Result<Self, DbErr> {
-        Ok(Self {
-            db: proxy::connect(db).await?,
-            tenant: space.id().into(),
-        })
+    pub fn new(db: DatabaseConnection, access: &crate::access::Access) -> Self {
+        Self {
+            db,
+            tenant: access.space().into(),
+        }
+    }
+    /// Spaces of registered apps with memory that waits for the index, in random order so that
+    /// one that keeps failing cannot hold back the others.
+    pub async fn pending(db: &DatabaseConnection, limit: u64) -> Result<Vec<Self>, DbErr> {
+        use memory::Column::{Indexed, Tenant};
+        let spaces: Vec<String> = memory::Entity::find()
+            .select_only()
+            .column(Tenant)
+            .filter(Indexed.is_null().or(Indexed.eq(false)))
+            .filter(Expr::cust(
+                "substr(tenant, 1, instr(tenant, '_') - 1) IN (SELECT id FROM apps)",
+            ))
+            .group_by(Tenant)
+            .order_by_asc(Expr::cust("random()"))
+            .limit(limit)
+            .into_tuple()
+            .all(db)
+            .await?;
+        Ok(spaces
+            .into_iter()
+            .map(|tenant| Self {
+                db: db.clone(),
+                tenant,
+            })
+            .collect())
     }
     pub fn inbox(&self) -> crate::inbox::Inbox<'_, DatabaseConnection> {
         crate::inbox::Inbox {
@@ -225,7 +248,9 @@ mod tests {
     async fn retry_reuses_the_vector_id_and_does_not_replay_superseded_writes() -> Result<(), DbErr>
     {
         let db = sea_orm::Database::connect("sqlite::memory:").await?;
-        db.execute_unprepared(&crate::d1_migration().1).await?;
+        for (_, sql) in crate::d1_migrations() {
+            db.execute_unprepared(&sql).await?;
+        }
         let store = Store {
             db,
             tenant: "alice".into(),
@@ -265,8 +290,9 @@ mod tests {
     #[tokio::test]
     async fn fresh_cloud_schema_preserves_tenant_keys_and_lease_fencing() -> Result<(), DbErr> {
         let db = sea_orm::Database::connect("sqlite::memory:").await?;
-        let (_, sql) = crate::d1_migration();
-        db.execute_unprepared(&sql).await?;
+        for (_, sql) in crate::d1_migrations() {
+            db.execute_unprepared(&sql).await?;
+        }
         let alice = Store {
             db: db.clone(),
             tenant: "alice".into(),

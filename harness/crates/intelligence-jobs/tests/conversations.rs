@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
     routing::post,
 };
+use harness_client::{Client, Signer};
 use intelligence_jobs::{Budget, conversations::Conversations};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -82,17 +83,20 @@ async fn restart_keeps_order_and_ownership() {
     let queue = Conversations::new(
         pool.clone(),
         budget,
-        format!("http://{address}"),
-        "a".repeat(32),
-        "a".into(),
-        "default".into(),
-    )
-    .unwrap();
+        Client::new(
+            harness_client::http().unwrap(),
+            Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap(),
+            &format!("http://{address}"),
+            "a",
+            "default",
+        )
+        .unwrap(),
+    );
     queue.initialize().await.unwrap();
     let first = queue.schedule("chat", "one", "first", 1).await.unwrap();
     assert_eq!(
         first,
-        "9a5a43f1d38206e7c91643b0b2f0779d98eb19c27b5cd59cf979820cab69381b"
+        "7f9b6eebca6f9a1228f6399c5cea2637dbe7f759352995a94ed36f500a41e4a2"
     );
     assert_eq!(
         queue.schedule("chat", "one", "first", 1).await.unwrap(),

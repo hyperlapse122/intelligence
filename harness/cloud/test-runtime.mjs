@@ -1,107 +1,163 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { authorization, createKey } from "../tests/sign.mjs";
 
-export async function verifyRuntime(mf,db) {
-  const harness=await mf.getWorker("harness");
-  async function request(path,{method="GET",body,version,status=200,token="a"}={}) {
-    const headers={Authorization:"Bearer "+token.repeat(32),"Content-Type":"application/json","X-Trace-Id":"b".repeat(32)};
-    if(version!==undefined) headers["If-Match"]='"'+version+'"';
+const assistant=items=>({role:"assistant",content:null,tool_calls:items.map(({id,name,args})=>({id,type:"function",function:{name,arguments:JSON.stringify(args)}}))});
+const runId=parts=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+
+/** Later tests use the fixtures and counters of earlier ones, so they run in order. */
+export function runtimeTests(host) {
+  async function request(path,{method="GET",body,version,status=200,who=host.alpha}={}) {
     const payload=typeof body==="string"?body:JSON.stringify(body);
+    const headers={Authorization:await authorization(who,{method,path,version,body:payload}),
+      "Content-Type":"application/json","X-Trace-Id":"b".repeat(32)};
+    if(version!==undefined) headers["If-Match"]='"'+version+'"';
     if(payload) headers["Content-Length"]=String(Buffer.byteLength(payload));
-    const response=await harness.fetch("https://internal"+path,{method,headers,body:payload});
+    const response=await host.send(path,{method,headers,body:payload});
     assert.equal(response.status,status,path);
     if(status===202)assert.equal(response.headers.get("X-Trace-Id"),headers["X-Trace-Id"]);
     return response.json().catch(()=>null);
   }
   const post=(path,body,version,status=200)=>request(path,{method:"POST",body,version,status});
   const create=(id,goal)=>post("/runs/"+id,{goal,route:"default"},undefined,201);
-  const save=(id,run)=>db.prepare("UPDATE runs SET state=? WHERE tenant=? AND id=?").bind(JSON.stringify(run),"alice",id).run();
-  const original=await create("steering","first");
-  const changed=await post("/runs/steering/steer","replacement",original.version);
-  assert.equal(changed.run.messages[1].content,"replacement");
-  await post("/runs/steering/steer","stale",original.version,412);
-  async function until(path,done) {
-    const deadline=Date.now()+15000;
+  const save=(id,run)=>host.db.prepare("UPDATE runs SET state=? WHERE tenant=? AND id=?").bind(JSON.stringify(run),"alpha_home",id).run();
+  async function until(path,done,who) {
+    const deadline=Date.now()+20000;
     while(Date.now()<deadline){
-      const view=await request(path);
+      const view=await request(path,{who});
       if(done(view)) return view;
       await delay(100);
     }
     throw new Error("Timed out waiting for "+path);
   }
-  await post("/runs/route",{goal:"test",route:"unlisted"},undefined,403);
-  const compact=await create("compact","compact");
-  const assistant=items=>({role:"assistant",content:null,tool_calls:items.map(({id,name,args})=>({id,type:"function",function:{name,arguments:JSON.stringify(args)}}))});
-  for(const id of ["first","second"]){
-    compact.run.messages.push(assistant([{id,name:"memory_get",args:{key:"note"}}]),{role:"tool",tool_call_id:id,content:"value"});
-  }
-  await save("compact",compact.run);
-  const updated=await post("/runs/compact/compact",undefined,compact.version);
-  assert.equal(updated.run.omitted_messages,2);
-  assert.equal(updated.run.messages.at(-1).tool_call_id,"second");
-  updated.run.route.primary.model="stale";
-  await save("compact",updated.run);
-  await post("/runs/compact/step",undefined,updated.version,403);
-  assert.equal((await request("/runs/compact")).version,updated.version);
 
-  const {run}=await create("receipt","list skills");
-  run.pending=[{id:"one",name:"artifact_get",args:{key:"missing"}},{id:"two",name:"skill_list",args:{}}];
-  run.messages.push(assistant(run.pending));
-  await save("receipt",run);
-  await post("/runs/receipt/drive",undefined,undefined,202);
-  const review=await until("/runs/receipt",v=>v.run.status==="Approval");
-  assert.equal(review.run.messages.at(-1).content,"Artifact not found");
-  await post("/runs/receipt/compact",undefined,review.version,409);
-  assert.deepEqual(await request("/runs/receipt"),review);
-  const claim=await post("/runs/receipt/approve",undefined,review.version);
-  const resumed=await post("/runs/receipt/receipt","[]",claim.version);
-  assert.equal(resumed.run.messages.at(-1).content,"[]");
-  await post("/runs/receipt/cancel",undefined,resumed.version);
+  test("revised goals, routes and compaction keep their checks", async () => {
+    const original=await create("steering","first");
+    const changed=await post("/runs/steering/steer","replacement",original.version);
+    assert.equal(changed.run.messages[1].content,"replacement");
+    await post("/runs/steering/steer","stale",original.version,412);
+    await post("/runs/route",{goal:"test",route:"unlisted"},undefined,403);
+    const compact=await create("compact","compact");
+    for(const id of ["first","second"]){
+      compact.run.messages.push(assistant([{id,name:"memory_get",args:{key:"note"}}]),{role:"tool",tool_call_id:id,content:"value"});
+    }
+    await save("compact",compact.run);
+    const updated=await post("/runs/compact/compact",undefined,compact.version);
+    assert.equal(updated.run.omitted_messages,2);
+    assert.equal(updated.run.messages.at(-1).tool_call_id,"second");
+    updated.run.route.primary.model="stale";
+    await save("compact",updated.run);
+    await post("/runs/compact/step",undefined,updated.version,403);
+    assert.equal((await request("/runs/compact")).version,updated.version);
 
-  for (const goal of ["answer","switch","redirect"]) {
-    const path="/runs/"+goal;
-    const initial=await post(path,{goal,route:"plain"},undefined,201);
-    const final=await post(path+"/step",undefined,initial.version);
-    if (goal!=="redirect") assert.equal(final.run.status.Completed,"ok");
-    else assert.equal(final.run.status.Failed,"Run effect failed");
-  }
-  console.log("BYOK request policy, tool-free routing and redirect handling passed");
+  });
 
-  const memory=await create("memory","rank");
-  memory.run.pending=[{id:"write",name:"memory_put",args:{key:"memo",value:"first"}},
-                      {id:"find",name:"memory_search",args:{query:"memo"}}];
-  memory.run.status="Approval";
-  memory.run.messages.push(assistant(memory.run.pending));
-  await save("memory",memory.run);
-  await db.prepare("INSERT INTO memory(rowid,tenant,key,value) VALUES(999,'bob','memo','private')").run();
-  const approved=await post("/runs/memory/approve",undefined,memory.version);
-  const written=await post("/runs/memory/step",undefined,approved.version);
-  assert.equal(written.run.status,"Ready");
-  await db.prepare("UPDATE memory SET indexed=0,value='current' WHERE tenant='alice' AND key='memo'").run();
-  await db.prepare("UPDATE memory SET indexed=1 WHERE tenant='bob'").run();
-  await harness.scheduled({scheduledTime:Date.now(),cron:"* * * * *"});
-  assert.equal((await db.prepare("SELECT indexed FROM memory WHERE tenant='alice' AND key='memo'").first()).indexed,1);
-  const ranked=await post("/runs/memory/step",undefined,written.version);
-  assert.equal(ranked.run.status,"Ready");
-  const results=JSON.parse(ranked.run.messages.at(-1).content);
-  assert.equal(results.count,1);
-  assert.deepEqual(results.matches[0].metadata,{key:"memo",text:"current"});
-  console.log("D1 memory recovery and tenant-scoped ranking passed");
+  test("a driven run stops at an approval and takes its receipt", async () => {
+    const {run}=await create("receipt","list skills");
+    run.pending=[{id:"one",name:"artifact_get",args:{key:"missing"}},{id:"two",name:"skill_list",args:{}}];
+    run.messages.push(assistant(run.pending));
+    await save("receipt",run);
+    await post("/runs/receipt/drive",undefined,undefined,202);
+    const review=await until("/runs/receipt",v=>v.run.status==="Approval");
+    assert.equal(review.run.messages.at(-1).content,"Artifact not found");
+    await post("/runs/receipt/compact",undefined,review.version,409);
+    assert.deepEqual(await request("/runs/receipt"),review);
+    const claim=await post("/runs/receipt/approve",undefined,review.version);
+    const resumed=await post("/runs/receipt/receipt","[]",claim.version);
+    assert.equal(resumed.run.messages.at(-1).content,"[]");
+    await post("/runs/receipt/cancel",undefined,resumed.version);
 
-  const path="/conversations/session/timers/";
-  const put=(id,body,status=200)=>request(path+id,{method:"PUT",body,status});
-  await request(path+"later",{token:"x",status:401});
-  const later={input:"later",due:Math.floor(Date.now()/1000)+3600};
-  const row=await put("later",later);
-  assert.deepEqual(await put("later",later),row);
-  await put("later",{...later,input:"changed"},409);
-  const id=createHash("sha256").update(JSON.stringify(["alice","session","first"])).digest("hex");
-  const first=await create(id,"first");
-  await post("/runs/"+id+"/cancel",undefined,first.version);
-  assert.equal((await put("first",{input:"first",due:1})).run,id);
-  assert.equal((await request(path+"later",{method:"DELETE"})).state,"withdrawn");
-  await until(path+"first",v=>v.state==="cancelled");
-  await request(path+"first",{token:"b",status:404});
-  console.log("Compaction, approval, receipt and timer contracts passed");
+  });
+
+  test("model requests follow the route and refuse redirects", async () => {
+    for (const goal of ["answer","switch","redirect"]) {
+      const path="/runs/"+goal;
+      const initial=await post(path,{goal,route:"plain"},undefined,201);
+      const final=await post(path+"/step",undefined,initial.version);
+      if (goal!=="redirect") assert.equal(final.run.status.Completed,"ok");
+      else assert.equal(final.run.status.Failed,"Run effect failed");
+    }
+  });
+
+  test("index repair serves registered apps only and search stays in its space", async () => {
+    const memory=await create("memory","rank");
+    memory.run.pending=[{id:"write",name:"memory_put",args:{key:"memo",value:"first"}},
+                        {id:"find",name:"memory_search",args:{query:"memo"}}];
+    memory.run.status="Approval";
+    memory.run.messages.push(assistant(memory.run.pending));
+    await save("memory",memory.run);
+    await host.db.prepare("INSERT INTO memory(rowid,tenant,key,value) VALUES(999,'beta_home','memo','private')").run();
+    const approved=await post("/runs/memory/approve",undefined,memory.version);
+    const written=await post("/runs/memory/step",undefined,approved.version);
+    assert.equal(written.run.status,"Ready");
+    await host.db.prepare("UPDATE memory SET indexed=0,value='current' WHERE tenant='alpha_home' AND key='memo'").run();
+    await host.db.prepare("UPDATE memory SET indexed=1 WHERE tenant='beta_home'").run();
+    await host.db.prepare("INSERT INTO memory(tenant,key,value,indexed) VALUES('removed_home','memo','old',0)").run();
+    const publicCall=await host.send("/index-repair",{method:"POST"});
+    assert.equal(publicCall.status,401);
+    const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
+    assert.equal(repair.outcome,"ok");
+    assert.equal((await host.db.prepare("SELECT indexed FROM memory WHERE tenant='removed_home'").first()).indexed,0);
+    assert.equal((await host.db.prepare("SELECT indexed FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).indexed,1);
+    const ranked=await post("/runs/memory/step",undefined,written.version);
+    assert.equal(ranked.run.status,"Ready");
+    const results=JSON.parse(ranked.run.messages.at(-1).content);
+    assert.equal(results.count,1);
+    assert.deepEqual(results.matches[0].metadata,{key:"memo",text:"current"});
+  });
+
+  test("conversation timers keep their terms, owner and result", async () => {
+    const path="/conversations/session/timers/";
+    const put=(id,body,status=200)=>request(path+id,{method:"PUT",body,status});
+    await request(path+"later",{who:{...host.alpha,keyId:"missing"},status:401});
+    const later={input:"later",due:Math.floor(Date.now()/1000)+3600};
+    const row=await put("later",later);
+    assert.deepEqual(await put("later",later),row);
+    await put("later",{...later,input:"changed"},409);
+    const id=runId(["alpha_home","session","first"]);
+    const first=await create(id,"first");
+    await post("/runs/"+id+"/cancel",undefined,first.version);
+    assert.equal((await put("first",{input:"first",due:1})).run,id);
+    assert.equal((await request(path+"later",{method:"DELETE"})).state,"withdrawn");
+    await until(path+"first",v=>v.state==="cancelled");
+    await request(path+"first",{who:host.beta,status:404});
+  });
+
+  test("a removed key stops saved work until a new key renews it", async () => {
+    const old=await host.register("leaver");
+    const {secret,publicKey}=await createKey();
+    const next={...old,keyId:"k2",secret};
+    await host.sql(`INSERT INTO app_keys (app, id, public_key) VALUES ('leaver', 'k2', '${publicKey}')`);
+    const timers="/conversations/session/timers/";
+    const turn={method:"PUT",body:{input:"first",due:Math.floor(Date.now()/1000)+5}};
+    const timerRun="/runs/"+runId(["leaver_home","session","first"]);
+    const goal=body=>({method:"POST",body,who:next,status:201});
+    // The run of the timer is settled already, so that a wake only has to read it.
+    const settled=await request(timerRun,goal({goal:"first",route:"default"}));
+    await request(timerRun+"/cancel",{method:"POST",version:settled.version,who:next});
+    const driven=await request("/runs/driven",goal({goal:"answer",route:"plain"}));
+    await request("/runs/alive",goal({goal:"answer",route:"plain"}));
+    // A lease keeps both drivers waiting until the key is gone, however slow the machine is.
+    const lease=until=>host.sql(`UPDATE runs SET lease_until=${until} WHERE id IN ('driven','alive')`);
+    await lease("unixepoch()+600");
+    const drive={method:"POST",status:202};
+    await request(timers+"first",{...turn,who:old});
+    await request("/runs/driven/drive",{...drive,who:old});
+    await request("/runs/alive/drive",{...drive,who:next});
+    await host.sql("DELETE FROM app_keys WHERE app = 'leaver' AND id = 'k1'");
+    await lease("NULL");
+
+    // The driver that started later has a live key and finishes. The earlier one does nothing.
+    await until("/runs/alive",view=>view.run.status.Completed==="ok",next);
+    await until(timers+"first",view=>view.state==="active",next);
+    assert.deepEqual(await request("/runs/driven",{who:next}),driven);
+
+    await request("/runs/driven/drive",{...drive,who:next});
+    await until("/runs/driven",view=>view.run.status.Completed==="ok",next);
+    assert.equal((await request(timers+"first",{who:next})).state,"active");
+    await request(timers+"first",{...turn,who:next});
+    await until(timers+"first",view=>view.state==="cancelled",next);
+  });
 }

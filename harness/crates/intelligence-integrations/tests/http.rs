@@ -24,6 +24,10 @@ struct Request {
     headers: HeaderMap,
     body: Bytes,
 }
+fn signer() -> intelligence_operator::Signer {
+    intelligence_operator::Signer::new("test", "local", "k1", &"A".repeat(43)).unwrap()
+}
+
 #[derive(Clone, Default)]
 struct Mock {
     origin: String,
@@ -441,12 +445,12 @@ async fn revoked_claim_never_dispatches_and_only_independent_findings_can_replay
     use intelligence_operator::{Runner, receipts::Journal};
     use std::cell::Cell;
     let m = Mock::start().await;
-    let runner = Runner::new(&m.origin, &"x".repeat(32), "demo", "default")?;
+    let runner = Runner::new(&m.origin, signer(), "demo", "default")?;
     let db = sqlx::SqlitePool::connect("sqlite::memory:").await?;
     let journal = Journal::open(db.clone()).await?;
     let live = Cell::new(true);
-    let policy = Policy::new("demo", &[42; 32], || {
-        let mut rules = json!({"tenant":"demo","version":"1","grants":{"sam":{"github_issue":30,"reconcile:github_issue":30},"pat":{"reconcile:github_issue":30}}});
+    let policy = Policy::new("test_demo", &[42; 32], || {
+        let mut rules = json!({"tenant":"test_demo","version":"1","grants":{"sam":{"github_issue":30,"reconcile:github_issue":30},"pat":{"reconcile:github_issue":30}}});
         if m.count() >= 2 {
             rules["grants"]["sam"]
                 .as_object_mut()
@@ -458,7 +462,7 @@ async fn revoked_claim_never_dispatches_and_only_independent_findings_can_replay
         }
         Ok(rules)
     })?;
-    let cfg = json!({"tenant":"demo","github":{"origin":m.origin,"repository":"test/project","token":"local"}});
+    let cfg = json!({"tenant":"test_demo","github":{"origin":m.origin,"repository":"test/project","token":"local"}});
     let call =
         json!({"name":"github_issue","args":{"title":"export files","body":"unsupported format"}});
     let view = json!({"version":8,"run":{"status":"Approval","pending":[call]}});
@@ -488,7 +492,12 @@ async fn revoked_claim_never_dispatches_and_only_independent_findings_can_replay
     .await?;
     assert_eq!(
         row,
-        ("demo".into(), "sam".into(), "github_issue".into(), None)
+        (
+            "test_demo".into(),
+            "sam".into(),
+            "github_issue".into(),
+            None
+        )
     );
     m.send(200, claim.clone());
     assert!(
@@ -539,7 +548,7 @@ async fn schedule_revocation_between_model_steps_stops_before_second_request() -
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let runner = Runner::new(
         &format!("http://{}", listener.local_addr()?),
-        &"x".repeat(32),
+        signer(),
         "demo",
         "default",
     )?;
@@ -595,15 +604,15 @@ async fn approved_local_tools_record_results_before_delivery() -> Result<()> {
     use intelligence_operator::{Runner, receipts::Journal};
     let root = tempfile::tempdir()?;
     let m = Mock::start().await;
-    let runner = Runner::new(&m.origin, &"x".repeat(32), "demo", "default")?;
+    let runner = Runner::new(&m.origin, signer(), "demo", "default")?;
     let db = sqlx::SqlitePool::connect("sqlite::memory:").await?;
     let journal = Journal::open(db.clone()).await?;
-    let policy = Policy::new("demo", &[42; 32], || {
+    let policy = Policy::new("test_demo", &[42; 32], || {
         Ok(
-            json!({"tenant":"demo","version":"1","grants":{"sam":{"file_list":30,"skill_propose":30}}}),
+            json!({"tenant":"test_demo","version":"1","grants":{"sam":{"file_list":30,"skill_propose":30}}}),
         )
     })?;
-    let cfg = json!({"tenant":"demo","files":root.path().join("files.db"),"file_paths":["notes"],"learning":{"directory":root.path().join("skills")}});
+    let cfg = json!({"tenant":"test_demo","files":root.path().join("files.db"),"file_paths":["notes"],"learning":{"directory":root.path().join("skills")}});
     for (name, args) in [
         ("file_list", json!({})),
         (

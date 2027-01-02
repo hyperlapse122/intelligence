@@ -2,6 +2,7 @@
 mod vectors;
 pub use vectors::WordVectors;
 mod batch;
+mod directory;
 pub use batch::{Batch, Item};
 mod federation;
 pub use federation::agent;
@@ -10,7 +11,8 @@ pub mod life;
 mod memory;
 mod pending;
 mod reminders;
-use intelligence_core::space::{Directory, valid_id};
+use directory::Directory;
+use intelligence_core::space::valid_id;
 pub use intelligence_core::{Command, Effect, PendingAction, Run, Status};
 pub use memory::{MemoryEntry, MemorySource};
 pub use pending::Pending;
@@ -94,8 +96,8 @@ impl Host {
             .authenticate(authorization)
             .ok_or(Error::Unauthorized)?;
         Ok(Session {
-            person: space.id(),
-            data: self.spaces.entry(space.id().to_owned()).or_default(),
+            person: space,
+            data: self.spaces.entry(space.to_owned()).or_default(),
         })
     }
 }

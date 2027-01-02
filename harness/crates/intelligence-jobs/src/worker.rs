@@ -4,11 +4,12 @@ use crate::{
     jobs::{Claim, Error, Jobs},
 };
 use futures_util::{StreamExt, stream};
+use harness_client::{Action, Client};
 use intelligence_database::{
     job_store::{self, detached, session},
     postgres_connection,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
@@ -16,78 +17,43 @@ pub struct Worker {
     jobs: Jobs,
     pool: PgPool,
     budget: Budget,
-    client: reqwest::Client,
-    endpoint: String,
-    tenant: String,
-    token: String,
-    route: String,
+    client: Client<reqwest::Client>,
     owner: Vec<Option<String>>,
 }
-impl Worker {
-    pub fn new(
-        pool: PgPool,
-        budget: Budget,
-        endpoint: String,
-        tenant: String,
-        token: String,
-        route: String,
-    ) -> Result<Self, Error> {
-        let url = reqwest::Url::parse(&endpoint).map_err(|_| Error::Invalid)?;
-        if url.scheme() != "https"
-            && !(url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1")))
-        {
-            return Err(Error::Invalid);
+
+impl From<harness_client::Error<reqwest::Error>> for Error {
+    fn from(error: harness_client::Error<reqwest::Error>) -> Self {
+        use harness_client::Error as E;
+        match error {
+            E::Invalid => Self::Invalid,
+            E::Transport(_) | E::Protocol => Self::Interrupted,
+            E::Status(_) => Self::Http,
+            E::Terms => Self::Changed,
         }
-        let endpoint = endpoint.trim_end_matches('/').to_owned();
+    }
+}
+
+impl Worker {
+    pub fn new(pool: PgPool, budget: Budget, client: Client<reqwest::Client>) -> Self {
         let owner = vec![
-            Some(tenant.clone()),
-            Some(endpoint.clone()),
+            Some(client.space_id().into()),
+            Some(client.endpoint().into()),
             None,
-            Some(route.clone()),
+            Some(client.route().into()),
         ];
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| Error::Invalid)?;
-        Ok(Self {
+        Self {
             jobs: Jobs::new(pool.clone(), owner.clone()),
             pool,
             budget,
             client,
-            endpoint,
-            tenant,
-            token,
-            route,
             owner,
-        })
+        }
     }
     pub fn jobs(&self) -> &Jobs {
         &self.jobs
     }
     async fn guard(&self, key: &str, claim: &mut Claim) -> Result<(), Error> {
         self.jobs.checkpoint(key, claim, None, false).await
-    }
-    async fn request(
-        &self,
-        method: reqwest::Method,
-        url: &str,
-        body: Option<Value>,
-        version: Option<i64>,
-    ) -> Result<reqwest::Response, Error> {
-        let mut req = self
-            .client
-            .request(method, url)
-            .bearer_auth(&self.token)
-            .header("X-Intelligence-Space", &self.tenant);
-        if let Some(body) = body {
-            req = req.json(&body)
-        }
-        if let Some(version) = version {
-            req = req.header("If-Match", format!("\"{version}\""))
-        }
-        req.send().await.map_err(|_| Error::Interrupted)
     }
     async fn drive(
         &self,
@@ -97,35 +63,12 @@ impl Worker {
         goal: &str,
     ) -> Result<Value, Error> {
         self.guard(key, *claim.lock().await).await?;
-        let url = format!("{}/runs/{run}", self.endpoint);
-        let response = self
-            .request(
-                reqwest::Method::POST,
-                &url,
-                Some(json!({"goal":goal,"route":self.route})),
-                None,
-            )
-            .await?;
-        let response = if response.status() == reqwest::StatusCode::CONFLICT {
-            self.request(reqwest::Method::GET, &url, None, None).await?
-        } else {
-            response
-        };
-        let mut view: Value = response
-            .error_for_status()
-            .map_err(|_| Error::Http)?
-            .json()
-            .await
-            .map_err(|_| Error::Interrupted)?;
-        if view["run"]["messages"][1]["content"] != goal
-            || view["run"]["route"]["alias"].as_str().unwrap_or("default") != self.route
-        {
-            return Err(Error::Changed);
-        }
+        let mut view = self.client.create_or_resume(run, goal).await?;
         crate::history::record(&self.pool, run, &view).await?;
         while view["run"]["status"] == "Ready" {
             self.guard(key, *claim.lock().await).await?;
             let version = view["version"].as_i64().ok_or(Error::Invalid)?;
+            let step = u64::try_from(version).map_err(|_| Error::Invalid)?;
             let pending = view["run"]["pending"].as_array().ok_or(Error::Invalid)?;
             let metered = pending.is_empty() || pending[0]["name"] == "delegate";
             if metered {
@@ -137,19 +80,7 @@ impl Worker {
             }
             self.guard(key, *claim.lock().await).await?;
             let before = view.clone();
-            view = self
-                .request(
-                    reqwest::Method::POST,
-                    &format!("{url}/step"),
-                    None,
-                    Some(version),
-                )
-                .await?
-                .error_for_status()
-                .map_err(|_| Error::Http)?
-                .json()
-                .await
-                .map_err(|_| Error::Interrupted)?;
+            view = self.client.act(run, Action::Step, step, "").await?;
             if metered {
                 self.budget
                     .settle_response(run, version, &before, &view)
@@ -209,6 +140,7 @@ impl Worker {
     }
 
     async fn reconcile(&self, claim: &mut Claim) -> Result<(), Error> {
+        use harness_client::{Error::Status, StatusCode};
         let terms = claim.group_terms()?;
         // No durable registration means the job never owned a remote run.
         if !session::cancel_group(&mut claim.connection, &claim.group, &terms).await? {
@@ -242,19 +174,13 @@ impl Worker {
             }
             session::check(&mut claim.connection).await?;
             let (id, goal) = &expected[index];
-            let url = format!("{}/runs/{id}", self.endpoint);
-            let response = self.request(reqwest::Method::GET, &url, None, None).await?;
-            if response.status() == reqwest::StatusCode::NOT_FOUND {
-                continue;
-            }
-            let view: Value = response
-                .error_for_status()
-                .map_err(|_| Error::Http)?
-                .json()
-                .await
-                .map_err(|_| Error::Interrupted)?;
+            let view = match self.client.read(id).await {
+                Err(Status(StatusCode::NOT_FOUND)) => continue,
+                view => view?,
+            };
             if view["run"]["messages"][1]["content"] != *goal
-                || view["run"]["route"]["alias"].as_str().unwrap_or("default") != self.route
+                || view["run"]["route"]["alias"].as_str().unwrap_or("default")
+                    != self.client.route()
             {
                 unresolved = true;
                 continue;
@@ -270,23 +196,15 @@ impl Worker {
                 continue;
             }
             if status != "Cancelled" && status != "Exhausted" {
-                let version = view["version"].as_i64().ok_or(Error::Invalid)?;
-                let response = self
-                    .request(
-                        reqwest::Method::POST,
-                        &format!("{url}/cancel"),
-                        None,
-                        Some(version),
-                    )
-                    .await?;
-                if response.status().as_u16() == 404 {
-                    continue;
-                }
-                if !response.status().is_success() {
-                    unresolved = true;
-                    continue;
-                }
-                let cancelled: Value = response.json().await.map_err(|_| Error::Invalid)?;
+                let version = view["version"].as_u64().ok_or(Error::Invalid)?;
+                let cancelled = match self.client.act(id, Action::Cancel, version, "").await {
+                    Err(Status(StatusCode::NOT_FOUND)) => continue,
+                    Err(Status(_)) => {
+                        unresolved = true;
+                        continue;
+                    }
+                    cancelled => cancelled?,
+                };
                 crate::history::record(&self.pool, id, &cancelled).await?;
                 unresolved |= cancelled["run"]["status"] != "Cancelled";
             }

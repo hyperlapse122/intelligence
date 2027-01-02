@@ -1,5 +1,6 @@
 //! Recover conversation timers and drive one session while holding its database lock.
 use crate::{Budget, BudgetError};
+use harness_client::{Action, Client};
 use intelligence_database::{
     job_store::{
         self, conversations as store,
@@ -14,7 +15,7 @@ use sqlx::{PgConnection, PgPool};
 #[derive(Debug)]
 pub enum Error {
     Database(sqlx::Error),
-    Http(reqwest::Error),
+    Http(harness_client::Error<reqwest::Error>),
     Budget(BudgetError),
     Protocol,
     Owner,
@@ -30,8 +31,8 @@ impl From<DbErr> for Error {
     }
 }
 
-impl From<reqwest::Error> for Error {
-    fn from(v: reqwest::Error) -> Self {
+impl From<harness_client::Error<reqwest::Error>> for Error {
+    fn from(v: harness_client::Error<reqwest::Error>) -> Self {
         Self::Http(v)
     }
 }
@@ -44,53 +45,32 @@ impl From<BudgetError> for Error {
 pub struct Conversations {
     pool: PgPool,
     budget: Budget,
-    client: reqwest::Client,
-    endpoint: String,
-    token: String,
-    tenant: String,
-    route: String,
+    client: Client<reqwest::Client>,
+    space: String,
 }
 
 impl Conversations {
-    pub fn new(
-        pool: PgPool,
-        budget: Budget,
-        endpoint: String,
-        token: String,
-        tenant: String,
-        route: String,
-    ) -> Result<Self, Error> {
-        let url = reqwest::Url::parse(&endpoint).map_err(|_| Error::Protocol)?;
-        if url.scheme() != "https"
-            && !(url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1")))
-        {
-            return Err(Error::Protocol);
-        }
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
+    pub fn new(pool: PgPool, budget: Budget, client: Client<reqwest::Client>) -> Self {
+        Self {
             pool,
             budget,
+            space: client.space_id().into(),
             client,
-            endpoint: endpoint.trim_end_matches('/').into(),
-            token,
-            tenant,
-            route,
-        })
+        }
     }
 
     pub async fn initialize(&self) -> Result<(), Error> {
-        intelligence_database::jobs(&self.pool, &self.tenant).await?;
+        intelligence_database::jobs(&self.pool, &self.space).await?;
         let row = store::owner(
             &postgres_connection(&self.pool),
-            &self.endpoint,
-            &self.route,
+            self.client.endpoint(),
+            self.client.route(),
         )
         .await?;
-        if row.endpoint != self.endpoint || row.route != self.route || row.principal.is_some() {
+        if row.endpoint != self.client.endpoint()
+            || row.route != self.client.route()
+            || row.principal.is_some()
+        {
             return Err(Error::Owner);
         }
         Ok(())
@@ -138,14 +118,13 @@ impl Conversations {
         }
         if !valid(session)
             || !valid(operation)
-            || !valid(&self.tenant)
             || input.trim().is_empty()
             || input.len() > 8192
             || due.is_some_and(|d| !(0..=253402300799).contains(&d))
         {
             return Err(Error::Protocol);
         }
-        let identity = format!("[\"{}\", \"{}\", \"{}\"]", self.tenant, session, operation);
+        let identity = format!("[\"{}\", \"{}\", \"{}\"]", self.space, session, operation);
         let run = format!("{:x}", Sha256::digest(identity.as_bytes()));
         let tx = job_store::begin(&postgres_connection(&self.pool)).await?;
         if let Some(row) = store::timer(&tx, &run).await? {
@@ -274,37 +253,12 @@ impl Conversations {
             session::activate(lock, &run, &goal).await?;
             goal
         };
-        let url = format!("{}/runs/{}", self.endpoint, run);
-        let response = self
-            .client
-            .post(&url)
-            .bearer_auth(&self.token)
-            .header("X-Intelligence-Space", &self.tenant)
-            .json(&json!({"goal":goal,"route":self.route}))
-            .send()
-            .await?;
-        let mut view: Value = if response.status() == reqwest::StatusCode::CONFLICT {
-            self.client
-                .get(&url)
-                .bearer_auth(&self.token)
-                .header("X-Intelligence-Space", &self.tenant)
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?
-        } else {
-            response.error_for_status()?.json().await?
-        };
-        if view["run"]["messages"][1]["content"] != goal
-            || view["run"]["route"]["alias"].as_str().unwrap_or("default") != self.route
-        {
-            return Err(Error::Protocol);
-        }
+        let mut view = self.client.create_or_resume(&run, &goal).await?;
         crate::history::record(&self.pool, &run, &view).await?;
         while view["run"]["status"] == "Ready" {
             session::check(lock).await?;
             let version = view["version"].as_i64().ok_or(Error::Protocol)?;
+            let step = u64::try_from(version).map_err(|_| Error::Protocol)?;
             let pending = view["run"]["pending"].as_array().ok_or(Error::Protocol)?;
             let metered = pending.is_empty() || pending[0]["name"] == "delegate";
             if metered {
@@ -312,17 +266,7 @@ impl Conversations {
                 self.budget.reserve(&run, version, day).await?;
             }
             let before = view.clone();
-            view = self
-                .client
-                .post(format!("{url}/step"))
-                .bearer_auth(&self.token)
-                .header("X-Intelligence-Space", &self.tenant)
-                .header("If-Match", format!("\"{version}\""))
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
+            view = self.client.act(&run, Action::Step, step, "").await?;
             if metered {
                 self.budget
                     .settle_response(&run, version, &before, &view)

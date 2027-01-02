@@ -1,4 +1,4 @@
-//! Stage the Cloudflare baseline without replacing previously generated SQL.
+//! Stage the Cloudflare migrations without replacing previously generated SQL.
 use std::{
     fs,
     io::{self, Write},
@@ -6,38 +6,47 @@ use std::{
 };
 
 fn stage(dir: &Path) -> io::Result<()> {
-    let (version, sql) = intelligence_database::d1_migration();
     fs::create_dir_all(dir)?;
-    let path = dir.join(format!("0001_{version}.sql"));
+    let versions: Vec<_> = intelligence_database::d1_migrations()
+        .into_iter()
+        .enumerate()
+        .map(|(index, (version, sql))| (dir.join(format!("{:04}_{version}.sql", index + 1)), sql))
+        .collect();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry
-            .path()
+        let path = entry.path();
+        if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
-            && (entry.path() != path || !entry.file_type()?.is_file())
+            && (versions.iter().all(|(known, _)| *known != path) || !entry.file_type()?.is_file())
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
                     "Unexpected migration {}. Use a clean staging directory.",
-                    entry.path().display()
+                    path.display()
                 ),
             ));
         }
     }
+    versions
+        .iter()
+        .try_for_each(|(path, sql)| write(dir, path, sql))
+}
+
+fn write(dir: &Path, path: &Path, sql: &str) -> io::Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(sql.as_bytes())?;
-    match file.persist_noclobber(&path) {
+    match file.persist_noclobber(path) {
         Ok(_) => Ok(()),
         Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {
-            if fs::read(&path)? == sql.as_bytes() {
+            if fs::read(path)? == sql.as_bytes() {
                 Ok(())
             } else {
                 Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "Migration {} differs from the baseline. Original file preserved.",
+                        "Migration {} differs from the released version. Original file preserved.",
                         path.display()
                     ),
                 ))

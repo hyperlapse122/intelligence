@@ -111,8 +111,7 @@ impl Host {
         let person = self
             .directory
             .authenticate(authorization)
-            .ok_or(Error::Unauthorized)?
-            .id();
+            .ok_or(Error::Unauthorized)?;
         Ok(Brain {
             person,
             personal: self.spaces.get(person),

@@ -71,14 +71,14 @@ Run these in `harness` with Docker and the fixture images available.
 
 ```sh
 cargo test --locked --workspace --all-features
-cargo build --locked -p intelligence-native
+cargo build --locked -p intelligence-native -p intelligence-jobs
 bash tests/test-native.sh
 bash tests/test-distributed.sh
 ```
 
 The container checks supply the PostgreSQL database that standalone Rust
 tests skip when TEST_DATABASE_URL is unset. The native fixture initializes an empty
-schema and verifies the single SeaORM version. The distributed fixture exercises lock recovery and non-root worker
+schema and checks that repeated starts apply each version once. The distributed fixture exercises lock recovery and non-root worker
 restart. Neither check requires a production database, live model or carrier.
 
 ## Repository and runtime verification

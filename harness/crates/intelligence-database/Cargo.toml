@@ -8,9 +8,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-d1 = ["dep:intelligence-core", "sea-orm/proxy", "dep:worker", "dep:wasm-bindgen-futures", "dep:async-trait"]
+access = ["dep:harness-protocol", "dep:intelligence-core", "dep:serde", "dep:serde_json"]
+d1 = ["access", "sea-orm/proxy", "dep:worker", "dep:wasm-bindgen-futures", "dep:async-trait"]
 postgres = [
-    "dep:intelligence-core",
+    "access",
     "sea-orm-migration/sqlx-postgres",
     "sea-orm/sqlx-postgres",
     "sea-orm/postgres-vector",
@@ -26,9 +27,12 @@ sqlite = [
 ]
 
 [dependencies]
+harness-protocol = { workspace = true, optional = true }
 intelligence-core = { workspace = true, optional = true }
 sea-orm = { version = "1.1", default-features = false, features = ["macros"] }
 sea-orm-migration = { version = "1.1", optional = true, default-features = false }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 sqlx = { version = "0.8", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

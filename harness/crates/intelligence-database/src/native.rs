@@ -1,17 +1,14 @@
 //! Versioned database initialization on the caller's existing SQLx pool.
 #[cfg(feature = "postgres")]
 use crate::entities;
-use crate::migration::{self, Migrator};
+use crate::migration::{self, Database, Migrator};
 #[cfg(feature = "postgres")]
 use sea_orm::EntityTrait;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
 use sea_orm_migration::SchemaManager;
 
-async fn apply<const JOBS: bool>(
-    db: DatabaseConnection,
-    tenant: Option<&str>,
-) -> Result<(), DbErr> {
+async fn apply<D: Database>(db: DatabaseConnection, tenant: Option<&str>) -> Result<(), DbErr> {
     let tx = db.begin().await?;
     // A pooled reader can inspect the schema as soon as this call returns.
     // Wait for rollback on failure instead of queueing it from Drop.
@@ -20,12 +17,12 @@ async fn apply<const JOBS: bool>(
             tx.execute_unprepared("SELECT pg_advisory_xact_lock(713215934)")
                 .await?;
         } else {
-            Migrator::<JOBS>::install(&tx).await?;
+            Migrator::<D>::install(&tx).await?;
             tx.execute_unprepared("UPDATE seaql_migrations SET version=version WHERE 0")
                 .await?;
         }
-        Migrator::<JOBS>::up(&tx, None).await?;
-        migration::validate_target::<JOBS>(&SchemaManager::new(&tx)).await?;
+        Migrator::<D>::up(&tx, None).await?;
+        migration::validate(D::TARGET, &SchemaManager::new(&tx)).await?;
         #[cfg(feature = "postgres")]
         if let Some(tenant) = tenant {
             use entities::work::owner;
@@ -70,7 +67,7 @@ pub fn sqlite_connection(pool: &sqlx::SqlitePool) -> DatabaseConnection {
 }
 #[cfg(feature = "sqlite")]
 pub async fn sqlite(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
-    apply::<false>(sqlite_connection(pool), None)
+    apply::<migration::Local>(sqlite_connection(pool), None)
         .await
         .map_err(error)
 }
@@ -80,19 +77,19 @@ pub fn postgres_connection(pool: &sqlx::PgPool) -> DatabaseConnection {
 }
 #[cfg(feature = "postgres")]
 pub async fn jobs(pool: &sqlx::PgPool, tenant: &str) -> Result<(), sqlx::Error> {
-    apply::<true>(postgres_connection(pool), Some(tenant))
+    apply::<migration::Jobs>(postgres_connection(pool), Some(tenant))
         .await
         .map_err(error)
 }
 #[cfg(feature = "postgres")]
 pub async fn job_tables(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
-    apply::<true>(postgres_connection(pool), None)
+    apply::<migration::Jobs>(postgres_connection(pool), None)
         .await
         .map_err(error)
 }
 #[cfg(feature = "postgres")]
 pub async fn native(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
-    apply::<false>(postgres_connection(pool), None)
+    apply::<migration::Service>(postgres_connection(pool), None)
         .await
         .map_err(error)
 }

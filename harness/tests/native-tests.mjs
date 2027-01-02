@@ -3,9 +3,13 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
-import { after, before, test } from 'node:test';
+import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { signInTests } from './sign-in.mjs';
+import { authorization, createKey, registration } from './sign.mjs';
 
+const environment = 'test';
+const identities = {};
 const calls = [];
 function deferred() {
   let resolve;
@@ -81,7 +85,7 @@ async function restart(routes) {
       OPENAI_BASE_URL: 'http://127.0.0.1:' + provider.address().port + '/v1',
       OPENAI_MODEL: 'test', OPENAI_FALLBACK_MODEL: 'backup',
       OPENAI_EMBEDDING_MODEL: 'test', OPENAI_API_KEY: '',
-      INTELLIGENCE_TENANT_TOKENS: JSON.stringify({ a: 'a'.repeat(32), b: 'b'.repeat(32) }),
+      INTELLIGENCE_ENVIRONMENT: environment,
       MODEL_ROUTES: JSON.stringify(routes),
     },
   });
@@ -95,33 +99,49 @@ async function restart(routes) {
   assert.fail('Native service did not become ready');
 }
 
-before(async () => {
-  provider.listen(0, '127.0.0.1');
-  await once(provider, 'listening');
-  await restart();
-});
 after(async () => {
   provider.close();
   await stop();
 });
 
+// Not in a before hook: Node runs several of those at once, and the next one needs the tables.
+process.on('exit', () => native?.kill());
+provider.listen(0, '127.0.0.1');
+await once(provider, 'listening');
+await restart();
+for (const app of ['alpha', 'beta']) {
+  const { secret, publicKey } = await createKey();
+  const routes = ['default', 'review', 'text'];
+  await psql(registration(app, 'k1', publicKey, routes));
+  identities[app] = { app, environment, space: 'home', routes, keyId: 'k1', secret };
+}
+
+signInTests({
+  name: 'native',
+  environment,
+  send: (path, init) => fetch(endpoint + path, { ...init, signal: AbortSignal.timeout(10000) }),
+  sql: psql,
+});
+
 async function request(id, {
-  tenant = 'a', space, goal, route = 'default', action, version, receipt,
+  app = 'alpha', space, goal, route = 'default', action, version, receipt,
   expected = goal ? 201 : 200,
 } = {}) {
-  const headers = { Authorization: 'Bearer ' + tenant.repeat(32) };
+  const path = '/runs/' + id + (action ? '/' + action : '');
+  const method = action || goal ? 'POST' : 'GET';
+  const body = goal ? JSON.stringify({ goal, route }) : receipt;
+  const headers = {
+    Authorization: await authorization(identities[app], { method, path, version, body }),
+  };
   if (space) headers['X-Intelligence-Space'] = space;
   if (goal) headers['Content-Type'] = 'application/json';
-  if (action) headers['If-Match'] = '"' + version + '"';
-  const path = '/runs/' + id + (action ? '/' + action : '');
+  if (version !== undefined) headers['If-Match'] = '"' + version + '"';
   const response = await fetch(endpoint + path, {
-    method: action || goal ? 'POST' : 'GET', headers,
-    body: goal ? JSON.stringify({ goal, route }) : receipt,
-    signal: AbortSignal.timeout(10000), redirect: 'error',
+    method, headers, body, signal: AbortSignal.timeout(10000), redirect: 'error',
   });
-  const body = await response.text();
-  assert.equal(response.status, expected, path + ' ' + body);
-  if (response.ok) return JSON.parse(body);
+  const text = await response.text();
+  assert.equal(response.status, expected, path + ' ' + text);
+  if (response.ok) return JSON.parse(text);
 }
 
 async function drive(id, view) {
@@ -133,19 +153,19 @@ async function drive(id, view) {
 }
 
 test('wrong workspace is rejected before creation', async () => {
-  await request('wrong', { tenant: 'b', space: 'a', goal: 'must not be saved', expected: 403 });
-  const fresh = await request('wrong', { tenant: 'b', goal: 'fresh' });
+  await request('wrong', { app: 'beta', space: 'alpha_home', goal: 'must not be saved', expected: 403 });
+  const fresh = await request('wrong', { app: 'beta', goal: 'fresh' });
   assert.equal(fresh.run.status, 'Ready');
 });
 
 test('tenants can independently own and cancel the same run ID', async () => {
   const mine = await request('shared', { goal: 'personal' });
-  const cancel = { tenant: 'b', action: 'cancel' };
+  const cancel = { app: 'beta', action: 'cancel' };
   await request('shared', { ...cancel, version: mine.version, expected: 404 });
-  const theirs = await request('shared', { tenant: 'b', goal: 'separate' });
+  const theirs = await request('shared', { app: 'beta', goal: 'separate' });
   await request('shared', { ...cancel, version: theirs.version });
   assert.deepEqual(await request('shared'), mine);
-  const other = await request('shared', { tenant: 'b' });
+  const other = await request('shared', { app: 'beta' });
   assert.equal(other.run.status, 'Cancelled');
   assert.doesNotMatch(JSON.stringify(other), /personal/);
 });
@@ -157,7 +177,7 @@ test('approval survives restart and memory search returns the approved write', a
   const version = view.version;
   await request(id, { action: 'compact', version, expected: 409 });
   assert.deepEqual(await request(id), view);
-  await request(id, { tenant: 'b', expected: 404 });
+  await request(id, { app: 'beta', expected: 404 });
   await restart();
   assert.deepEqual(await request(id), view);
   const approved = await request(id, { action: 'approve', version });
@@ -228,7 +248,7 @@ test('locked runs reject concurrent steps and remain readable after rollback', a
   const id = 'row_lock';
   const view = await request(id, {goal: 'hold'});
   const sql = session(t);
-  await sql("BEGIN; SELECT version FROM intelligence_runs WHERE tenant='a' AND id='row_lock' FOR UPDATE");
+  await sql("BEGIN; SELECT version FROM intelligence_runs WHERE tenant='alpha_home' AND id='row_lock' FOR UPDATE");
   await request(id, {action:'cancel', version:view.version, expected:409});
   assert.deepEqual(await request(id),view);
   await sql('ROLLBACK');
@@ -239,16 +259,16 @@ test('locked runs reject concurrent steps and remain readable after rollback', a
 test('memory and artifact reads remain scoped even with identical keys and mixed vector sizes', async t => {
   const sql = session(t);
   await sql(`INSERT INTO intelligence_memory VALUES
-    ('a','scope','"owner-only"','test','[1,1]'),
-    ('b','scope','"private-b"','test','[1,1]'),
-    ('b','foreign-size','"wrong-size"','test','[1,1,1]'),
-    ('b','foreign-model','"wrong-model"','other','[1,1]');
+    ('alpha_home','scope','"owner-only"','test','[1,1]'),
+    ('beta_home','scope','"private-b"','test','[1,1]'),
+    ('beta_home','foreign-size','"wrong-size"','test','[1,1,1]'),
+    ('beta_home','foreign-model','"wrong-model"','other','[1,1]');
     INSERT INTO intelligence_artifacts VALUES
-    ('a','scope','"owner-only"',NULL),('b','scope','"private-b"',NULL)`);
+    ('alpha_home','scope','"owner-only"',NULL),('beta_home','scope','"private-b"',NULL)`);
   const id='scoped';
-  let view=await request(id,{goal:'scoped reads',tenant:'b'});
+  let view=await request(id,{goal:'scoped reads',app:'beta'});
   for (let i=0; i<5 && view.run.status==='Ready'; i++) {
-    view=await request(id,{tenant:'b',action:'step',version:view.version});
+    view=await request(id,{app:'beta',action:'step',version:view.version});
   }
   assert.equal(view.run.status.Completed,'answer to scoped reads');
   const outputs=view.run.messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
@@ -258,14 +278,14 @@ test('memory and artifact reads remain scoped even with identical keys and mixed
 
 test('route permissions and model limits apply to delegation and revocation', async () => {
   const entry = {
-    alias: 'review', tenants: ['a'], tools: ['delegate'],
+    alias: 'review', tenants: ['alpha_home'], tools: ['delegate'],
     primary: { model: 'primary', max_tokens: 512, reasoning_effort: 'high' },
     delegate: { model: 'helper', max_tokens: 128, reasoning_effort: 'low' },
   };
   await restart([entry]);
   calls.length = 0;
   const options = { goal: 'route test', route: 'review' };
-  await request('route', { ...options, tenant: 'b', expected: 403 });
+  await request('route', { ...options, app: 'beta', expected: 403 });
   await drive('route', await request('route', options));
   assert.deepEqual(calls, [['primary', 512, true, 'high'], ['helper', 128, false, 'low'], ['primary', 512, true, 'high']]);
   const view = await request('revoked', { goal: 'remember', route: 'review' });
@@ -311,52 +331,85 @@ function session(t) {
   };
 }
 
-const place = `
-WITH heads AS (
-    SELECT t.id FROM timers t
-    WHERE t.state='scheduled' AND t.due <= statement_timestamp()
-      AND NOT EXISTS (
-          SELECT 1 FROM timers earlier
-          WHERE earlier.session=t.session AND earlier.state='scheduled'
-          AND (earlier.due,earlier.id)<(t.due,t.id))
-    ORDER BY t.due,t.id LIMIT 100 FOR UPDATE OF t SKIP LOCKED
-), placed AS (
-    UPDATE timers SET state='placed' FROM heads
-    WHERE timers.id=heads.id RETURNING timers.id,timers.session
-)
-INSERT INTO turns(timer,session) SELECT id,session FROM placed RETURNING timer
-`;
+// One statement list on its own connection.
+async function psql(sql) {
+  const child = spawn('docker', [
+    'exec', '-i', process.env.TEST_CONTAINER, 'psql', '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1',
+  ], { stdio: ['pipe', 'pipe', 'inherit'] });
+  child.stdin.end(sql);
+  const closed = once(child, 'close');
+  let output = '';
+  for await (const chunk of child.stdout) output += chunk;
+  assert.equal((await closed)[0], 0, sql);
+  return output.trim();
+}
+
+test('repeated starts apply each migration once', async () => {
+  const applied = () => psql('SELECT version FROM seaql_migrations ORDER BY version');
+  const before = await applied();
+  assert.equal(before.split('\n').length, 2);
+  await restart();
+  await restart();
+  assert.equal(await applied(), before);
+});
+
+async function conversations(t) {
+  const { app, space, keyId, secret } = identities.alpha;
+  const worker = spawn(process.env.TEST_JOBS_BIN, [], {
+    stdio: 'inherit',
+    env: {
+      JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
+      JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
+      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
+    },
+  });
+  const exited = once(worker, 'exit');
+  const stop = async () => {
+    worker.kill();
+    await exited;
+  };
+  t.after(stop);
+  return stop;
+}
+
+async function until(sql, expected) {
+  const deadline = Date.now() + 30000;
+  let value;
+  while ((value = await psql(sql)) !== expected) {
+    assert.ok(Date.now() < deadline, sql + ' is still ' + value);
+    await delay(100);
+  }
+}
 
 test('a locked timer blocks its session only and rollback allows replay', async t => {
-  const a = session(t);
-  const b = session(t);
-  const settings = "SET statement_timeout='3s'; SET search_path TO timer_test";
-  await a(`CREATE SCHEMA timer_test; ${settings};
-    CREATE TABLE timers(id bigint PRIMARY KEY, session text, due timestamptz,
-                        state text DEFAULT 'scheduled');
-    CREATE TABLE turns(timer bigint PRIMARY KEY, session text);
-    INSERT INTO timers(id,session,due) VALUES
-      (1,'a',now()),(2,'a',now()),(3,'b',now()),(4,'c',now()+interval '1 day')`);
-  await b(settings);
-  assert.deepEqual(await a('BEGIN; SELECT id FROM timers WHERE id=1 FOR UPDATE'), ['1']);
-  assert.deepEqual(await b(place), ['3']);
-  await a('ROLLBACK');
-  assert.deepEqual(await a('BEGIN; ' + place), ['1']);
-  assert.deepEqual(await b(place), []);
-  await a('ROLLBACK');
-  assert.deepEqual(await b(place), ['1']);
-  assert.deepEqual(await a(place), ['2']);
-  assert.deepEqual(await b(place), []);
-  assert.deepEqual(await b('SELECT count(*) FROM turns'), ['3']);
+  const stop = await conversations(t);
+  await until("SELECT to_regclass('agent_jobs.conversation_timers') IS NOT NULL", 't');
+  await until('SELECT count(*) FROM agent_jobs.conversation_owner', '1');
+  await stop();
+  await psql(`INSERT INTO agent_jobs.conversation_timers (session, operation, input, run, due, state) VALUES
+    ('a','one','first','timer_1',1,'scheduled'), ('a','two','second','timer_2',1,'scheduled'), ('b','one','other','timer_3',1,'scheduled'),
+    ('c','one','later','timer_4',extract(epoch FROM now() + interval '1 day')::bigint,'scheduled')`);
+  // Another replica that places the first timer and then fails.
+  const replica = session(t);
+  await replica("BEGIN; UPDATE agent_jobs.conversation_timers SET state='placed' WHERE run='timer_1'");
+  await conversations(t);
+  const turns = "SELECT string_agg(run || ':' || state, ' ' ORDER BY position) FROM agent_jobs.turns";
+  await until(turns, 'timer_3:completed');
+  await replica('ROLLBACK');
+  await until(turns, 'timer_3:completed timer_1:completed timer_2:completed');
+  const last = await request('timer_2');
+  assert.match(last.run.messages[1].content, /\["first", "answer to first"\]/);
+  assert.equal(await psql("SELECT state FROM agent_jobs.conversation_timers WHERE run='timer_4'"), 'scheduled');
 });
 
 test('text stream uses revised goal and commits only after DONE', async () => {
   const target={model:'test',max_tokens:128};
-  await restart([{alias:'text',tenants:['a'],primary:target,delegate:target,tools:[]}]);
+  await restart([{alias:'text',tenants:['alpha_home'],primary:target,delegate:target,tools:[]}]);
   const start=await request('live',{goal:'before',route:'text'});
   const changed=await request('live',{action:'steer',receipt:'after',version:start.version});
-  const stream=await fetch(endpoint+'/runs/live/step',{method:'POST',headers:{
-    Authorization:'Bearer '+'a'.repeat(32),Accept:'application/x-ndjson','If-Match':'"'+changed.version+'"'
+  const step={method:'POST',path:'/runs/live/step',version:changed.version};
+  const stream=await fetch(endpoint+step.path,{method:step.method,headers:{
+    Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson','If-Match':'"'+changed.version+'"'
   },signal:AbortSignal.timeout(10000)});
   assert.deepEqual((await stream.text()).trim().split('\n').map(JSON.parse),[{delta:'after'},{status:200}]);
   assert.equal((await request('live')).run.status.Completed,'after');
@@ -365,13 +418,13 @@ test('text stream uses revised goal and commits only after DONE', async () => {
 test('inbox accepts retries during inference and survives a restart', async () => {
   await restart();
   const row=await request('queued',{goal:'hold request'});
-  const enqueue=(message_id,content,expected=202,tenant='a')=>request('queued',{
-    tenant,action:'enqueue',receipt:JSON.stringify({message_id,content}),expected
+  const enqueue=(message_id,content,expected=202,app='alpha')=>request('queued',{
+    app,action:'enqueue',receipt:JSON.stringify({message_id,content}),expected
   });
   const pending=request('queued',{action:'step',version:row.version});
   await Promise.race([arrived.promise,pending.then(()=>assert.fail('provider did not wait'))]);
   try {
-    await enqueue('m1','first',404,'b');
+    await enqueue('m1','first',404,'beta');
     const duplicates=await Promise.all([enqueue('m1','first'),enqueue('m1','first')]);
     assert.deepEqual(duplicates,[{position:0},{position:0}]);
     await enqueue('m1','changed',409);

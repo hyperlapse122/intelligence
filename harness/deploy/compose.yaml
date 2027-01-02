@@ -7,7 +7,7 @@ services:
       dockerfile: harness/deploy/Dockerfile
     environment:
       DATABASE_URL: postgres://intelligence:intelligence-local@db:5432/intelligence
-      INTELLIGENCE_TENANT_TOKENS: ${INTELLIGENCE_TENANT_TOKENS:?Set tenant bearer tokens}
+      INTELLIGENCE_ENVIRONMENT: ${INTELLIGENCE_ENVIRONMENT:?Set the name of this deployment}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:?Set the OpenAI-compatible base URL}
       MODEL_ROUTES: ${MODEL_ROUTES:-}
       OPENAI_MODEL: ${OPENAI_MODEL:?Set the chat model}

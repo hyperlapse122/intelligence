@@ -15,7 +15,7 @@ export default defineConfig({
       ARTIFACTS: bindings.r2({ name: "intelligence-artifacts" }),
       SEARCH: bindings.vectorize({ name: "intelligence-search-openai-v1" }),
       BROWSER: bindings.browser(),
-      TENANT_TOKENS: bindings.secret(),
+      INTELLIGENCE_ENVIRONMENT: bindings.text(process.env.INTELLIGENCE_ENVIRONMENT ?? ""),
       AI_GATEWAY_TOKEN: bindings.secret(),
       CLOUDFLARE_ACCOUNT_ID: bindings.text(process.env.CLOUDFLARE_ACCOUNT_ID ?? ""),
       AI_GATEWAY_ID: bindings.text(process.env.AI_GATEWAY_ID ?? "intelligence"),

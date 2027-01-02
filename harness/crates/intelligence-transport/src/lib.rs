@@ -1,152 +1,77 @@
 //! Trusted operator for versioned, space-bound runs.
 use anyhow::{Context, Result, ensure};
-use intelligence_core::space::valid_id;
-use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
-use serde_json::{Value, json};
-use std::time::Duration;
+use harness_client::{Action, Client, http};
+use serde_json::Value;
+
+pub use harness_client::Signer;
 
 #[derive(Clone)]
 pub struct Runner {
     pub endpoint: String,
+    /// The name that the harness uses for the space, `<app>_<space>`.
     pub space: String,
     pub route: String,
-    token: String,
-    client: Client,
-    origin: String,
+    client: Client<reqwest::Client>,
 }
 
 impl Runner {
-    pub fn new(endpoint: &str, token: &str, space: &str, route: &str) -> Result<Self> {
-        let url = Url::parse(endpoint)?;
-        ensure!(
-            url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none(),
-            "Invalid service URL"
-        );
-        ensure!(
-            url.scheme() == "https"
-                || (url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
-            "Expected HTTPS or loopback"
-        );
-        ensure!(
-            valid_id(space)
-                && valid_id(route)
-                && token.len() >= 32
-                && token.bytes().all(|c| c.is_ascii_graphic()),
-            "Invalid operator credentials"
-        );
-        let endpoint = endpoint.trim_end_matches('/').to_owned();
+    /// `space` is the app's own name for it, without the app id.
+    pub fn new(endpoint: &str, signer: Signer, space: &str, route: &str) -> Result<Self> {
+        let client = Client::new(http()?, signer, endpoint, space, route)?;
         Ok(Self {
-            origin: endpoint.clone(),
-            endpoint,
-            space: space.into(),
-            route: route.into(),
-            token: token.into(),
-            client: Client::builder()
-                .timeout(Duration::from_secs(90))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?,
+            endpoint: client.endpoint().into(),
+            space: client.space_id().into(),
+            route: client.route().into(),
+            client,
         })
     }
-    fn request(&self, id: &str, action: &str) -> Result<RequestBuilder> {
+    /// The fields are what a person reviewed. Requests must go to the same place.
+    fn client(&self) -> Result<&Client<reqwest::Client>> {
         ensure!(
-            valid_id(id) && self.endpoint == self.origin,
-            "Invalid run or changed origin"
+            self.endpoint == self.client.endpoint()
+                && self.space == self.client.space_id()
+                && self.route == self.client.route(),
+            "Changed origin, space or route"
         );
-        let url = format!("{}/runs/{id}{action}", self.origin);
-        let builder = if action.is_empty() {
-            self.client.get(url)
-        } else {
-            self.client.post(url)
-        };
-        Ok(builder
-            .bearer_auth(&self.token)
-            .header("X-Intelligence-Space", &self.space))
-    }
-    async fn parse(response: Response) -> Result<Value> {
-        ensure!(
-            response.status().is_success(),
-            "Run service returned {}",
-            response.status()
-        );
-        let view: Value = response.json().await?;
-        ensure!(
-            view["version"].is_i64() && view["run"].is_object(),
-            "Invalid run response"
-        );
-        Ok(view)
+        Ok(&self.client)
     }
     pub async fn read(&self, id: &str) -> Result<Value> {
-        Self::parse(self.request(id, "")?.send().await?).await
+        Ok(self.client()?.read(id).await?)
     }
     pub async fn create_or_resume(&self, id: &str, goal: &str) -> Result<Value> {
         ensure!(
-            valid_id(id)
-                && self.endpoint == self.origin
-                && !goal.trim().is_empty()
-                && goal.len() <= 16384,
-            "Invalid run or goal"
+            !goal.trim().is_empty() && goal.len() <= 16384,
+            "Invalid goal"
         );
-        let response = self
-            .client
-            .post(format!("{}/runs/{id}", self.origin))
-            .bearer_auth(&self.token)
-            .header("X-Intelligence-Space", &self.space)
-            .json(&json!({"goal":goal,"route":self.route}))
-            .send()
-            .await?;
-        let view = if response.status() == StatusCode::CONFLICT {
-            self.read(id).await?
-        } else {
-            Self::parse(response).await?
-        };
-        ensure!(
-            view["run"]["messages"][1]["content"] == goal
-                && view["run"]["route"]["alias"].as_str().unwrap_or("default") == self.route,
-            "Run terms changed"
-        );
-        Ok(view)
+        Ok(self.client()?.create_or_resume(id, goal).await?)
     }
     async fn transition(
         &self,
         id: &str,
         version: i64,
-        action: &str,
-        receipt: Option<&str>,
+        action: Action,
+        text: &str,
     ) -> Result<Value> {
-        ensure!(version >= 0, "Invalid revision");
-        let mut req = self
-            .request(id, action)?
-            .header("If-Match", format!("\"{version}\""));
-        if let Some(output) = receipt {
-            ensure!(
-                !output.is_empty() && output.len() <= 16384,
-                "Invalid receipt"
-            );
-            req = req.body(output.to_owned());
-        }
-        Self::parse(req.send().await?).await
+        let version = u64::try_from(version).context("Invalid revision")?;
+        Ok(self.client()?.act(id, action, version, text).await?)
     }
     pub async fn step(&self, id: &str, version: i64) -> Result<Value> {
-        self.transition(id, version, "/step", None).await
+        self.transition(id, version, Action::Step, "").await
     }
     pub async fn approve(&self, id: &str, version: i64) -> Result<Value> {
-        self.transition(id, version, "/approve", None).await
+        self.transition(id, version, Action::Approve, "").await
     }
     pub async fn reject(&self, id: &str, version: i64) -> Result<Value> {
-        self.transition(id, version, "/reject", None).await
+        self.transition(id, version, Action::Reject, "").await
     }
     pub async fn compact(&self, id: &str, version: i64) -> Result<Value> {
-        self.transition(id, version, "/compact", None).await
+        self.transition(id, version, Action::Compact, "").await
     }
     pub async fn retry(&self, id: &str, version: i64) -> Result<Value> {
-        self.transition(id, version, "/retry", None).await
+        self.transition(id, version, Action::Retry, "").await
     }
     pub async fn cancel(&self, id: &str, version: i64) -> Result<Value> {
-        self.transition(id, version, "/cancel", None).await
+        self.transition(id, version, Action::Cancel, "").await
     }
     pub async fn answer(&self, id: &str, reviewed: &Value, answer: &str) -> Result<Value> {
         ensure!(
@@ -166,7 +91,7 @@ impl Runner {
             "Stale approval"
         );
         let claim = self
-            .transition(id, version(reviewed)?, "/approve", None)
+            .transition(id, version(reviewed)?, Action::Approve, "")
             .await?;
         ensure!(
             claim["run"]["status"] == "External"
@@ -181,7 +106,7 @@ impl Runner {
         } else {
             &output[..output.floor_char_boundary(16384)]
         };
-        self.transition(id, version(claim)?, "/receipt", Some(output))
+        self.transition(id, version(claim)?, Action::Receipt, output)
             .await
     }
 }
