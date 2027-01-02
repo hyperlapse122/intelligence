@@ -14,6 +14,18 @@ class DialogueTests(unittest.TestCase):
     enroll = test_native.DeviceTests.enroll
     local = test_native.DeviceTests.local
 
+    def test_unicode_capture_keeps_original_when_search_excerpt_is_clipped(self):
+        phone = self.enroll("phone")
+        record = {
+            "name": "notes.txt",
+            "mime": "text/plain",
+            "description": "📝" * 2048,
+            "data": base64.b64encode(("😀" * 2048).encode()).decode(),
+        }
+        saved = self.post(phone, "capture", request_id="d" * 32, **record)
+        self.assertEqual(self.local("capture_get", **saved), record)
+        self.assertEqual(self.post(phone, "capture", request_id="d" * 32, **record), saved)
+
     def test_capture_and_chat(self):
         phone = self.enroll("phone")
         data = {

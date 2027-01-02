@@ -83,7 +83,7 @@ def model(cfg):
     return vectors
 
 
-def documents(app, team, vocabulary=None):
+def documents(app, team, vocabulary=None, *, projection_feeds=None):
     from native import _corpus
 
     cfg = app.config if team is None else app.config["teams"][team]
@@ -92,7 +92,12 @@ def documents(app, team, vocabulary=None):
     aliases = cfg.get("search_aliases", {})
     offset, stamp = 0, ""
     while True:
-        page = _corpus(app, team, {"offset": offset, "stamp": stamp})
+        page = _corpus(
+            app,
+            team,
+            {"offset": offset, "stamp": stamp},
+            projection_feeds=projection_feeds,
+        )
         stamp = page["stamp"]
         for doc in page["documents"]:
             doc["vector"] = embedding(

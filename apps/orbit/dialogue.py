@@ -90,6 +90,9 @@ def capture(app, body):
             if digest(records[key]) != digest(record):
                 raise FileExistsError("Capture changed")
         else:
+            # The Rust memory limit counts UTF-8 bytes. Keep the original
+            # record intact and shorten only the trailing search excerpt.
+            index = (record["name"] + " " + text).encode("utf-8")[:16384]
             response = app._host(
                 state,
                 "knowledge",
@@ -98,7 +101,7 @@ def capture(app, body):
                 request={
                     "action": "remember",
                     "key": "capture_" + key,
-                    "value": record["name"] + " " + text,
+                    "value": index.decode("utf-8", errors="ignore"),
                     "expected": 0,
                 },
             )
