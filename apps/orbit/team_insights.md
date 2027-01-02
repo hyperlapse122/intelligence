@@ -48,7 +48,8 @@ requesting a content report (`synthesize: true`). Both choices are
 required. Orbit sends at most 24 excerpts of 800 characters to the
 configured model. Personal records, policy reports and audit events
 are excluded. The server verifies the index and exact quotation and
-attaches the original citation itself. Read the source before relying
-on a summary. A valid quote cannot establish every claim in a summary.
+attaches the original citation itself. The model selects and ranks findings.
+The report quotes each complete selected item from the local report to
+preserve context. It never publishes model paraphrases.
 Invalid model output leaves the local report intact. A change in access
 or evidence while the model runs blocks delivery of the report.
