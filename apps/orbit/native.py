@@ -369,6 +369,7 @@ def dispatch(server, authorization, body):
         return _save(app, team, body, key, token)
     elif action in (
         "team_insights",
+        "resolve",
         "personal_insights",
         "autonomy",
         "chat",

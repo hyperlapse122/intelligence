@@ -26,6 +26,7 @@ async function team_insights() {
     audit: "내 활동 기록",
   };
   const kinds = {
+    synthesis: "AI 요약 · 원문 확인 필요",
     expertise: "담당자",
     relationship: "관계",
     source: "자료",
@@ -45,18 +46,20 @@ async function team_insights() {
     )
     .map(([op, label]) => `<option value="${op}">${label}</option>`)
     .join("")}</select></label>
- <label id="filterQuery">문서 제목 또는 본문 검색 (선택)<input name="query" type="search" maxlength="512"></label><button class="primary">조회</button></form>
+ <label id="filterQuery">문서 제목 또는 본문 검색 (선택)<input name="query" type="search" maxlength="512"></label><label id="aiReport"><input type="checkbox" name="synthesize"> AI 요약 추가 (허용된 발췌문을 설정된 모델에 전송)</label><button class="primary">조회</button></form>
  ${allowed ? "" : empty("팀 자료를 분석하려면 아래 권한을 확인하세요.")}<section id="reportResult"></section>`;
   const select = $("#report").elements.op;
   function sync() {
     const hide = ["policy", "audit"].includes(select.value);
+    $("#aiReport").hidden = hide;
+    $("#report").elements.synthesize.disabled = hide;
     $("#filterQuery").hidden = hide;
     $("#report").elements.query.disabled = hide;
   }
   select.onchange = sync;
   sync();
   async function load(fields) {
-    const { op, items } = await api("team_insights", fields);
+    const { op, items } = await api("team_insights", { ...fields, synthesize: fields.synthesize === "on" });
     function render(item) {
       if (op === "policy")
         return row(
@@ -82,7 +85,7 @@ async function team_insights() {
       return `<article><h3>${kinds[item.kind]} · ${esc(title)}</h3>${evidence([{ citation: item.citation, quote: item.text }])}</article>`;
     }
     $("#reportResult").innerHTML =
-      `<h2>${reports[op]}${fields.query ? " · " + esc(fields.query) : ""}</h2>${items.map(render).join("") || empty("표시할 항목이 없습니다.")}${op === "audit" && items.length === 100 ? button("다음 기록", () => load({ op, after: items.at(-1).sequence })) : ""}`;
+      `${fields.synthesize && !items.some((item) => item.kind === "synthesis") ? empty("AI 요약을 만들지 못해 원문 기반 보고서를 표시합니다.") : ""}<h2>${reports[op]}${fields.query ? " · " + esc(fields.query) : ""}</h2>${items.map(render).join("") || empty("표시할 항목이 없습니다.")}${op === "audit" && items.length === 100 ? button("다음 기록", () => load({ op, after: items.at(-1).sequence })) : ""}`;
     announce(reports[op] + " " + items.length + "건을 불러왔습니다.");
   }
   form("#report", load);
