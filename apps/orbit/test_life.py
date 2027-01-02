@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import goals
 from life import Personal
 from sealed import encode_feed
 
@@ -93,6 +94,37 @@ class PersonalTests(unittest.TestCase):
             self.assertFalse(app.tick()["sent"])
             self.assertEqual(post.call_count, 2)
         self.assertTrue(all(v["status"] == "sent" for v in app.history().values()))
+
+    def test_new_goal_requires_approval_after_confirmed_non_delivery(self):
+        item = {
+            "name": "home",
+            "action": {
+                "kind": "event",
+                "verb": "create",
+                "title": "Meeting",
+                "start": 1800000000,
+                "end": 1800003600,
+            },
+        }
+        app = self.app
+        goals.submit(app, "first", "Atlas", write=item)
+        first = goals.run(app, "first")["proposal_id"]
+        app.decide_write(first, app.pending()["external"][first], approve=True)
+        with (
+            patch("life_writes.send", side_effect=TimeoutError),
+            self.assertRaises(TimeoutError),
+        ):
+            app.dispatch(first)
+        goals.submit(app, "uncertain", "Atlas", write=item)
+        self.assertEqual(goals.run(app, "uncertain")["proposal_id"], first)
+        self.assertEqual(app.pending()["external"], {})
+        app.reconcile("write:" + first, delivered=False)
+        fresh = goals.submit(app, "second", "Atlas", write=item)["proposal_id"]
+        self.assertNotEqual(first, fresh)
+        self.assertEqual(goals.run(app, "second")["proposal_id"], fresh)
+        self.assertEqual(list(app.pending()["external"]), [fresh])
+        with self.assertRaises(ValueError):
+            app.dispatch(fresh)
 
     def test_external_review_replay_and_ambiguous_failure(self):
         event = {

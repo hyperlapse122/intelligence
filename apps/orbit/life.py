@@ -414,7 +414,7 @@ class Personal:
                 digest([entry["review"]["target"], entry["review"]["action"]]): key[6:]
                 for key, entry in queue.items()
                 if key.startswith("write:")
-                and entry["status"] != "rejected"
+                and entry["status"] not in {"rejected", "not_sent"}
                 and "local" not in entry["review"]
             }
             ids = []
