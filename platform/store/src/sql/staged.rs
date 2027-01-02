@@ -34,6 +34,11 @@ pub(super) fn select(dialect: Dialect, query: &staged::Query) -> Result<Query, S
     // Everything but the body, and then the body.
     let (facts, body) = (&ITEM[1..5], ITEM[5]);
     let mut facts = [&[key, added], facts].concat();
+    // A publisher clears away rows that it may not show, so it names no reader.
+    let listed = |b: &mut Builder| match reader {
+        Some(_) => b.readable(item, "i", reader),
+        None => Ok(String::new()),
+    };
 
     let (columns, from) = match &query.what {
         What::Page {
@@ -134,24 +139,27 @@ pub(super) fn select(dialect: Dialect, query: &staged::Query) -> Result<Query, S
         }
         What::Staged { generation, limit } => {
             let (g, limit) = (b.int(*generation)?, b.int(page(*limit)?)?);
+            let rule = listed(&mut b)?;
             let from = format!(
-                "{} i WHERE {source} AND i.added_gen = {g} ORDER BY i.item_key LIMIT {limit}",
+                "{} i WHERE {source} AND i.added_gen = {g}{rule} ORDER BY i.item_key LIMIT {limit}",
                 item.name
             );
             (vec![key, chunks], from)
         }
         What::Marked { generation, limit } => {
             let (g, limit) = (b.int(*generation)?, b.int(page(*limit)?)?);
+            let rule = listed(&mut b)?;
             let from = format!(
-                "{} i WHERE {source} AND i.removed_gen = {g} ORDER BY i.item_key LIMIT {limit}",
+                "{} i WHERE {source} AND i.removed_gen = {g}{rule} ORDER BY i.item_key LIMIT {limit}",
                 item.name
             );
             (vec![key], from)
         }
         What::Dead { limit } => {
             let limit = b.int(page(*limit)?)?;
+            let rule = listed(&mut b)?;
             let from = format!(
-                "{} i WHERE {source} AND i.removed_gen <= (SELECT h.floor FROM {} h WHERE {}) ORDER BY i.removed_gen, i.item_key LIMIT {limit}",
+                "{} i WHERE {source} AND i.removed_gen <= (SELECT h.floor FROM {} h WHERE {}){rule} ORDER BY i.removed_gen, i.item_key LIMIT {limit}",
                 item.name,
                 query.collection.head.name,
                 source.replace("i.", "h.")

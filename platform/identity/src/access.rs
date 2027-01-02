@@ -311,9 +311,10 @@ impl<'a> Access<'a> {
     pub async fn staged(&self, query: staged::Query) -> Result<Vec<Row>, Error> {
         let c = query.collection;
         let Some((oldest, newest)) = query.what.pinned() else {
-            self.check_collection(c, &query.space, true)?;
-            let mut rows = self.db.read(vec![Select::Staged(query)]).await?;
-            return Ok(rows.pop().unwrap_or_default());
+            if let Principal::Person { .. } = self.who {
+                self.check_reader(c.item, query.reader.as_deref())?;
+            }
+            return self.unpublished(query).await;
         };
         self.check_collection(c, &query.space, false)?;
         self.check_reader(c.item, query.reader.as_deref())?;
@@ -337,6 +338,14 @@ impl<'a> Access<'a> {
             Some((from, limit)) => whole(page, from, limit),
             None => Ok(page),
         }
+    }
+
+    /// Staged, marked or dead rows. Without a reader in the query only for [`crate::Publisher`],
+    /// which has to delete them and tells nobody their keys, and for jobs.
+    pub(crate) async fn unpublished(&self, query: staged::Query) -> Result<Vec<Row>, Error> {
+        self.check_collection(query.collection, &query.space, true)?;
+        let mut rows = self.db.read(vec![Select::Staged(query)]).await?;
+        Ok(rows.pop().unwrap_or_default())
     }
 
     /// Commits a step of a publisher that no reader can see. Only this crate can, so nobody reaches

@@ -8,7 +8,8 @@ use crate::publication::{claim, expire, head, put};
 use crate::world::{Case, Check, Fail, Fault, Faulty, World, case, conflict, refused, same};
 use futures_util::future::{join, join_all};
 use platform_identity::{
-    Access, Error, Host, Id, Intent, Person, Position, Published, Publisher, Requested,
+    Access, Body, Change, Error, Host, Id, Intent, Person, Position, Published, Publisher,
+    Requested,
 };
 use platform_store::{
     Guard, Key, Keyed, Plan, Row, StoreError, Value,
@@ -28,6 +29,7 @@ pub fn cases() -> Vec<Case> {
         case!(a_team_source_does_not_depend_on_who_added_it),
         case!(the_space_of_a_person_is_no_team),
         case!(a_publication_of_a_person_is_audited_and_happens_once),
+        case!(a_person_lists_only_items_they_may_read),
     ]
 }
 const REVOKED: Error = Error::Forbidden("access");
@@ -743,4 +745,97 @@ async fn a_publication_of_a_person_is_audited_and_happens_once(w: &World<'_>) ->
     refused("after", publish(&at, request("r5", "x")).await, &REVOKED)?;
     state("after the sign-out", 3, 4).await?;
     Ok("3 publications".into())
+}
+
+/// Rows that are staged, marked or dead have readers too. A source of the team writes them.
+async fn a_person_lists_only_items_they_may_read(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Company).await?;
+    let (host, root) = (lab.host(), lab.root().await?);
+    let (_, ann) = lab.person(&root, "ann").await?;
+    let group = lab.identity.create_team(&host, &root).await?;
+    lab.identity
+        .set_member(&host, &root, &group, ann.id(), true)
+        .await?;
+    let access = lab
+        .identity
+        .open(&host, &ann, &team(&group), SOURCES)
+        .await?;
+    let job = w.rights(access.space()).await?;
+    let source = job.open(w.store, SOURCES);
+    let listed = Key::new(&LIST, access.space(), ["anns", ann.id().as_str()]);
+    let plan = Plan::new().insert(listed, Row::new());
+    source.commit(plan, Intent::Step).await?;
+    let item = |key: &str, readers: Option<&str>| Change::Put {
+        key: key.into(),
+        digest: key.into(),
+        readers: readers.map(Into::into),
+        size: 1,
+        body: Body::Whole(vec![1]),
+    };
+    let items = |n: i64| {
+        [
+            item(&format!("anns-{n}"), Some("anns")),
+            item(&format!("nobodys-{n}"), None),
+            item(&format!("others-{n}"), Some("others")),
+        ]
+    };
+    let list = async |what: &What, reader: Option<&Person>| {
+        let query = Query {
+            collection: &SOURCE,
+            space: access.space().clone(),
+            source: "s".into(),
+            reader: reader.map(|p| p.id().as_str().into()),
+            what: what.clone(),
+        };
+        let rows = access.staged(query).await?;
+        let keys = rows.iter().map(|r| r.text("item_key").map(String::from));
+        Ok::<_, Error>(keys.collect::<Result<Vec<_>, _>>()?)
+    };
+    let only = async |what: What, want: &str| -> Result<(), Fail> {
+        for reader in [None, Some(&root)] {
+            let asked = list(&what, reader).await;
+            refused("not as ann", asked, &Error::Forbidden("reader"))?;
+        }
+        let seen = list(&what, Some(&ann)).await?;
+        same(&format!("{what:?}"), &seen, &vec![want.to_string()])
+    };
+
+    let limit = 10;
+    let mut first = claim(w.entropy, &source).await?;
+    first.begin().await?;
+    for change in items(1) {
+        first.push(change).await?;
+    }
+    first.publish(None).await?;
+    let mut second = claim(w.entropy, &source).await?;
+    second.begin().await?;
+    for change in items(2) {
+        second.push(change).await?;
+    }
+    for name in ["anns-1", "nobodys-1", "others-1"] {
+        second.push(Change::Remove(name.into())).await?;
+    }
+    second.flush().await?;
+    let generation = 2;
+    only(What::Staged { generation, limit }, "anns-2").await?;
+    only(What::Marked { generation, limit }, "anns-1").await?;
+    second.publish(None).await?;
+    let mut third = claim(w.entropy, &source).await?;
+    third.raise_floor(2).await?;
+    only(What::Dead { limit }, "anns-1").await?;
+
+    // Her own publisher still clears away what it must not show.
+    third.begin().await?;
+    for change in items(3) {
+        third.push(change).await?;
+    }
+    third.push(Change::Remove("others-2".into())).await?;
+    third.flush().await?;
+    expire(w, access.space(), "s").await?;
+    let mut anns = claim(w.entropy, &access).await?;
+    while anns.undo().await? {}
+    while anns.sweep().await? {}
+    let left = list(&What::Dead { limit }, Some(&ann)).await?;
+    same("dead rows", &left, &vec![])?;
+    Ok("staged, marked and dead".into())
 }

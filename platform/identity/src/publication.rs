@@ -222,7 +222,7 @@ impl<'a> Publisher<'a> {
             reader: None,
             what,
         };
-        self.access.staged(query).await
+        self.access.unpublished(query).await
     }
     async fn stage_row(&self) -> Result<Option<Row>, Error> {
         let key = self.collection.stage_key(self.access.space(), &self.source);

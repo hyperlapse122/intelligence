@@ -188,7 +188,7 @@ pub struct Query {
     pub collection: &'static Collection,
     pub space: Space,
     pub source: String,
-    /// As in [`crate::Keyed::reader`].
+    /// As in [`crate::Keyed::reader`]. Only a publisher reads staged, marked and dead rows without.
     pub reader: Option<String>,
     pub what: What,
 }
