@@ -1,0 +1,35 @@
+// Prints every folder and file that the projects of a build use, as JSON.
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.FileCollectionDependency
+import org.gradle.api.artifacts.ProjectDependency
+
+def use = { from, to, how -> println("repo-check " + JsonOutput.toJson([from.toString(), to.toString(), how])) }
+
+gradle.projectsEvaluated { build ->
+    def root = build.rootProject
+    use(root.projectDir, root.projectDir, "project")
+    build.includedBuilds.each { use(root.projectDir, it.projectDir, "included build " + it.name) }
+    root.allprojects { project ->
+        def here = project.projectDir
+        use(root.projectDir, here, "project " + project.path)
+        use(here, project.buildFile, "build file")
+        // These two are the Android SDK itself. Reading them would install it.
+        project.configurations.findAll { !(it.name in ["androidApis", "androidJdkImage"]) }.each { configuration ->
+            configuration.dependencies.each { item ->
+                def how = configuration.name + " dependency"
+                if (item instanceof ProjectDependency) use(here, project.project(item.path).projectDir, how)
+                if (item instanceof FileCollectionDependency) item.files.files.each { use(here, it, how) }
+            }
+        }
+        // Java, Kotlin and Android each describe their source folders in their own extension.
+        def sets = [project.extensions.findByName("sourceSets"),
+                    project.extensions.findByName("kotlin")?.sourceSets,
+                    project.extensions.findByName("android")?.sourceSets]
+        sets.findAll { it != null }.each { it.each { set ->
+            ["java", "kotlin", "resources", "res", "assets", "aidl", "jniLibs"].each { kind ->
+                def folders = set.hasProperty(kind) ? set."$kind" : null
+                if (folders?.hasProperty("srcDirs")) folders.srcDirs.each { use(here, it, kind + " sources") }
+            }
+        } }
+    }
+}

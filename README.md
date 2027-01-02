@@ -118,11 +118,15 @@ cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 ```
 
-Check the manifests of each workspace from the directory that holds it.
+Check who uses what, the manifests of both workspaces and the paths in build files
+and documents. This needs Python 3.11 or later, Node.js, Java 21 and a .NET SDK. It
+reads tracked files, so `git add` new files first. Add `swift` on a Mac with Xcode
+and XcodeGen. The [ownership rules](docs/architecture/README.md#ownership-rules)
+explain what an app may use.
 
 ```sh
-cargo run --locked -p workspace-check
-cd harness && cargo run --locked --manifest-path ../Cargo.toml -p workspace-check
+pnpm install --frozen-lockfile --filter repo-check
+python3 tools/repo-check check
 ```
 
 The Cloudflare Worker is a pnpm project. Its [guide](harness/cloud/README.md)

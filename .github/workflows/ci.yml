@@ -13,54 +13,89 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  rust:
+  repository:
     runs-on: ubuntu-24.04
-    env:
-      CARGO_INCREMENTAL: "0"
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           # The ledger check compares with the base commit, which is the first parent.
           fetch-depth: 2
-      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile --filter repo-check
+      - run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - run: python3 tools/repo-check check
+      - run: python3 -B -m unittest discover -s tools/repo-check
+      - run: python3 -B -m unittest discover -s scripts -p "test_check_*.py"
+      - run: python3 scripts/check_ledger.py --base HEAD^
+
+  discover:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.find.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: find
+        run: |
+          jobs="$(python3 tools/repo-check jobs)"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+  # The jobs of every app.toml below apps and examples.
+  app:
+    needs: discover
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.jobs) }}
+    runs-on: ${{ matrix.runs-on }}
+    env:
+      CARGO_INCREMENTAL: "0"
+      OWNER: ${{ matrix.app }}
+      RUST: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check who uses what in Swift and Xcode projects
+        if: runner.os == 'macOS'
+        run: |
+          command -v xcodegen || brew install xcodegen
+          python3 tools/repo-check check swift
+          python3 -B -m unittest discover -s tools/repo-check -p "mac_test_*.py"
+      - if: matrix.rust
+        uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.23.0
-      - run: python3 -B -m unittest discover -s scripts -p "test_check_*.py"
-      - run: python3 scripts/check-layout.py
-      - run: python3 scripts/check_ledger.py --base HEAD^
-      - name: Check Orbit browser scripts and interaction tests
+      - if: matrix.rust
         run: |
-          for script in apps/orbit/legacy/workspace/*.js; do node --check "$script"; done
-          node --test apps/orbit/legacy/tests/test-*.mjs
-      - run: cargo fmt --all -- --check
-      - run: |
-          python3 -m venv "$RUNNER_TEMP/source-env"
-          "$RUNNER_TEMP/source-env/bin/python" -m pip install -r apps/orbit/legacy/requirements.txt
-          echo "$RUNNER_TEMP/source-env/bin" >> "$GITHUB_PATH"
-      - run: |
-          cargo build --locked -p intelligence-life-host
-          export LIFE_HOST="${CARGO_TARGET_DIR:-$PWD/target}/debug/life_host"
-          export PATH="$(pg_config --bindir):$PATH"
-          db="$(mktemp -d)"
-          initdb -D "$db/data" -A trust -U postgres
-          pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
-          trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
-          export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
-          python3 -B -m unittest discover -s apps/orbit/legacy
-      - run: cargo run --locked -p workspace-check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - run: cargo test --workspace --all-features --locked
-      - run: rustup target add wasm32-unknown-unknown
-      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -- -D warnings
+          cargo fetch --locked
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+      # After this step a build that reads .git or the files of another owner fails.
+      - &isolate
+        name: Replace the checkout with what this job may use
+        working-directory: ${{ github.workspace }}
+        run: |
+          rust=""
+          if [ "${RUST:-}" = true ]; then rust=--rust; fi
+          python3 tools/repo-check filter $rust "$OWNER" "$RUNNER_TEMP/only"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+          cp -R "$RUNNER_TEMP/only/." "$GITHUB_WORKSPACE"
+          rm -rf "$RUNNER_TEMP/only"
+      - name: Run the job
+        env:
+          RUN: ${{ matrix.run }}
+        run: bash -euo pipefail -c "$RUN"
 
   harness:
     runs-on: ubuntu-24.04
     env:
+      OWNER: harness
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -71,11 +106,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - *isolate
       - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.23.0
       - run: cargo fmt --all -- --check
-      - run: cargo run --locked --manifest-path ../Cargo.toml -p workspace-check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -93,6 +128,7 @@ jobs:
   worker:
     runs-on: ubuntu-24.04
     env:
+      OWNER: harness
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -100,6 +136,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - *isolate
       - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.23.0
@@ -114,67 +151,14 @@ jobs:
         run: pnpm run build
       - working-directory: harness/cloud
         run: pnpm run test:spaces
+
   native-image:
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: docker build -f harness/deploy/Dockerfile .
-  installer:
-    runs-on: ubuntu-24.04
     env:
-      CARGO_INCREMENTAL: "0"
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
+      OWNER: harness
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.23.0
-      - run: apps/orbit/legacy/deploy/install.sh "$RUNNER_TEMP/orbit"
-      - name: Run the installed smoke test
-        run: |
-          export PATH="$(pg_config --bindir):$PATH"
-          db="$(mktemp -d)"
-          initdb -D "$db/data" -A trust -U postgres
-          pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
-          trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
-          export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
-          "$RUNNER_TEMP/orbit/venv/bin/python" -B "$RUNNER_TEMP/orbit/deploy/sources/smoke.py"
-  mip:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: dotnet build apps/orbit/dotnet/Intelligence.sln -c Release --artifacts-path "$RUNNER_TEMP/mip" -p:EnableSourceControlManagerQueries=false
-  apple:
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: python3 -B -m unittest discover -s scripts -p test_apple_destination.py
-      - name: Select Xcode and an eligible iOS simulator
-        working-directory: apps/orbit/apple/IntelligenceApple
-        run: python3 ../../../../scripts/apple_destination.py
-      - working-directory: apps/orbit/apple/IntelligenceApple
-        run: xcodebuild test -scheme IntelligenceApple -sdk iphonesimulator -destination "platform=iOS Simulator,id=$APPLE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/apple"
-      - name: Build Intelligence Orbit for iOS and macOS and check offline drafts
-        run: |
-          command -v xcodegen || brew install xcodegen
-          bash apps/orbit/apple/verify.sh
-  android:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - working-directory: apps/orbit/android
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
-          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - *isolate
+      - run: docker build -f harness/deploy/Dockerfile .

@@ -1,36 +1,20 @@
 """Check that every local path in build files and documents names a tracked file.
 
-Reads Dockerfiles, their ignore files, Compose files, CI workflows, the XcodeGen
-project, Gradle files, the pnpm workspace, package.json scripts and Markdown links.
+Reads Dockerfiles, their ignore files, Compose files, CI workflows, app.toml files,
+the XcodeGen project, Gradle files, the pnpm workspace, package.json scripts and
+Markdown links.
 """
+
+from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from posixpath import normpath
 from urllib.parse import unquote
 
-REQUIRED = (
-    "harness/cloud/package.json",
-    "apps/orbit/apple/project.yml",
-    "apps/orbit/apple/Widget/OrbitWidget.swift",
-    "apps/orbit/android/settings.gradle.kts",
-    "apps/orbit/android/build.gradle.kts",
-    "apps/orbit/android/src/main/AndroidManifest.xml",
-    "apps/orbit/android/gradlew",
-    "apps/orbit/apple/Orbit/App.swift",
-    "apps/orbit/apple/verify.sh",
-    "apps/orbit/legacy/pyproject.toml",
-    "apps/orbit/legacy/uv.lock",
-    "apps/orbit/legacy/workspace.py",
-    "apps/orbit/legacy/crates/intelligence-life-host/Cargo.toml",
-    "apps/orbit/dotnet/Intelligence.sln",
-    "apps/orbit/dotnet/Intelligence.Mip/Intelligence.Mip.csproj",
-    "apps/orbit/apple/IntelligenceApple/Package.swift",
-    "apps/orbit/legacy/deploy/install.sh",
-)
+from owners import Repository
+
 DEPLOYMENT_FOLDERS = ("harness/deploy/", "apps/orbit/legacy/deploy/")
 DEPLOYMENT_SUFFIXES = {
     ".md",
@@ -44,25 +28,45 @@ DEPLOYMENT_SUFFIXES = {
 }
 SCRIPT_FILE = re.compile(r"[\w.*-]+\.(?:py|sh|m?[jt]s|toml|sln|csproj|txt|json|ya?ml)")
 LOCAL_PATH = re.compile(r"[\w.*-]+(?:/[\w.*-]+)+/?")
+WORKSPACE = re.compile(r"^\$\{?GITHUB_WORKSPACE\}?(?:/|$)")
+COMPOSE_FILE = re.compile(r"(?:docker-)?compose(?:\.[\w-]+)*\.ya?ml")
+# Their commands can run a file that an earlier command builds.
+COMMAND_FILES = ("app.toml", "package.json")
 
 
 def command_paths(script: str, directory: str):
-    """Yield (directory, path) for each local path in shell commands."""
+    """Yield (directory, path) for each local path in shell commands.
+
+    A directory that starts with a variable is unknown, except the workspace.
+    """
     for command in re.split(r"&&|\|\||[;|\n]", script.replace("\\\n", " ")):
         words = [word.strip("\"'") for word in command.split()]
+        unknown = directory.startswith("$")
         if words[:1] == ["cd"] and len(words) == 2:
-            yield directory, words[1]
-            directory = normpath(f"{directory}/{words[1]}")
+            path = WORKSPACE.sub("", words[1])
+            if path != words[1]:
+                directory, unknown = ".", False
+            if unknown or path.startswith("$"):
+                directory = "$"
+                continue
+            yield directory, path
+            directory = normpath(f"{directory}/{path}")
             continue
         # `unittest discover -s scripts -p test_x.py` names a file in scripts.
         start = "."
-        if "discover" in words and "-s" in words:
+        if "discover" in words and "-s" in words and not unknown:
             start = words[words.index("-s") + 1]
             yield directory, start
         for before, word in zip(["", *words], words):
+            path = WORKSPACE.sub("", word)
             if before == "--out-dir":
                 continue
-            if LOCAL_PATH.fullmatch(word):
+            if path != word:
+                if re.fullmatch(r"[\w.*/-]+", path):
+                    yield ".", path
+            elif unknown:
+                continue
+            elif LOCAL_PATH.fullmatch(word):
                 yield directory, word
             elif SCRIPT_FILE.fullmatch(word):
                 yield directory, f"{start}/{word}"
@@ -74,14 +78,17 @@ def workflow_paths(text: str):
 
 
 def job_paths(text: str):
+    text = re.sub(r"\$\{\{\s*github\.workspace\s*\}\}", "$GITHUB_WORKSPACE", text)
+    # Any other ${{ }} is a place outside of the repository or a value from app.toml.
+    text = re.sub(r"\$\{\{.*?\}\}", "$EXPRESSION", text)
     default = re.search(r"defaults:\n +run:\n +working-directory: *(\S+)", text)
     for step in re.split(r"(?m)^(?= *- )", text):
         step = re.sub(r"^( *)- ", r"\1  ", step)
         for action in re.findall(r"uses: *(\./\S+)", step):
             yield ".", action
-        directory = default[1] if default else "."
-        if place := re.search(r"working-directory: *(\S+)", step):
-            directory = place[1]
+        place = re.search(r"working-directory: *(\S+)", step)
+        directory = WORKSPACE.sub("", (place or default or [0, "."])[1]) or "."
+        if place and not directory.startswith("$"):
             yield ".", directory
         if run := re.search(r"(?m)^( *)run: *(.*)\n?((?:\1 +.*\n?|\s*\n)*)", step):
             block = run[2] in {"|", "|-", ">", ">-"}
@@ -91,7 +98,23 @@ def job_paths(text: str):
 def pnpm_paths(text: str):
     packages = re.search(r"(?m)^packages:\n((?: +- .*\n?)+)", text)
     for line in packages[1].splitlines() if packages else ():
-        yield line.split("- ", 1)[1].strip("\"' ") + "/package.json"
+        yield line.split("- ", 1)[1].strip("\"' ")
+
+
+def app_paths(text: str):
+    import tomllib  # The Python of Xcode has no tomllib and never gets here.
+
+    for job in tomllib.loads(text).get("jobs", {}).values():
+        yield from command_paths(job.get("run", ""), ".")
+
+
+def source_paths(value: str):
+    """Read `Orbit`, `[Orbit, Kit]` and `[Orbit, {path: Kit, type: file}]`."""
+    for entry in re.findall(r"\{[^}]*\}|[^,\[\]{}]+", value):
+        if entry.startswith("{"):
+            entry = (re.findall(r"\bpath: *([^,}]+)", entry) or [""])[0]
+        if entry := entry.strip("\"' "):
+            yield entry
 
 
 def xcodegen_paths(text: str):
@@ -104,10 +127,8 @@ def xcodegen_paths(text: str):
         parent = parents[-1][1] if parents else ""
         if key:
             parents.append((indent, key))
-        if key == "sources" and value:
-            yield from (item.strip(" \"'") for item in value.strip("[]").split(","))
-        elif key is None and value and parent == "sources":
-            yield value
+        if key == "sources" or (key is None and parent == "sources"):
+            yield from source_paths(value)
         # XcodeGen writes the files named under info and entitlements.
         elif key == "path" and parent not in {"info", "entitlements"}:
             yield value
@@ -167,15 +188,22 @@ def paths_in(name: str, text: str):
         return [(".", path) for path in dockerfile_paths(text)]
     if file.name.endswith(".dockerignore"):
         return [(".", line[1:]) for line in text.split() if line.startswith("!")]
-    if re.fullmatch(r"(?:docker-)?compose\.ya?ml", file.name):
+    if COMPOSE_FILE.fullmatch(file.name):
         found = []
         for context, dockerfile in compose_paths(text):
             found += [(here, context), (normpath(f"{here}/{context}"), dockerfile)]
         return found
     if file.match(".github/workflows/*"):
         return list(workflow_paths(text))
+    if file.name == "app.toml":
+        return list(app_paths(text))
     if file.name == "pnpm-workspace.yaml":
-        return [(here, path) for path in pnpm_paths(text)]
+        # A pattern is where the packages of the next app will be.
+        return [
+            (here, f"{path}/package.json")
+            for path in pnpm_paths(text)
+            if "*" not in path
+        ]
     if file.name == "project.yml":
         return [(here, path) for path in xcodegen_paths(text)]
     if file.name.endswith((".gradle.kts", ".gradle")):
@@ -191,49 +219,47 @@ def paths_in(name: str, text: str):
     return []
 
 
-def main() -> None:
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parents[1])
-    listing = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z"], check=True, stdout=subprocess.PIPE
-    )
-    files = {
-        name
-        for name in listing.stdout.decode().split("\0")
-        if name and (root / name).is_file()
-    }
+def check_packages(repo: Repository) -> None:
+    """Refuse a package that `pnpm install` and its lockfile would skip in silence."""
+    workspace = "pnpm-workspace.yaml"
+    patterns = list(pnpm_paths(repo.read(workspace))) if workspace in repo.files else []
+    for name in repo.named("/package.json"):
+        folder = str(PurePosixPath(name).parent)
+        if name.startswith(("apps/", "examples/", "harness/")) and not any(
+            glob_matches(pattern, {folder}) for pattern in patterns
+        ):
+            repo.error(f"{name}: no pattern in {workspace} matches this folder")
+
+
+def check(repo: Repository) -> None:
+    check_packages(repo)
+    files = set(repo.files)
     known = files | {
         str(parent) for name in files for parent in PurePosixPath(name).parents
     }
-
-    errors = [f"Missing project file {name}" for name in REQUIRED if name not in files]
-    for name in sorted(files):
+    for name in repo.files:
         file = PurePosixPath(name)
         if (
             name.startswith(DEPLOYMENT_FOLDERS)
             and file.name != "Dockerfile"
             and file.suffix not in DEPLOYMENT_SUFFIXES
         ):
-            errors.append(f"Move application files out of deployment assets: {name}")
+            repo.error(f"Move application files out of deployment assets: {name}")
         if file.suffix not in {
             ".md",
             ".yml",
             ".yaml",
             ".json",
+            ".toml",
             ".kts",
             ".gradle",
             ".dockerignore",
             ".Dockerfile",
         } and not file.name.endswith("Dockerfile"):
             continue
-        for directory, path in paths_in(name, (root / name).read_text("utf-8")):
+        for directory, path in paths_in(name, repo.read(name)):
             target = normpath(f"{directory}/{path}")
-            if target not in known and not (
-                "*" in target and glob_matches(target, known)
-            ):
-                errors.append(f"{name}: {path} does not exist")
-    if errors:
-        raise SystemExit("\n".join(errors))
-
-
-if __name__ == "__main__":
-    main()
+            if target in known or ("*" in target and glob_matches(target, known)):
+                continue
+            if file.name not in COMMAND_FILES or not repo.ignored(target):
+                repo.error(f"{name}: {path} does not exist")

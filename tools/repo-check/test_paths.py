@@ -1,12 +1,4 @@
-import runpy
-import subprocess
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-CHECK = Path(__file__).with_name("check-layout.py")
-REQUIRED = runpy.run_path(str(CHECK))["REQUIRED"]
+from planted import PlantedTest
 
 FILES = {
     "Cargo.toml": "",
@@ -18,9 +10,16 @@ FILES = {
     "actions/setup/action.yml": "",
     "harness/tests/all.sh": "",
     "tool/Cargo.toml": "",
-    "pnpm-workspace.yaml": "packages:\n  - harness/cloud\nallowBuilds:\n  x: true\n",
+    "pnpm-workspace.yaml": "packages:\n  - harness/cloud\n  - apps/*/web\nallowBuilds:\n  x: true\n",
     "apps/orbit/android/shared/src/a.kt": "",
     "apps/orbit/apple/Shared/a.swift": "",
+    "apps/orbit/apple/Orbit/a.swift": "",
+    "apps/orbit/apple/Widget/a.swift": "",
+    "apps/orbit/apple/verify.sh": "",
+    "apps/orbit/android/src/main/a.kt": "",
+    "apps/orbit/app.toml": (
+        "[jobs.a]\nrun = '''\nbash scripts/run.sh\ncd web\nnode index.js\n'''\n"
+    ),
     "docs/one guide.md": "",
     "deploy/Dockerfile": (
         "FROM rust AS build\nCOPY Cargo.toml \\\n  crates ./\n"
@@ -44,6 +43,7 @@ FILES = {
         "      - run: |\n          bash tests/all.sh\n"
         "      - working-directory: web\n        run: node index.js\n"
         "  c:\n    steps:\n      - run: bash scripts/run.sh\n"
+        "      - working-directory: ${{ runner.temp }}/app\n        run: bash ${{ matrix.run }}\n"
     ),
     "apps/orbit/apple/project.yml": (
         "targets:\n  App:\n    sources: [Orbit]\n    info:\n      path: Made.plist\n"
@@ -62,34 +62,16 @@ FILES = {
 }
 
 
-class LayoutTests(unittest.TestCase):
+class PathTests(PlantedTest):
+    check_name = "paths"
+
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        for name, text in {**dict.fromkeys(REQUIRED, ""), **FILES}.items():
+        super().setUp()
+        for name, text in FILES.items():
             self.write(name, text)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-
-    def write(self, name, text):
-        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-        (self.root / name).write_text(text, encoding="utf-8")
-
-    def stage(self):
-        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-
-    def check(self, stage=True):
-        if stage:
-            self.stage()
-        return subprocess.run(
-            [sys.executable, "-B", str(CHECK), str(self.root)],
-            capture_output=True,
-            text=True,
-        )
 
     def test_valid_paths_pass(self):
-        result = self.check()
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.errors(), [])
 
     def test_each_broken_path_is_reported_with_its_file(self):
         for name, good, bad in (
@@ -111,6 +93,8 @@ class LayoutTests(unittest.TestCase):
             (".github/workflows/ci.yml", "../tool/", "../gone/"),
             (".github/workflows/ci.yml", "tests/all.sh", "tests/gone.sh"),
             (".github/workflows/ci.yml", "directory: harness", "directory: harnes"),
+            ("apps/orbit/app.toml", "scripts/run.sh", "scripts/gone.sh"),
+            ("apps/orbit/app.toml", "index.js", "gone.js"),
             ("pnpm-workspace.yaml", "harness/cloud", "harness/clouds"),
             ("apps/orbit/apple/project.yml", "[Orbit]", "[Orbit, Old]"),
             ("apps/orbit/apple/project.yml", "- Widget", "- Widgets"),
@@ -125,9 +109,9 @@ class LayoutTests(unittest.TestCase):
         ):
             with self.subTest(file=name, path=bad):
                 self.write(name, FILES[name].replace(good, bad))
-                result = self.check()
-                self.assertEqual(result.returncode, 1)
-                self.assertRegex(result.stderr, rf"(?m)^{name}: .* does not exist$")
+                self.assertRegex(
+                    "\n".join(self.errors()), rf"(?m)^{name}: .* does not exist$"
+                )
                 self.write(name, FILES[name])
 
     def test_other_spellings_are_read(self):
@@ -139,33 +123,87 @@ class LayoutTests(unittest.TestCase):
         ):
             with self.subTest(build=build):
                 self.write(name, f"services:\n  app:\n    {build}    init: true\n")
-                self.assertIn(f"{name}: {missing} does not exist", self.check().stderr)
+                self.assertIn(f"{name}: {missing} does not exist", self.errors())
         self.write(name, FILES[name])
         name = "deploy/Dockerfile"
         self.write(name, 'COPY --link ["Cargo.toml", "crates", "./"]\n')
-        self.assertEqual(self.check().stderr, "")
+        self.assertEqual(self.errors(), [])
         self.write(name, 'ADD ["Cargo.toml", "gone", "./"]\n')
-        self.assertIn(f"{name}: gone does not exist", self.check().stderr)
+        self.assertIn(f"{name}: gone does not exist", self.errors())
 
     def test_untracked_file_does_not_count(self):
         self.write(".gitignore", "web/\n")
-        self.assertIn("web/index.js does not exist", self.check().stderr)
-
-    def test_missing_entry_point_is_reported(self):
-        self.stage()
-        (self.root / "apps/orbit/apple/verify.sh").unlink()
-        self.assertIn(
-            "Missing project file apps/orbit/apple/verify.sh",
-            self.check(stage=False).stderr,
-        )
+        self.assertIn("README.md: web/index.js does not exist", self.errors())
 
     def test_application_file_in_deploy_is_refused(self):
         self.write("harness/deploy/server.py", "")
         self.assertIn(
             "Move application files out of deployment assets: harness/deploy/server.py",
-            self.check().stderr,
+            self.errors(),
         )
 
+    def test_file_that_a_job_builds(self):
+        self.write(".gitignore", "target/\n/apps/orbit/web/dist/\n")
+        name = "apps/orbit/app.toml"
+        job = "[jobs.a]\nrun = '''\n{}\n'''\n"
+        self.write(
+            name,
+            job.format("./target/debug/orbit\ncd apps/orbit/web\nnode dist/server.js"),
+        )
+        self.write(
+            "apps/orbit/web/package.json",
+            '{"scripts": {"start": "node dist/server.js"}}',
+        )
+        self.assertEqual(self.errors(), [])
+        self.write(name, job.format("node gone/server.js"))
+        self.assertEqual(self.errors(), [f"{name}: gone/server.js does not exist"])
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_inline_maps_in_xcodegen_sources(self):
+        name = "apps/orbit/apple/project.yml"
+        for text in (
+            "sources: [Orbit, {path: Shared, type: file}]",
+            'sources: [{type: file, path: "Shared"}, Orbit]',
+            "sources:\n      - {path: Shared, excludes: [a, b]}\n      - Orbit",
+            "sources: Shared",
+        ):
+            with self.subTest(text=text):
+                self.write(name, f"targets:\n  App:\n    {text}\n")
+                self.assertEqual(self.errors(), [])
+                self.write(
+                    name,
+                    f"targets:\n  App:\n    {text}\n".replace("Shared", "Gone"),
+                )
+                self.assertEqual(self.errors(), [f"{name}: Gone does not exist"])
+
+    def test_workspace_expression(self):
+        name = ".github/workflows/other.yml"
+        for step in (
+            "run: python3 ${{ github.workspace }}/scripts/missing.py",
+            'run: python3 "$GITHUB_WORKSPACE/scripts/missing.py"',
+            "working-directory: ${{ runner.temp }}/a\n        run: bash ${{github.workspace}}/scripts/missing.py",
+            "working-directory: ${{ github.workspace }}/scripts\n        run: bash ./missing.py",
+            "working-directory: web\n        run: bash ${GITHUB_WORKSPACE}/scripts/missing.py",
+        ):
+            with self.subTest(step=step):
+                self.write(name, f"jobs:\n  a:\n    steps:\n      - {step}\n")
+                self.assertRegex(
+                    "\n".join(self.errors()), rf"^{name}: .*missing.py does not exist$"
+                )
+                self.write("scripts/missing.py", "")
+                self.assertEqual(self.errors(), [])
+                (self.root / "scripts/missing.py").unlink()
+
+    def test_package_that_pnpm_does_not_find(self):
+        for name in (
+            "apps/orbit/site/package.json",
+            "examples/probe/web/package.json",
+            "harness/other/package.json",
+        ):
+            with self.subTest(name=name):
+                self.write(name, "{}")
+                self.assertRegex(
+                    "\n".join(self.errors()), rf"^{name}: .*pnpm-workspace.yaml"
+                )
+                (self.root / name).unlink()
+        self.write("apps/orbit/web/package.json", "{}")
+        self.assertEqual(self.errors(), [])

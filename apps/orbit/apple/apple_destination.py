@@ -1,7 +1,11 @@
-"""Select a simulator eligible for the package scheme on a hosted macOS runner."""
+"""Select a simulator eligible for the package scheme on a hosted macOS runner.
+
+Usage: apple_destination.py <file>, which then holds the choice as shell exports.
+"""
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -75,9 +79,12 @@ def main():
             device = simulator(result.stdout)
             if result.returncode == 0 and device:
                 print(f"Using iOS Simulator {device}")
-                with open(os.environ["GITHUB_ENV"], "a") as output:
-                    print(f"DEVELOPER_DIR={developer}", file=output)
-                    print(f"APPLE_SIMULATOR={device}", file=output)
+                with open(sys.argv[1], "w") as output:
+                    print(
+                        f"export DEVELOPER_DIR={shlex.quote(str(developer))}",
+                        file=output,
+                    )
+                    print(f"export APPLE_SIMULATOR={device}", file=output)
                 return
             print(result.stdout, file=sys.stderr)
         subprocess.run(

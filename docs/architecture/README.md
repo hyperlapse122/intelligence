@@ -56,7 +56,7 @@ flowchart TB
 
 ```text
 apps/orbit/
-  app.toml                     app id, build units, CI jobs
+  app.toml                     app id, allowed crates, CI jobs
   crates/                      Rust crates of the app
   db/{postgres,d1}/            numbered migrations
   packages/{ui,sdk}/           shared React screens; generated TypeScript types and the WASM core
@@ -79,7 +79,8 @@ harness/
   deploy/ tests/ docs/
 examples/probe/                the second app, built in CI only
 assets/                        tokens, logos, licensed fonts
-tools/repo-check/              ownership, path and ledger checks
+tools/repo-check/              ownership and path checks, filtered builds, CI jobs of the apps
+scripts/check_ledger.py        ledger check
 ```
 
 Some folders exist only until the pull request that replaces them:
@@ -94,7 +95,6 @@ apps/orbit/
   apple/
     IntelligenceApple/         collection package, until PR 30
     ios-eventkit/              its simulator fixture, until PR 30
-tools/workspace-check/         manifest policy of both Cargo workspaces, until PR 03
 ```
 
 `apps/orbit/legacy/crates/intelligence` does not stay a library. Its ledger, recurrence, graph and retrieval functions
@@ -106,20 +106,39 @@ There are two Cargo workspaces: `harness/` with its own lockfile, and the root f
 `tools`. The root excludes `harness`. Otherwise Cargo pulls the harness client into the root workspace and the build
 fails. A harness image therefore never needs app source.
 
-An app may use itself, `platform/*`, `harness/client` and `assets/`. The harness may use itself. Everything else fails.
-Each example counts as an app. The owner follows from the real path of a file, and no manifest can override it.
+An app may use itself, `platform/*`, `harness/client` and `assets/`. The harness may use itself. The build files in the
+repository root belong to nobody: everyone may use the Rust toolchain file and the pnpm files, and apps also `Cargo.toml`
+and `Cargo.lock`. Everything else fails. Each example counts as an app. The owner follows from the real path of a file,
+and no manifest can override it.
 
 | Language | What the check reads |
 | --- | --- |
 | Rust | `cargo metadata` with all features: normal, build, dev, renamed and target-specific dependencies; `include_str!`, `include_bytes!`, `#[path]`; the allowlist of each crate below |
+| All | symbolic links; parent paths (`../`) in the text of build files, Compose files and C, C++ and Objective-C includes; every path in Dockerfiles, their ignore files, Compose files, package scripts, and the entry points and jobs of an `app.toml` |
 | TypeScript | workspace manifests, every import resolved with the TypeScript resolver, CSS `@import` and `@source` |
 | Swift | `swift package dump-package`, the generated Xcode project, imports against a local module map |
 | Kotlin | projects, included builds and dependencies from a Gradle init script, imports against a namespace map |
 | .NET | evaluated MSBuild items: `ProjectReference`, `Reference`, linked files |
 
-A static check can miss a path, so CI also builds each app from a checkout that holds only its allowed inputs. The
-member list and the lockfile are reduced to those inputs offline, and the check fails if that adds or changes a version.
+`python3 tools/repo-check check` runs these checks. Swift and Xcode projects need macOS, so they run in the macOS jobs.
+The crates that each crate may use are listed under `[crates]`, for an app in its `app.toml` and for shared code in
+`harness/crates.toml` and `platform/crates.toml`. Until PR 34 there is one exception: the crate `intelligence` in
+`apps/orbit/legacy` may use `intelligence-core`.
+
+A static check can miss a path, such as one that a Rust macro puts together. So every CI job that builds an app or the
+harness first replaces its checkout, `.git` included, with a copy of what that owner may use. `python3 tools/repo-check
+filter <owner> <folder>` makes the copy, and only the workflow deletes the checkout. For an app, the member list and the
+lockfile of the root workspace are reduced to the copy offline, and the job stops if that adds or changes a version.
 Every language has one planted violation per direction, and CI fails if the checker accepts any of them.
+
+Each app lists its CI jobs in `app.toml`. CI finds these files by path and runs every job in such a copy. A command
+there cannot use `scripts/`, `tools/` or another app, also not through `$GITHUB_WORKSPACE`. It may run a file that the
+job has built, if Git ignores the path of that file.
+
+A hidden path can still reach two places, because the copies need them:
+
+- Until PR 34 the copy of Orbit holds `intelligence-core` for the one excepted crate. Any other Orbit file could read it.
+- The copy of every app holds `harness/protocol`, because `harness/client` needs it. An app that names it is refused.
 
 ## Rust crates
 
@@ -199,10 +218,16 @@ extraction and planning use the rule-based fallback and say so. Chat shows sourc
 
 ## A second app
 
-1. Create `apps/<id>/app.toml` and its crates. Cargo, pnpm and the CI matrix find it by path.
+1. Create `apps/<id>/app.toml` and its crates below `apps/<id>/crates/`. Cargo, pnpm and the CI matrix find it by path.
+   Only the two generated lockfiles change outside of the new folder. pnpm finds packages in `web/`, `desktop/` and
+   `packages/*`, and the check refuses a `package.json` anywhere else in an app.
 2. Use `platform-store` and `platform-identity` with its own database, hostnames, keys and first administrator.
 3. Register its public key and routes with the harness.
 4. Generate its own bindings when it has native clients.
+
+Cargo refuses a member pattern that matches nothing. Two patterns therefore arrive with the first crate that they match:
+`examples/*/crates/*` with the probe (PR 09), and `apps/*/desktop/src-tauri` with the first desktop app (PR 27). Until
+then the check refuses a crate in these places and says so.
 
 No file of Orbit changes. `examples/probe` is this recipe in its smallest form: one private note, one text run with a
 mock model, one server-rendered page, and one round trip through Swift and Kotlin. CI builds it without `apps/orbit`, and
