@@ -108,7 +108,7 @@ fn picked(result: &Merge, [_, mine, theirs]: &[String; 3], pick: Pick) -> Merged
             let is_choice = |s: &&Segment| matches!(s, Segment::Choice { .. });
             let count = conflict.segments.iter().filter(is_choice).count();
             resolve(
-                conflict,
+                Some(conflict),
                 mine,
                 theirs,
                 &Resolution::Picks(vec![pick; count]),
@@ -118,9 +118,10 @@ fn picked(result: &Merge, [_, mine, theirs]: &[String; 3], pick: Pick) -> Merged
     }
 }
 
+/// Lines without their endings, which are not listed.
 fn lines(text: &str) -> Vec<String> {
-    let text = text.replace("\r\n", "\n");
-    text.split(['\n', '\r']).map(str::to_owned).collect()
+    let line = |line: &str| line.trim_end_matches('\r').to_owned();
+    text.split('\n').map(line).collect()
 }
 
 /// The lines that a person can see. Blank lines and spaces at the end are layout, and may follow
@@ -180,18 +181,45 @@ fn swapped(result: Merge) -> Merge {
             };
             Merge::Conflicted(Conflict {
                 segments: conflict.segments.into_iter().map(turn).collect(),
-                ..conflict
             })
         }
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 500,
+/// `PROPTEST_CASES` asks for a longer run.
+fn config() -> ProptestConfig {
+    let cases = std::env::var("PROPTEST_CASES").map_or(500, |cases| cases.parse().unwrap());
+    ProptestConfig {
+        cases,
         failure_persistence: None,
         ..ProptestConfig::default()
-    })]
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Editing some lines changes no line ending, also not in a draft with both kinds.
+    #[test]
+    fn every_line_keeps_its_ending(lines in vec((any::<bool>(), 0..3u8), 1..10)) {
+        let draft = |edited: &dyn Fn(u8) -> bool| -> String {
+            let count = lines.len();
+            lines.iter().enumerate().map(|(at, (crlf, by))| {
+                let text = format!("{at}번 줄{}", if edited(*by) { " 고침" } else { "" });
+                let end = match crlf {
+                    _ if at + 1 == count => "",
+                    true => "\r\n",
+                    false => "\n",
+                };
+                text + end
+            }).collect()
+        };
+        let (mine, theirs) = (draft(&|by| by == 1), draft(&|by| by == 2));
+        let Merge::Merged(merged) = merge(&draft(&|_| false), &mine, &theirs).unwrap() else {
+            panic!("a conflict");
+        };
+        prop_assert_eq!(merged.text, draft(&|by| by != 0));
+    }
 
     #[test]
     fn a_draft_that_only_one_side_changed_stays_as_it_is([base, mine, _] in drafts()) {
@@ -234,6 +262,7 @@ proptest! {
                         Segment::Choice { base, .. } => found.extend(base),
                     }
                 }
+                found = lines(&found.join("\n"));
             }
         }
         prop_assert_eq!(found, lines(base));
@@ -287,6 +316,236 @@ proptest! {
         prop_assume!(drafts.iter().all(|text| fits(text, MAX_DRAFT)));
         if let Merge::Merged(merged) = run(&drafts) {
             prop_assert!(fits(&merged.text, MAX_DRAFT));
+        }
+    }
+}
+
+/// Drafts in which the first word names a line, so that every line can be followed.
+mod followed {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Edit(usize),
+        Space(usize),
+        Delete(usize),
+        Insert(usize),
+        Move(usize, usize),
+    }
+
+    fn ops() -> impl Strategy<Value = Vec<Op>> {
+        let at = 0..64usize;
+        let op = prop_oneof![
+            3 => at.clone().prop_map(Op::Edit),
+            1 => at.clone().prop_map(Op::Space),
+            2 => at.clone().prop_map(Op::Delete),
+            2 => at.clone().prop_map(Op::Insert),
+            3 => (at.clone(), at).prop_map(|(from, to)| Op::Move(from, to)),
+        ];
+        vec(op, 1..7)
+    }
+
+    /// A sentence, a field or an amount.
+    fn line(number: usize) -> String {
+        match number % 3 {
+            0 => format!("줄{number} 회의 자료를 미리 준비하기"),
+            1 => format!("기한{number}: 화요일"),
+            _ => format!("예산{number} 100"),
+        }
+    }
+
+    /// The new value shares no word with the old one, apart from the name.
+    fn edited(line: &str, side: &str, count: usize) -> String {
+        match line.split_once(' ') {
+            Some((name, rest)) if name.starts_with('줄') => format!("{name} {rest} {side}{count}"),
+            Some((name, _)) if name.starts_with("예산") => {
+                format!("{name} {}", count * 1000 + side.len())
+            }
+            Some((name, _)) => format!("{name} {side}요일{count}"),
+            None => format!("{line} {side}{count}"),
+        }
+    }
+
+    fn apply(base: &[String], ops: &[Op], side: &str) -> Vec<String> {
+        let mut lines = base.to_vec();
+        for (count, op) in ops.iter().enumerate() {
+            let size = lines.len();
+            match *op {
+                Op::Insert(at) => {
+                    lines.insert(at % (size + 1), format!("새{side}{count} {side}의 줄"))
+                }
+                _ if size == 0 => {}
+                Op::Edit(at) => lines[at % size] = edited(&lines[at % size], side, count),
+                Op::Space(at) => lines[at % size].push(' '),
+                Op::Delete(at) => {
+                    lines.remove(at % size);
+                }
+                Op::Move(from, to) => {
+                    let line = lines.remove(from % size);
+                    lines.insert(to % size, line);
+                }
+            }
+        }
+        lines
+    }
+
+    /// The base, mine and theirs.
+    fn drafts() -> impl Strategy<Value = [Vec<String>; 3]> {
+        (1..9usize, ops(), ops()).prop_map(|(size, mine, theirs)| {
+            let base: Vec<String> = (0..size).map(line).collect();
+            let (mine, theirs) = (apply(&base, &mine, "나"), apply(&base, &theirs, "남"));
+            [base, mine, theirs]
+        })
+    }
+
+    type Lines<'a> = BTreeMap<&'a str, Vec<&'a str>>;
+
+    fn name(line: &str) -> &str {
+        line.trim_end()
+            .trim_end_matches(':')
+            .split(' ')
+            .next()
+            .unwrap()
+            .trim_end_matches(':')
+    }
+
+    fn by_name(lines: &[String]) -> Lines<'_> {
+        let mut out = Lines::new();
+        for line in lines.iter().filter(|line| !line.is_empty()) {
+            out.entry(name(line)).or_default().push(line);
+        }
+        out
+    }
+
+    fn place(lines: &[String], wanted: &str) -> Option<usize> {
+        lines.iter().position(|line| name(line) == wanted)
+    }
+
+    fn texts(drafts: &[Vec<String>; 3]) -> [String; 3] {
+        drafts.each_ref().map(|lines| lines.join("\n"))
+    }
+
+    /// The result when every choice goes to mine, and when every choice goes to theirs.
+    fn answers(result: &Merge, drafts: &[String; 3]) -> [Vec<String>; 2] {
+        [Pick::Mine, Pick::Theirs].map(|pick| lines(&picked(result, drafts, pick).text))
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn a_line_that_both_changed_differently_asks(drafts in drafts()) {
+            let result = run(&texts(&drafts));
+            let [base, mine, theirs] = drafts.each_ref().map(|lines| by_name(lines));
+            for (name, old) in &base {
+                let (mine, theirs) = (mine.get(name), theirs.get(name));
+                let both = mine != Some(old) && theirs != Some(old) && mine != theirs;
+                prop_assert!(!both || matches!(result, Merge::Conflicted(_)), "{name}: {result:?}");
+            }
+        }
+
+        #[test]
+        fn a_merge_without_a_question_has_each_line_as_its_only_editor_left_it(drafts in drafts()) {
+            let Merge::Merged(merged) = run(&texts(&drafts)) else {
+                return Ok(());
+            };
+            let found = lines(&merged.text);
+            let found = by_name(&found);
+            let [base, mine, theirs] = drafts.each_ref().map(|lines| by_name(lines));
+            for (name, lines) in &found {
+                prop_assert!(lines.len() == 1, "{name} is twice in {:?}", merged.text);
+            }
+            for (name, old) in &base {
+                let (mine, theirs) = (mine.get(name), theirs.get(name));
+                let wanted = if mine == Some(old) { theirs } else { mine };
+                prop_assert_eq!(found.get(name), wanted);
+            }
+            for (name, new) in mine.iter().chain(&theirs).filter(|(name, _)| !base.contains_key(*name)) {
+                prop_assert_eq!(found.get(name), Some(new));
+            }
+        }
+
+        #[test]
+        fn no_answer_leaves_a_line_twice(drafts in drafts()) {
+            let texts = texts(&drafts);
+            for text in answers(&run(&texts), &texts) {
+                for (name, lines) in by_name(&text) {
+                    prop_assert!(lines.len() == 1, "{name} is twice in {text:?}");
+                }
+            }
+        }
+
+        /// Each choice can get another answer.
+        #[test]
+        fn mixed_answers_keep_every_line_that_both_have_once(
+            drafts in drafts(),
+            picks in vec(prop_oneof![Just(Pick::Mine), Just(Pick::Theirs)], 9),
+        ) {
+            let [base, mine, theirs] = texts(&drafts);
+            let Merge::Conflicted(conflict) = run(&[base, mine.clone(), theirs.clone()]) else {
+                return Ok(());
+            };
+            let choices = conflict.segments.iter().filter(|s| matches!(s, Segment::Choice { .. }));
+            let picks = Resolution::Picks(picks[..choices.count()].to_vec());
+            let text = lines(&resolve(Some(&conflict), &mine, &theirs, &picks).unwrap().text);
+            let (found, mine, theirs) = (by_name(&text), by_name(&drafts[1]), by_name(&drafts[2]));
+            for (name, lines) in &found {
+                prop_assert!(lines.len() == 1, "{name} is twice in {text:?}");
+            }
+            for name in mine.keys().filter(|name| theirs.contains_key(*name)) {
+                prop_assert!(found.contains_key(name), "{name} is lost in {text:?}");
+            }
+        }
+
+        /// This holds for what only that side changed, and for every line of a choice.
+        #[test]
+        fn an_answer_has_every_line_as_that_side_wrote_it(drafts in drafts()) {
+            let texts = texts(&drafts);
+            let result = run(&texts);
+            let asked: Vec<String> = match &result {
+                Merge::Merged(_) => Vec::new(),
+                Merge::Conflicted(conflict) => {
+                    let choices = conflict.segments.iter().filter_map(|segment| match segment {
+                        Segment::Agreed { .. } => None,
+                        Segment::Choice { base, mine, theirs, .. } => Some([base, mine, theirs]),
+                    });
+                    choices.flatten().flatten().cloned().collect()
+                }
+            };
+            let asked = by_name(&asked);
+            let [base, mine, theirs] = drafts.each_ref().map(|lines| by_name(lines));
+            let answers = answers(&result, &texts);
+            for (text, own, other) in [(&answers[0], &mine, &theirs), (&answers[1], &theirs, &mine)] {
+                let found = by_name(text);
+                for name in base.keys().chain(own.keys()).chain(asked.keys()) {
+                    let is_own = other.get(name) == base.get(name) && own.get(name) != base.get(name);
+                    if is_own || asked.contains_key(name) {
+                        prop_assert!(found.get(name) == own.get(name), "{name} in {text:?}");
+                    }
+                }
+            }
+        }
+
+        /// An answer may only undo the order that the other side made.
+        #[test]
+        fn an_order_that_one_side_made_holds_or_asks(drafts in drafts()) {
+            let texts = texts(&drafts);
+            let result = run(&texts);
+            let is_merged = matches!(result, Merge::Merged(_));
+            let [base, mine, theirs] = &drafts;
+            let answers = answers(&result, &texts);
+            for (text, own, other) in [(&answers[0], mine, theirs), (&answers[1], theirs, mine)] {
+                for (index, a) in base.iter().enumerate() {
+                    for b in &base[index + 1..] {
+                        let order = |lines: &[String]| Some(place(lines, name(a))? < place(lines, name(b))?);
+                        let Some(found) = order(text) else { continue };
+                        prop_assert!(order(own) != Some(false) || !found, "{a:?} {b:?} in {text:?}");
+                        let undone = is_merged && order(other) == Some(false) && found;
+                        prop_assert!(!undone, "{a:?} {b:?} in {text:?}");
+                    }
+                }
+            }
         }
     }
 }

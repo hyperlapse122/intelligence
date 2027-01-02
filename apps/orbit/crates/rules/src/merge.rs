@@ -1,10 +1,12 @@
 //! Three-way merge of a draft that two people or devices changed from the same base.
 //!
-//! Changes on different lines are merged and listed. When both changed the same line, or one
-//! moved what the other changed, a person decides. Nothing here looks at meaning: two lines
-//! that contradict each other merge, and the list of changes is what shows it.
+//! Changes on different lines are merged and listed. When both changed the same line, one moved
+//! what the other changed, or both changed the order and only one order can hold, a person
+//! decides. Nothing here looks at meaning: two lines that contradict each other merge, and the
+//! list of changes is what shows it.
 
 mod diff;
+mod ending;
 mod line;
 mod sentence;
 
@@ -41,6 +43,7 @@ pub struct Notice {
     pub after: String,
 }
 
+/// A line that ends with a carriage return and a line feed keeps the carriage return here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Segment {
@@ -70,9 +73,6 @@ pub struct Merged {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Conflict {
     pub segments: Vec<Segment>,
-    /// Lines end with a carriage return and a line feed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub crlf: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,36 +113,23 @@ pub fn merge(base: &str, mine: &str, theirs: &str) -> Result<Merge, MergeError> 
     if mine == base {
         return unmerged(theirs);
     }
-    let crlf = line_ending(base, mine, theirs);
-    let sides = [base, mine, theirs].map(split);
     let conflict = Conflict {
-        segments: line::merge(&sides),
-        crlf,
+        segments: line::merge(&ending::split_all([base, mine, theirs])),
     };
     if conflict.choices() > 0 {
         return Ok(Merge::Conflicted(conflict));
     }
-    match conflict.pick(&[]) {
-        Ok(merged) => Ok(Merge::Merged(merged)),
+    Ok(match conflict.pick(&[]) {
+        Ok(merged) => Merge::Merged(merged),
         // Each draft fits and both changes together do not, so only one of them can stay whole.
-        Err(_) => {
-            let [base, mine, theirs] = sides;
-            Ok(Merge::Conflicted(Conflict {
-                segments: vec![Segment::Choice {
-                    base,
-                    mine,
-                    theirs,
-                    combined: None,
-                }],
-                crlf,
-            }))
-        }
-    }
+        Err(_) => Merge::Conflicted(Conflict::whole(base, mine, theirs)),
+    })
 }
 
-/// The draft that a person's decision gives. `mine` and `theirs` are the merged drafts.
+/// The draft that a person's decision gives. `mine` and `theirs` are the merged drafts. A merge
+/// without a `conflict` can still be decided with a complete version.
 pub fn resolve(
-    conflict: &Conflict,
+    conflict: Option<&Conflict>,
     mine: &str,
     theirs: &str,
     resolution: &Resolution,
@@ -161,11 +148,24 @@ pub fn resolve(
         Resolution::Mine => whole(mine),
         Resolution::Theirs => whole(theirs),
         Resolution::Text(text) => whole(text),
-        Resolution::Picks(picks) => conflict.pick(picks),
+        Resolution::Picks(picks) => conflict.ok_or(MergeError::PickCount)?.pick(picks),
     }
 }
 
 impl Conflict {
+    /// One choice between the two complete versions.
+    pub fn whole(base: &str, mine: &str, theirs: &str) -> Self {
+        let [base, mine, theirs] = [base, mine, theirs].map(ending::split);
+        Self {
+            segments: vec![Segment::Choice {
+                base,
+                mine,
+                theirs,
+                combined: None,
+            }],
+        }
+    }
+
     fn choices(&self) -> usize {
         self.segments
             .iter()
@@ -201,11 +201,13 @@ impl Conflict {
                         out.push(combined.clone().ok_or(MergeError::NothingCombined)?)
                     }
                     Pick::Text(text) if text.is_empty() => {}
-                    Pick::Text(text) => out.extend(split(text)),
+                    Pick::Text(text) => {
+                        out.extend(ending::split_like(text, mine.first().or(theirs.first())))
+                    }
                 },
             }
         }
-        let text = out.join(if self.crlf { "\r\n" } else { "\n" });
+        let text = ending::join(&out);
         if !fits(&text, MAX_DRAFT) {
             return Err(MergeError::TooLong);
         }
@@ -214,23 +216,4 @@ impl Conflict {
             notices: all_notices,
         })
     }
-}
-
-fn split(text: &str) -> Vec<String> {
-    text.replace("\r\n", "\n")
-        .split(['\n', '\r'])
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Line endings are invisible, so they follow the side that changed them and are not listed.
-fn line_ending(base: &str, mine: &str, theirs: &str) -> bool {
-    let crlf = |text: &str| {
-        let breaks = text.matches('\n').count();
-        (breaks > 0).then(|| text.matches("\r\n").count() == breaks)
-    };
-    let base = crlf(base);
-    let (mine, theirs) = (crlf(mine).or(base), crlf(theirs).or(base));
-    let chosen = if mine == base { theirs } else { mine };
-    chosen.unwrap_or(false) && (theirs == base || mine == base || mine == theirs)
 }

@@ -15,7 +15,7 @@ pub fn combine(base: &str, mine: &str, theirs: &str) -> Option<String> {
             .collect::<Vec<_>>()
     });
     let mut regions = diff::regions(&units, Unit::Sentence, |_, _| false);
-    diff::join_moves(&mut regions, &units, &numbering.has_content);
+    diff::join_moves(&mut regions, &units, &numbering.has_content, &[]);
 
     let mut pieces: Vec<Piece> = Vec::new();
     for region in &regions {

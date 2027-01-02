@@ -1,30 +1,27 @@
 use super::{
     Change, Notice, Origin, Segment,
-    diff::{self, Numbering, Outcome, Region, Unit, Units},
-    sentence,
+    diff::{self, EditedMove, Numbering, Outcome, Region, Unit, Units},
+    ending, sentence,
 };
 use crate::search::{normalize, words};
-use std::{collections::HashMap, ops::Range};
+use std::ops::Range;
 
 /// Merges lines. The sides are the base, mine and theirs.
 pub fn merge(sides: &[Vec<String>; 3]) -> Vec<Segment> {
+    // Lines are aligned without the spaces at their end. Whether a line changed is decided with
+    // them, because they mean something, for example a line break in Markdown.
     let mut numbering = Numbering::default();
-    let units = [0, 1, 2].map(|side: usize| {
-        sides[side]
-            .iter()
-            .map(|line| numbering.number(line.trim_end()))
-            .collect::<Vec<_>>()
-    });
+    let units = number(sides, &mut numbering, str::trim_end);
+    let exact = number(sides, &mut Numbering::default(), |line| line);
     let may_union = |mine: Range<usize>, theirs: Range<usize>| {
         are_separate_items(&sides[1][mine], &sides[2][theirs])
     };
     let mut regions: Vec<Region> = diff::regions(&units, Unit::Line, may_union)
         .into_iter()
-        .flat_map(|region| split_by_line(region, &units))
+        .flat_map(|region| decide_exactly(region, &exact))
         .collect();
-    let edited_moves = edited_moves(&regions, &units, sides, &numbering.has_content);
-    diff::join(&mut regions, edited_moves);
-    diff::join_moves(&mut regions, &units, &numbering.has_content);
+    let moves = edited_moves(&units, sides, &numbering.has_content);
+    diff::join_moves(&mut regions, &units, &numbering.has_content, &moves);
 
     let mut out = Output::default();
     for region in &regions {
@@ -33,91 +30,157 @@ pub fn merge(sides: &[Vec<String>; 3]) -> Vec<Segment> {
     out.segments
 }
 
-/// A conflict with the same number of lines on all sides is decided line by line.
-fn split_by_line(region: Region, units: &Units) -> Vec<Region> {
-    let [base, mine, theirs] = &region.at;
-    if region.outcome != Outcome::Conflict || base.len() != mine.len() || base.len() != theirs.len()
-    {
+fn number(sides: &[Vec<String>; 3], numbering: &mut Numbering, key: fn(&str) -> &str) -> Units {
+    [0, 1, 2].map(|side: usize| {
+        let lines = sides[side].iter();
+        lines
+            .map(|line| numbering.number(key(ending::text(line))))
+            .collect()
+    })
+}
+
+/// A line that one side changed or deleted and the other side changed only in its spaces is a
+/// conflict. With the same number of lines on all sides, each line is decided for itself.
+fn decide_exactly(region: Region, exact: &Units) -> Vec<Region> {
+    let of = |side: usize| &exact[side][region.at[side].clone()];
+    let (base, mine, theirs) = (of(0), of(1), of(2));
+    let is_kept = |side: &[u32], by: &[Option<Origin>], own: Origin| {
+        let kept = base
+            .iter()
+            .zip(by)
+            .filter(|(_, by)| **by != Some(own) && **by != Some(Origin::Both));
+        kept.map(|(line, _)| line).eq(side)
+    };
+    let holds = match &region.outcome {
+        Outcome::Mine => base == theirs,
+        Outcome::Theirs => base == mine,
+        Outcome::Same => mine == theirs,
+        Outcome::Deleted(by) => {
+            is_kept(mine, by, Origin::Mine) && is_kept(theirs, by, Origin::Theirs)
+        }
+        Outcome::Union => true,
+        Outcome::Unchanged | Outcome::Conflict => false,
+    };
+    if holds {
         return vec![region];
     }
+    if base.len() != mine.len() || base.len() != theirs.len() {
+        return vec![Region {
+            outcome: Outcome::Conflict,
+            ..region
+        }];
+    }
     (0..base.len())
-        .map(|offset| {
-            let at = [0, 1, 2].map(|side: usize| {
+        .map(|offset| Region {
+            at: [0, 1, 2].map(|side: usize| {
                 let line = region.at[side].start + offset;
                 line..line + 1
-            });
-            let [base, mine, theirs] = [0, 1, 2].map(|side: usize| units[side][at[side].start]);
-            let outcome = match (mine == base, theirs == base) {
+            }),
+            outcome: match (mine[offset] == base[offset], theirs[offset] == base[offset]) {
                 (true, true) => Outcome::Unchanged,
                 (false, true) => Outcome::Mine,
                 (true, false) => Outcome::Theirs,
-                (false, false) if mine == theirs => Outcome::Same,
+                (false, false) if mine[offset] == theirs[offset] => Outcome::Same,
                 (false, false) => Outcome::Conflict,
-            };
-            Region { at, outcome }
+            },
         })
         .collect()
 }
 
-/// Finds lines that one side moved and reworded while the other side changed or deleted them.
-/// The two ends are one decision: answering only one of them keeps both versions of the line.
-fn edited_moves(
-    regions: &[Region],
-    units: &Units,
-    sides: &[Vec<String>; 3],
-    has_content: &[bool],
-) -> Vec<(usize, usize)> {
+/// Lines that one side probably moved and reworded: gone in one place, added in another.
+fn edited_moves(units: &Units, sides: &[Vec<String>; 3], has_content: &[bool]) -> Vec<EditedMove> {
     let counts = [0, 1, 2].map(|side: usize| {
-        let mut counts: HashMap<u32, usize> = HashMap::new();
+        let mut counts = vec![0usize; has_content.len()];
         for unit in &units[side] {
-            *counts.entry(*unit).or_default() += 1;
+            counts[*unit as usize] += 1;
         }
         counts
     });
-    let count = |side: usize, unit: u32| counts[side].get(&unit).copied().unwrap_or(0);
-    let lines_where = |side: usize, wanted: &dyn Fn(u32) -> bool| {
-        let mut found: Vec<(usize, Vec<String>)> = Vec::new();
-        for (index, region) in regions.iter().enumerate() {
-            for line in region.at[side].clone() {
-                let unit = units[side][line];
-                if region.outcome != Outcome::Unchanged
-                    && has_content[unit as usize]
-                    && wanted(unit)
-                {
-                    found.push((index, sorted_words(&sides[side][line])));
-                }
-            }
-        }
-        found
+    // The lines of `side` that `other` has less often.
+    let more_often = |side: usize, other: usize| -> Vec<(usize, Look)> {
+        let lines = units[side].iter().map(|unit| *unit as usize).enumerate();
+        lines
+            .filter(|(_, unit)| has_content[*unit])
+            .filter(|(_, unit)| counts[side][*unit] > counts[other][*unit])
+            .map(|(line, _)| (line, Look::of(ending::text(&sides[side][line]))))
+            .collect()
     };
-    let gone = lines_where(0, &|unit| {
-        count(1, unit) < count(0, unit) && count(2, unit) < count(0, unit)
-    });
-    let mut spans = Vec::new();
+    let mut moves = Vec::new();
     for side in [1, 2] {
-        let added = lines_where(side, &|unit| count(side, unit) > count(0, unit));
-        for (from, old) in &gone {
-            for (to, new) in &added {
-                let same_on_both_sides = [from, to]
-                    .iter()
-                    .all(|i| regions[**i].outcome == Outcome::Same);
-                if from != to && !same_on_both_sides && are_alike(old, new) {
-                    spans.push((*from.min(to), *from.max(to)));
-                }
-            }
+        let gone = more_often(0, side);
+        for (to, new) in more_often(side, 0) {
+            let alike = gone.iter().filter(|(_, old)| old.is_like(&new));
+            let alike: Vec<_> = alike
+                .map(|(from, old)| (*from, shared(&old.words, &new.words)))
+                .collect();
+            let most = alike.iter().map(|(_, shared)| *shared).max();
+            moves.extend(alike.into_iter().map(|(from, shared)| EditedMove {
+                side,
+                from,
+                to,
+                is_closest: Some(shared) == most,
+            }));
         }
     }
-    spans
+    moves
 }
 
-fn sorted_words(line: &str) -> Vec<String> {
-    let mut out: Vec<String> = words(&normalize(line)).map(str::to_owned).collect();
-    out.sort_unstable();
-    out
+/// What two versions of one line have in common.
+struct Look {
+    /// Sorted.
+    words: Vec<String>,
+    /// The line without its numbers, when it has one.
+    shape: Option<String>,
+    /// What stands before a colon.
+    field: Option<String>,
+    /// The first word of a short line.
+    start: Option<String>,
+}
+
+impl Look {
+    const SHORT: usize = 4;
+
+    fn of(line: &str) -> Self {
+        let text = item(line).map_or_else(
+            || normalize(without_checkbox(line.trim())),
+            |(_, text)| text,
+        );
+        let has_letter = |text: &&str| text.contains(char::is_alphabetic);
+        let in_order: Vec<&str> = words(&text).collect();
+        let start = in_order.iter().copied().find(has_letter);
+        let field = text.split_once(':').map(|(field, _)| field.trim());
+        Self {
+            shape: text
+                .contains(char::is_numeric)
+                .then(|| text.replace(char::is_numeric, "")),
+            field: field.filter(has_letter).map(str::to_owned),
+            start: start
+                .filter(|_| in_order.len() <= Self::SHORT)
+                .map(str::to_owned),
+            words: {
+                let mut sorted: Vec<String> = in_order.into_iter().map(str::to_owned).collect();
+                sorted.sort_unstable();
+                sorted
+            },
+        }
+    }
+
+    fn is_like(&self, other: &Self) -> bool {
+        let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+        same(&self.shape, &other.shape)
+            || same(&self.field, &other.field)
+            || same(&self.start, &other.start)
+            || share_most(&self.words, &other.words)
+    }
 }
 
 /// At least three of five words are shared.
-fn are_alike(a: &[String], b: &[String]) -> bool {
+fn share_most(a: &[String], b: &[String]) -> bool {
+    2 * shared(a, b) * 5 >= 3 * (a.len() + b.len())
+}
+
+/// How many words are in both sorted lists.
+fn shared(a: &[String], b: &[String]) -> usize {
     let (mut i, mut j, mut shared) = (0, 0, 0);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
@@ -130,7 +193,7 @@ fn are_alike(a: &[String], b: &[String]) -> bool {
             }
         }
     }
-    shared > 0 && 2 * shared * 5 >= 3 * (a.len() + b.len())
+    shared
 }
 
 /// New list items of both sides can stay when no word suggests that they are the same item.
@@ -169,12 +232,26 @@ fn item(line: &str) -> Option<(String, String)> {
         .into_iter()
         .find(|marker| trimmed.starts_with(marker))?;
     let (head, text) = line.split_at(line.len() - trimmed.len() + marker.len());
-    let text = ["[ ] ", "[x] ", "[X] "]
-        .into_iter()
-        .find_map(|checkbox| text.strip_prefix(checkbox))
-        .unwrap_or(text);
+    let text = without_checkbox(text);
     text.contains(char::is_alphanumeric)
         .then(|| (head.to_owned(), normalize(text)))
+}
+
+/// Both changes in one line, when they are in different sentences.
+fn combine(base: &str, mine: &str, theirs: &str) -> Option<String> {
+    let text = sentence::combine(ending::text(base), ending::text(mine), ending::text(theirs))?;
+    Some(ending::merge(&text, [base, mine, theirs]))
+}
+
+fn shown(lines: &[String]) -> String {
+    let lines: Vec<&str> = lines.iter().map(|line| ending::text(line)).collect();
+    lines.join("\n")
+}
+
+fn without_checkbox(text: &str) -> &str {
+    let boxes = ["[ ] ", "[x] ", "[X] "];
+    let found = boxes.into_iter().find_map(|open| text.strip_prefix(open));
+    found.unwrap_or(text)
 }
 
 #[derive(Default)]
@@ -220,23 +297,21 @@ impl Output {
                 theirs: theirs.to_vec(),
                 combined: region
                     .one_each()
-                    .then(|| sentence::combine(&base[0], &mine[0], &theirs[0]))
+                    .then(|| combine(&base[0], &mine[0], &theirs[0]))
                     .flatten(),
             }),
         }
     }
 
-    /// The line says the same on all sides, but spaces at its end or the encoding of its letters
-    /// may differ.
+    /// The line says the same on all sides, but its ending or the encoding of its letters may
+    /// differ.
     fn unchanged(&mut self, base: &String, mine: &String, theirs: &String) {
-        let (line, origin) = pick_spelling(base, mine, theirs);
+        let [b, m, t] = [base, mine, theirs].map(|line| ending::text(line));
+        let (text, origin) = pick_spelling(b, m, t);
+        let line = ending::merge(text, [base, mine, theirs]);
         match origin {
-            Some(origin) => self.changed(
-                origin,
-                std::slice::from_ref(base),
-                std::slice::from_ref(line),
-            ),
-            None => self.agreed().0.push(line.clone()),
+            Some(origin) => self.changed(origin, std::slice::from_ref(base), &[line]),
+            None => self.agreed().0.push(line),
         }
     }
 
@@ -251,8 +326,8 @@ impl Output {
             },
             line: lines.len(),
             lines: after.len(),
-            before: before.join("\n"),
-            after: after.join("\n"),
+            before: shown(before),
+            after: shown(after),
         });
         lines.extend_from_slice(after);
     }

@@ -70,8 +70,15 @@ struct Read {
 
 fn run(files: &[(String, String)]) -> Outcome<usize> {
     let mut count = 0;
+    let mut failures = Vec::new();
     for (file, text) in files {
-        count += run_file(text).map_err(|error| format!("{file}: {error}"))?;
+        match run_file(text) {
+            Ok(cases) => count += cases,
+            Err(error) => failures.push(format!("{file}: {error}")),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures.join("\n\n"));
     }
     if count == 0 {
         return Err("no cases".into());
@@ -229,15 +236,16 @@ fn call(name: &str, input: Value) -> Outcome<Value> {
         "resolve" => {
             let drafts: Drafts = read(input)?;
             let resolution = drafts.resolution.ok_or("resolution is missing")?;
-            match merge::merge(&drafts.base, &drafts.mine, &drafts.theirs) {
-                Ok(merge::Merge::Conflicted(conflict)) => result(merge::resolve(
-                    &conflict,
-                    &drafts.mine,
-                    &drafts.theirs,
-                    &resolution,
-                )),
-                other => Err(format!("there is no conflict to resolve: {other:?}")),
-            }
+            let conflict = match merge::merge(&drafts.base, &drafts.mine, &drafts.theirs) {
+                Ok(merge::Merge::Conflicted(conflict)) => Some(conflict),
+                _ => None,
+            };
+            result(merge::resolve(
+                conflict.as_ref(),
+                &drafts.mine,
+                &drafts.theirs,
+                &resolution,
+            ))
         }
         "command_url" => {
             let address: String = read(input)?;

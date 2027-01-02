@@ -24,7 +24,8 @@ pub enum Action {
 }
 
 /// The server repeats the merge of `base`, `text` and the draft at `expected`, applies the
-/// resolution and refuses with [`ErrorCode::Conflict`] when `expected` is no longer the head.
+/// resolution and refuses with [`ErrorCode::Conflict`] when `expected` is no longer the head. It
+/// looks for the request id first, because a client sends the same save again after a lost answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaveDraft {
     pub request_id: RequestId,
@@ -35,7 +36,9 @@ pub struct SaveDraft {
     pub resolution: Option<Resolution>,
 }
 
-/// How a person settled a draft that two people changed in the same place.
+/// How a person settled a draft that two people changed in the same place. A whole version is also
+/// valid where the server finds nothing to ask, because the client may have asked for another
+/// reason. Picks are not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {

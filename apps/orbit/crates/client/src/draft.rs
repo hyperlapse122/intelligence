@@ -93,7 +93,7 @@ impl DraftEdit {
         request_id: RequestId,
     ) -> Result<(), MergeError> {
         if let MergeState::Conflicted(conflict) = &self.merge {
-            let merged = merge::resolve(conflict, &self.text, &self.onto.text, &resolution)?;
+            let merged = merge::resolve(Some(conflict), &self.text, &self.onto.text, &resolution)?;
             self.merge = MergeState::Resolved { resolution, merged };
             self.request_id = request_id;
             self.refused = None;
