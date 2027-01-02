@@ -303,9 +303,20 @@ def _model_items(content, documents):
     return rows
 
 
+_YEAR_OFFSETS = {
+    "재작년": -2, "작년": -1, "지난해": -1, "올해": 0, "금년": 0,
+    "내년": 1, "다음해": 1, "내후년": 2,
+}
+_YEAR = r"[0-9]{4}년|" + "|".join(
+    word[:-1] + r"[ \t]*해" if word.endswith("해") else word
+    for word in _YEAR_OFFSETS
+)
+# Keep the year bound to its month and day even with a qualifier between them.
+_YEAR_SUFFIX = r"도?(?:[ \t]*(?:초|말|상반기|하반기))?(?:에는|에|은|는|의)?[ \t]*"
+_MONTH_DAY = r"[0-9]{1,2}월[ \t]*[0-9]{1,2}일"
 _DATE = (
     r"(?<!\w)(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|"
-    r"(?:[0-9]{4}년[ \t]*)?[0-9]{1,2}월[ \t]*[0-9]{1,2}일|"
+    rf"(?:(?:{_YEAR}){_YEAR_SUFFIX})?{_MONTH_DAY}|"
     r"today\b|tomorrow\b|오늘|내일)"
 )
 _CLOCK = (
@@ -324,7 +335,7 @@ _RANGE_END = re.compile(
     rf"(?:(?P<day>{_DATE})[ \t,]*(?:at[ \t]+)?)?(?P<clock>{_CLOCK})",
     re.IGNORECASE,
 )
-_KOREAN_DATE = re.compile(r"(?:([0-9]{4})년\s*)?([0-9]{1,2})월\s*([0-9]{1,2})일")
+_KOREAN_DATE = re.compile(rf"(?:({_YEAR}){_YEAR_SUFFIX})?" r"([0-9]{1,2})월\s*([0-9]{1,2})일")
 _KOREAN_CLOCK = re.compile(
     r"(?:(오전|오후)\s*)?([0-9]{1,2})(?::([0-9]{2})|시(?:\s*([0-9]{1,2})분)?)"
 )
@@ -343,7 +354,12 @@ def _day(value, today):
     korean = _KOREAN_DATE.fullmatch(value)
     if korean:
         year, month, day = korean.groups()
-        return date(int(year) if year else today.year, int(month), int(day))
+        year = "".join(year.split()) if year else None
+        if year in _YEAR_OFFSETS:
+            resolved = today.year + _YEAR_OFFSETS[year]
+        else:
+            resolved = int(year[:-1]) if year else today.year
+        return date(resolved, int(month), int(day))
     return date.fromisoformat(value)
 
 
