@@ -1,7 +1,10 @@
 use std::time::Instant;
 
-use super::ToolStore;
 use intelligence_core::trace::{HEADER, TraceId, TraceResult};
+use intelligence_database::{
+    orm::{DatabaseConnection, DatabaseTransaction, DbErr},
+    service_store::Store,
+};
 use reqwest::{RequestBuilder, Url, redirect};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -42,6 +45,63 @@ struct Embedding {
     embedding: Vec<f32>,
 }
 
+pub(super) enum CallError {
+    /// The model may have answered and charged for it, but the answer did not arrive.
+    Lost,
+    Failed(String),
+}
+impl From<&str> for CallError {
+    fn from(error: &str) -> Self {
+        Self::Failed(error.into())
+    }
+}
+impl From<String> for CallError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+impl From<CallError> for String {
+    fn from(error: CallError) -> Self {
+        match error {
+            CallError::Lost => "Upstream response interrupted".into(),
+            CallError::Failed(error) => error,
+        }
+    }
+}
+
+/// What a tool changes in the database, saved together with the run.
+pub(super) enum Write {
+    Memory {
+        key: String,
+        value: Value,
+        model: String,
+        vector: Vec<f32>,
+    },
+    Artifact {
+        key: String,
+        value: Value,
+        object_key: Option<String>,
+    },
+}
+impl Write {
+    pub(super) async fn save(self, db: &Store<'_, DatabaseTransaction>) -> Result<(), String> {
+        match self {
+            Self::Memory {
+                key,
+                value,
+                model,
+                vector,
+            } => db.remember(&key, value, &model, vector).await,
+            Self::Artifact {
+                key,
+                value,
+                object_key,
+            } => db.put_artifact(&key, value, object_key).await,
+        }
+        .map_err(storage_error)
+    }
+}
+
 fn parse<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|_| "Invalid tool arguments".into())
 }
@@ -53,7 +113,7 @@ fn checked(value: &str, limit: usize) -> Result<&str, String> {
     Ok(value)
 }
 
-fn storage_error(_: intelligence_database::orm::DbErr) -> String {
+fn storage_error(_: DbErr) -> String {
     "Tool storage operation failed".into()
 }
 
@@ -62,7 +122,7 @@ async fn response_bytes(request: RequestBuilder, limit: usize) -> Result<Vec<u8>
         .send()
         .await
         .map_err(|_| "Upstream request failed")?;
-    read_bounded(response, limit).await
+    Ok(read_bounded(response, limit).await?)
 }
 
 async fn upstream(
@@ -79,19 +139,12 @@ async fn upstream(
     response.map_err(|_| "Upstream request failed".into())
 }
 
-async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
     if !response.status().is_success() {
-        return Err(format!(
-            "Upstream returned HTTP {}",
-            response.status().as_u16()
-        ));
+        return Err(format!("Upstream returned HTTP {}", response.status().as_u16()).into());
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Upstream response interrupted")?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
         if body.len() + chunk.len() > limit {
             return Err("Upstream response exceeded the size limit".into());
         }
@@ -129,44 +182,58 @@ impl App {
         Ok(request)
     }
 
+    async fn model_call(
+        &self,
+        id: &TraceId,
+        operation: &'static str,
+        body: &Value,
+    ) -> Result<reqwest::Response, CallError> {
+        let start = Instant::now();
+        let request = self.provider_request("chat/completions", body)?;
+        let response = request.header(HEADER, id.as_str()).send().await;
+        let result = response.as_ref().map_or(TraceResult::Failure, |response| {
+            TraceResult::Http(response.status().as_u16())
+        });
+        trace::event(id, "http.upstream", operation, result, start);
+        response.map_err(|error| {
+            if error.is_connect() || error.is_builder() {
+                "Upstream request failed".into()
+            } else {
+                CallError::Lost
+            }
+        })
+    }
+
     pub(super) async fn complete(
         &self,
         id: &TraceId,
         mut body: Value,
         target: &intelligence_core::routing::Target,
         sink: Option<&tokio::sync::mpsc::Sender<String>>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, CallError> {
         target.prepare(&mut body)?;
         body["stream"] = json!(sink.is_some());
-        let mut response = upstream(
-            id,
-            "model.primary",
-            self.provider_request("chat/completions", &body)?,
-        )
-        .await?;
+        let mut response = self.model_call(id, "model.primary", &body).await?;
         if let Some(fallback) = target.fallback_for(response.status().as_u16()) {
             body["model"] = json!(fallback);
-            response = upstream(
-                id,
-                "model.fallback",
-                self.provider_request("chat/completions", &body)?,
-            )
-            .await
-            .map_err(|_| "Fallback unavailable")?;
+            response = self.model_call(id, "model.fallback", &body).await?;
         }
         if let Some(sink) = sink {
             if !response.status().is_success() {
                 return Err("Gateway stream unavailable".into());
             }
             let mut decoder = intelligence_core::stream::Completion::default();
-            while let Some(chunk) = response.chunk().await.map_err(|_| "Interrupted stream")? {
+            let mut listening = true;
+            while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
                 let delta = decoder.push(&chunk)?;
-                if !delta.is_empty() {
-                    sink.try_send(format!("{}\n", json!({"delta":delta})))
-                        .map_err(|_| "Stream consumer unavailable")?;
+                // A reader that left or fell behind gets the whole answer from the saved run.
+                if listening && !delta.is_empty() {
+                    listening = sink
+                        .try_send(format!("{}\n", json!({"delta":delta})))
+                        .is_ok();
                 }
             }
-            return decoder.finish().map_err(String::from);
+            return decoder.finish().map_err(|_| CallError::Lost);
         }
         let bytes = read_bounded(response, PROVIDER_LIMIT).await?;
         serde_json::from_slice(&bytes).map_err(|_| "Invalid completion response".into())
@@ -195,22 +262,26 @@ impl App {
     pub(super) async fn tool(
         &self,
         id: &TraceId,
-        db: &ToolStore<'_>,
+        db: &Store<'_, DatabaseConnection>,
         run: (&str, i64),
         name: &str,
         arguments: Value,
-    ) -> Result<String, String> {
-        match name {
+    ) -> Result<(String, Option<Write>), String> {
+        let output = match name {
             "memory_put" => {
                 let Entry { key, value } = parse(arguments)?;
                 let key = checked(&key, 256)?;
                 let text = value.as_str().ok_or("Expected a text memory value")?;
                 checked(text, 4096)?;
                 let vector = self.embed(id, text).await?;
-                db.remember(key, value, &self.embedding_model, vector)
-                    .await
-                    .map_err(storage_error)?;
-                Ok(json!({"key": key}).to_string())
+                let output = json!({"key": key}).to_string();
+                let write = Write::Memory {
+                    key: key.into(),
+                    value,
+                    model: self.embedding_model.clone(),
+                    vector,
+                };
+                return Ok((output, Some(write)));
             }
             "memory_get" => {
                 let Key { key } = parse(arguments)?;
@@ -218,7 +289,7 @@ impl App {
                     .recall(checked(&key, 256)?)
                     .await
                     .map_err(storage_error)?;
-                Ok(json!({"found": value.is_some(), "value": value}).to_string())
+                json!({"found": value.is_some(), "value": value}).to_string()
             }
             "memory_search" => {
                 let Query { query } = parse(arguments)?;
@@ -235,18 +306,24 @@ impl App {
                         break;
                     }
                 }
-                Ok(json!({"matches": entries}).to_string())
+                json!({"matches": entries}).to_string()
             }
             "artifact_put" => {
                 let Entry { key, value } = parse(arguments)?;
                 let key = checked(&key, 256)?;
-                self.artifacts.put(db, run, key, value).await?;
-                Ok(json!({"key": key}).to_string())
+                let output = json!({"key": key}).to_string();
+                let (value, object_key) = self.artifacts.put(db.tenant(), run, value).await?;
+                let write = Write::Artifact {
+                    key: key.into(),
+                    value,
+                    object_key,
+                };
+                return Ok((output, Some(write)));
             }
             "artifact_get" => {
                 let Key { key } = parse(arguments)?;
                 let value = self.artifacts.get(db, checked(&key, 256)?).await?;
-                Ok(json!({"found": value.is_some(), "value": value}).to_string())
+                json!({"found": value.is_some(), "value": value}).to_string()
             }
             "search" => {
                 let Query { query } = parse(arguments)?;
@@ -259,14 +336,15 @@ impl App {
                     read_bounded(upstream(id, "search", request).await?, TOOL_LIMIT).await?;
                 let value: Value =
                     serde_json::from_slice(&response).map_err(|_| "Invalid search response")?;
-                Ok(value.to_string())
+                value.to_string()
             }
             "browse" => {
                 let Page { url } = parse(arguments)?;
-                self.browse(checked(&url, 8_192)?).await
+                self.browse(checked(&url, 8_192)?).await?
             }
-            _ => Err("Unknown tool".into()),
-        }
+            _ => return Err("Unknown tool".into()),
+        };
+        Ok((output, None))
     }
 
     async fn browse(&self, input: &str) -> Result<String, String> {

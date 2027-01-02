@@ -1,13 +1,13 @@
 //! Tenant-scoped access to the Worker state binding.
 #[cfg(target_arch = "wasm32")]
 mod proxy;
-use crate::entities::cloud::{memory, runs};
+use crate::entities::cloud::memory;
 #[cfg(target_arch = "wasm32")]
 pub use proxy::connect;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
-    sea_query::{Cond, Expr, OnConflict, Query},
+    sea_query::{Expr, OnConflict, Query},
 };
 
 /// Work that no request asks for needs an app that could still sign one. Any key of the app
@@ -17,11 +17,6 @@ const APP_HAS_KEY: &str = "substr(tenant, 1, instr(tenant, '_') - 1) IN (SELECT 
 pub struct Store {
     db: DatabaseConnection,
     tenant: String,
-}
-pub enum Change<'a> {
-    Claim,
-    Edit(&'a str),
-    Complete(&'a str),
 }
 
 impl Store {
@@ -54,11 +49,8 @@ impl Store {
             })
             .collect())
     }
-    pub fn inbox(&self) -> crate::inbox::Inbox<'_, DatabaseConnection> {
-        crate::inbox::Inbox {
-            db: &self.db,
-            tenant: &self.tenant,
-        }
+    pub fn runs(&self) -> crate::runs::Runs<'_, DatabaseConnection> {
+        crate::runs::Runs::new(&self.db, &self.tenant)
     }
     pub fn tenant(&self) -> &str {
         &self.tenant
@@ -104,65 +96,6 @@ impl Store {
                 Some((id.clone(), *score, key, value))
             })
             .collect())
-    }
-    pub async fn load(&self, id: &str) -> Result<Option<runs::Model>, DbErr> {
-        runs::Entity::find_by_id((self.tenant.clone(), id.to_owned()))
-            .one(&self.db)
-            .await
-    }
-    pub async fn create(&self, id: &str, state: &str) -> Result<bool, DbErr> {
-        use runs::Column::*;
-        let q = Query::insert()
-            .into_table(runs::Entity)
-            .columns([Tenant, Id, State])
-            .values_panic([self.tenant.clone().into(), id.into(), state.into()])
-            .on_conflict(OnConflict::columns([Tenant, Id]).do_nothing().to_owned())
-            .returning_col(Revision)
-            .to_owned();
-        Ok(self
-            .db
-            .query_one(DbBackend::Sqlite.build(&q))
-            .await?
-            .is_some())
-    }
-    pub async fn change(
-        &self,
-        id: &str,
-        revision: u32,
-        change: Change<'_>,
-    ) -> Result<Option<u32>, DbErr> {
-        use runs::Column::*;
-        let mut q = Query::update();
-        q.table(runs::Entity)
-            .value(Revision, Expr::col(Revision).add(1))
-            .and_where(Expr::col(Tenant).eq(&self.tenant[..]))
-            .and_where(Expr::col(Id).eq(id))
-            .and_where(Expr::col(Revision).eq(i64::from(revision)))
-            .and_where(Expr::col(Revision).lt(i64::from(u32::MAX)))
-            .returning_col(Revision);
-        if !matches!(change, Change::Complete(_)) {
-            q.cond_where(
-                Cond::any()
-                    .add(Expr::col(LeaseUntil).is_null())
-                    .add(Expr::col(LeaseUntil).lte(Expr::cust("unixepoch()"))),
-            );
-        }
-        match change {
-            Change::Claim => {
-                q.value(LeaseUntil, Expr::cust("unixepoch() + 600"));
-            }
-            Change::Edit(state) | Change::Complete(state) => {
-                q.value(State, state).value(LeaseUntil, Option::<i64>::None);
-            }
-        }
-        self.db
-            .query_one(DbBackend::Sqlite.build(&q))
-            .await?
-            .map(|r| {
-                u32::try_from(r.try_get::<i64>("", "revision")?)
-                    .map_err(|_| DbErr::Type("Invalid revision".into()))
-            })
-            .transpose()
     }
     /// Retry an idempotent index update once. A superseded write must not be replayed.
     pub async fn remember_indexed(
@@ -324,7 +257,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fresh_cloud_schema_preserves_tenant_keys_and_lease_fencing() -> Result<(), DbErr> {
+    async fn memory_of_one_space_is_invisible_in_another() -> Result<(), DbErr> {
         let db = sea_orm::Database::connect("sqlite::memory:").await?;
         for (_, sql) in crate::d1_migrations() {
             db.execute_unprepared(&sql).await?;
@@ -337,21 +270,6 @@ mod tests {
             db,
             tenant: "bob".into(),
         };
-        assert!(alice.create("id", "new").await?);
-        assert!(!alice.create("id", "replace").await?);
-        assert!(bob.load("id").await?.is_none());
-        assert!(bob.create("id", "other").await?);
-        assert_eq!(alice.change("id", 0, Change::Claim).await?, Some(1));
-        assert_eq!(alice.change("id", 1, Change::Edit("early")).await?, None);
-        assert_eq!(
-            alice.change("id", 0, Change::Complete("stale")).await?,
-            None
-        );
-        assert_eq!(
-            alice.change("id", 1, Change::Complete("done")).await?,
-            Some(2)
-        );
-        assert_eq!(bob.load("id").await?.unwrap().state, "other");
         let id = alice.remember("k", "first").await?;
         assert_eq!(alice.remember("k", "second").await?, id);
         assert_eq!(bob.recall("k").await?, None);

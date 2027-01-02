@@ -14,5 +14,14 @@ pub struct Model {
     pub content: String,
 }
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    /// The messages go with their run.
+    #[sea_orm(
+        belongs_to = "super::run::runs::Entity",
+        from = "(Column::Tenant, Column::RunId)",
+        to = "(super::run::runs::Column::Tenant, super::run::runs::Column::Id)",
+        on_delete = "Cascade"
+    )]
+    Run,
+}
 impl ActiveModelBehavior for ActiveModel {}

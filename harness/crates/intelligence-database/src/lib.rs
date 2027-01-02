@@ -23,6 +23,10 @@ pub mod learning_store;
 pub mod local_store;
 #[cfg(feature = "sqlite")]
 pub mod operator_store;
+#[cfg(feature = "access")]
+pub mod runs;
+#[cfg(feature = "access")]
+pub mod seal;
 #[cfg(feature = "postgres")]
 pub mod service_store;
 #[cfg(feature = "sqlite")]

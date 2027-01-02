@@ -45,11 +45,19 @@ pub async fn execute(
                 )
             };
             let (url, headers) = endpoint(&body)?;
-            let mut response = post_json(trace, "model.primary", &url, headers, &body).await?;
+            // Fetch does not tell whether a request without an answer arrived, so it may have.
+            let Ok(mut response) = post_json(trace, "model.primary", &url, headers, &body).await
+            else {
+                return Ok(Command::Lose);
+            };
             if let Some(fallback) = target.fallback_for(response.status_code()) {
                 body["model"] = json!(fallback);
                 let (url, headers) = endpoint(&body)?;
-                response = post_json(trace, "model.fallback", &url, headers, &body).await?;
+                let Ok(answer) = post_json(trace, "model.fallback", &url, headers, &body).await
+                else {
+                    return Ok(Command::Lose);
+                };
+                response = answer;
             }
             if !(200..300).contains(&response.status_code()) {
                 return Err(Error::from("Gateway request failed"));
@@ -58,16 +66,22 @@ pub async fn execute(
                 let mut chunks = response.stream()?;
                 let mut decoder = intelligence_core::stream::Completion::default();
                 while let Some(chunk) = chunks.next().await {
-                    let delta = decoder.push(&chunk?).map_err(Error::from)?;
+                    let Ok(chunk) = chunk else {
+                        return Ok(Command::Lose);
+                    };
+                    let delta = decoder.push(&chunk).map_err(Error::from)?;
                     if !delta.is_empty() {
                         call(&sink, "emit", &[JsValue::from_str(&delta)]).await?;
                     }
                 }
-                return Ok(Command::Model {
-                    response: decoder.finish().map_err(Error::from)?,
-                });
+                return Ok(decoder
+                    .finish()
+                    .map_or(Command::Lose, |response| Command::Model { response }));
             }
-            let response = response.json().await?;
+            let Ok(text) = response.text().await else {
+                return Ok(Command::Lose);
+            };
+            let response = serde_json::from_str(&text)?;
             Ok(Command::Model { response })
         }
         Effect::Tool {

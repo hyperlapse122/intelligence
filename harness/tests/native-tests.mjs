@@ -5,17 +5,15 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { HELD, deferred, heldModel, until as eventually } from './model.mjs';
+import { sealedRunTests } from './sealed.mjs';
 import { signInTests } from './sign-in.mjs';
-import { authorization, createKey, registration } from './sign.mjs';
+import { authorization, createKey, registration, runKey } from './sign.mjs';
 
 const environment = 'test';
 const identities = {};
 const calls = [];
-function deferred() {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return {promise, resolve};
-}
+const held = heldModel();
 const arrived = deferred(), release = deferred();
 function tool(name, args, id = name) {
   return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
@@ -52,6 +50,7 @@ const provider = createServer(async (req, res) => {
   }
   const { model, messages, max_tokens } = data;
   const goal = (messages[1] ?? messages[0]).content;
+  if (goal.startsWith(HELD)) return held.handle(data, res);
   if(goal==="hold request"){arrived.resolve();await release.promise;}
   if(data.stream) return res.end("data: "+JSON.stringify({choices:[{delta:{content:goal},finish_reason:"stop"}]})+"\n\ndata: [DONE]\n\n");
   calls.push([model, max_tokens ?? data.max_completion_tokens, 'tools' in data, data.reasoning_effort]);
@@ -61,17 +60,17 @@ const provider = createServer(async (req, res) => {
   }));
 });
 
-let native, endpoint;
-async function stop() {
+let native, endpoint, printed = '';
+async function stop(signal) {
   if (native && native.exitCode === null && native.signalCode === null) {
     const exited = once(native, 'exit');
-    native.kill();
+    native.kill(signal);
     await exited;
   }
 }
 
-async function restart(routes) {
-  await stop();
+async function restart(routes, signal) {
+  await stop(signal);
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const bind = '127.0.0.1:' + socket.address().port;
@@ -79,7 +78,7 @@ async function restart(routes) {
   await once(socket, 'close');
   endpoint = 'http://' + bind;
   native = spawn(process.env.TEST_NATIVE_BIN, [], {
-    stdio: 'inherit',
+    stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       INTELLIGENCE_BIND: bind, DATABASE_URL: process.env.TEST_DATABASE_URL,
       OPENAI_BASE_URL: 'http://127.0.0.1:' + provider.address().port + '/v1',
@@ -89,6 +88,12 @@ async function restart(routes) {
       MODEL_ROUTES: JSON.stringify(routes),
     },
   });
+  for (const output of [native.stdout, native.stderr]) {
+    output.on('data', data => {
+      printed += data;
+      process.stdout.write(data);
+    });
+  }
   await once(native, 'spawn');
   const deadline = Date.now() + 15000;
   while (native.exitCode === null && native.signalCode === null && Date.now() < deadline) {
@@ -110,18 +115,27 @@ provider.listen(0, '127.0.0.1');
 await once(provider, 'listening');
 await restart();
 for (const app of ['alpha', 'beta']) {
-  const { secret, publicKey } = await createKey();
+  const { secret, publicKey, seal } = await createKey();
   const routes = ['default', 'review', 'text'];
   await psql(registration(app, 'k1', publicKey, routes));
-  identities[app] = { app, environment, space: 'home', routes, keyId: 'k1', secret };
+  identities[app] = { app, environment, space: 'home', routes, keyId: 'k1', secret, seal };
 }
 
-signInTests({
+const host = {
   name: 'native',
   environment,
-  send: (path, init) => fetch(endpoint + path, { ...init, signal: AbortSignal.timeout(10000) }),
+  model: held,
+  send: (path, init) => fetch(endpoint + path, { signal: AbortSignal.timeout(10000), ...init }),
   sql: psql,
-});
+  value: psql,
+  dump: () => inDatabase(['pg_dump', '-U', 'postgres', '--data-only', '--inserts']),
+  logs: () => printed,
+  restart: () => restart(undefined, 'SIGKILL'),
+  // The first removal comes with the start.
+  expire: () => restart(),
+};
+signInTests(host);
+sealedRunTests(host);
 
 async function request(id, {
   app = 'alpha', space, goal, route = 'default', action, version, receipt,
@@ -132,6 +146,7 @@ async function request(id, {
   const body = goal ? JSON.stringify({ goal, route }) : receipt;
   const headers = {
     Authorization: await authorization(identities[app], { method, path, version, body }),
+    'X-Intelligence-Seal': await runKey(identities[app], id),
   };
   if (space) headers['X-Intelligence-Space'] = space;
   if (goal) headers['Content-Type'] = 'application/json';
@@ -244,18 +259,6 @@ for (const [id, goal, name, receipt] of [
   });
 }
 
-test('locked runs reject concurrent steps and remain readable after rollback', async t => {
-  const id = 'row_lock';
-  const view = await request(id, {goal: 'hold'});
-  const sql = session(t);
-  await sql("BEGIN; SELECT version FROM intelligence_runs WHERE tenant='alpha_home' AND id='row_lock' FOR UPDATE");
-  await request(id, {action:'cancel', version:view.version, expected:409});
-  assert.deepEqual(await request(id),view);
-  await sql('ROLLBACK');
-  const result = await request(id, {action:'cancel', version:view.version});
-  assert.equal(result.run.status,'Cancelled');
-});
-
 test('memory and artifact reads remain scoped even with identical keys and mixed vector sizes', async t => {
   const sql = session(t);
   await sql(`INSERT INTO intelligence_memory VALUES
@@ -331,36 +334,40 @@ function session(t) {
   };
 }
 
-// One statement list on its own connection.
-async function psql(sql) {
-  const child = spawn('docker', [
-    'exec', '-i', process.env.TEST_CONTAINER, 'psql', '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1',
-  ], { stdio: ['pipe', 'pipe', 'inherit'] });
-  child.stdin.end(sql);
+async function inDatabase(command, input = '') {
+  const child = spawn('docker', ['exec', '-i', process.env.TEST_CONTAINER, ...command], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child.stdin.end(input);
   const closed = once(child, 'close');
   let output = '';
   for await (const chunk of child.stdout) output += chunk;
-  assert.equal((await closed)[0], 0, sql);
+  assert.equal((await closed)[0], 0, input || command.join(' '));
   return output.trim();
+}
+
+// One statement list on its own connection.
+function psql(sql) {
+  return inDatabase(['psql', '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'], sql);
 }
 
 test('repeated starts apply each migration once', async () => {
   const applied = () => psql('SELECT version FROM seaql_migrations ORDER BY version');
   const before = await applied();
-  assert.equal(before.split('\n').length, 2);
+  assert.equal(before.split('\n').length, 3);
   await restart();
   await restart();
   assert.equal(await applied(), before);
 });
 
 async function conversations(t) {
-  const { app, space, keyId, secret } = identities.alpha;
+  const { app, space, keyId, secret, seal } = identities.alpha;
   const worker = spawn(process.env.TEST_JOBS_BIN, [], {
     stdio: 'inherit',
     env: {
       JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
       JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
-      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: 'A'.repeat(43),
+      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: seal,
       JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
     },
   });
@@ -373,14 +380,7 @@ async function conversations(t) {
   return stop;
 }
 
-async function until(sql, expected) {
-  const deadline = Date.now() + 30000;
-  let value;
-  while ((value = await psql(sql)) !== expected) {
-    assert.ok(Date.now() < deadline, sql + ' is still ' + value);
-    await delay(100);
-  }
-}
+const until = (sql, expected) => eventually(async () => await psql(sql) === expected, sql, 30);
 
 test('a locked timer blocks its session only and rollback allows replay', async t => {
   const stop = await conversations(t);
@@ -408,12 +408,24 @@ test('text stream uses revised goal and commits only after DONE', async () => {
   await restart([{alias:'text',tenants:['alpha_home'],primary:target,delegate:target,tools:[]}]);
   const start=await request('live',{goal:'before',route:'text'});
   const changed=await request('live',{action:'steer',receipt:'after',version:start.version});
-  const step={method:'POST',path:'/runs/live/step',version:changed.version};
-  const stream=await fetch(endpoint+step.path,{method:step.method,headers:{
-    Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson','If-Match':'"'+changed.version+'"'
-  },signal:AbortSignal.timeout(10000)});
+  const open=async (id,version)=>{
+    const step={method:'POST',path:'/runs/'+id+'/step',version};
+    return fetch(endpoint+step.path,{method:step.method,headers:{
+      Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson',
+      'X-Intelligence-Seal':await runKey(identities.alpha,id),'If-Match':'"'+version+'"'
+    },signal:AbortSignal.timeout(10000)});
+  };
+  const stream=await open('live',changed.version);
   assert.deepEqual((await stream.text()).trim().split('\n').map(JSON.parse),[{delta:'after'},{status:200}]);
   assert.equal((await request('live')).run.status.Completed,'after');
+
+  // The reader leaves before the answer.
+  const goal=HELD+'unread';
+  const left=await open('unread',(await request('unread',{goal,route:'text'})).version);
+  await held.arrived(goal);
+  await left.body.cancel();
+  held.answer(goal,'saved');
+  await eventually(async()=>(await request('unread')).run.status.Completed==='saved','the unread answer');
 });
 
 test('inbox accepts retries during inference and survives a restart', async () => {

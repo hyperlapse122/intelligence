@@ -14,6 +14,8 @@ pub mod learning;
 pub mod monitor;
 #[cfg(feature = "sqlite")]
 pub mod operator;
+#[cfg(feature = "access")]
+pub mod run;
 #[cfg(feature = "postgres")]
 pub mod service;
 #[cfg(feature = "sqlite")]

@@ -4,6 +4,7 @@ mod trace;
 
 use std::{
     env,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -15,22 +16,29 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use harness_protocol::{Action, Call, CreateRun, MAX_BODY_BYTES, SPACE_HEADER, valid_id};
+use harness_protocol::{
+    Action, Call, CreateRun, MAX_BODY_BYTES, SEAL_HEADER, SPACE_HEADER, valid_id,
+};
 use intelligence_core::{
-    Command, Effect, Run,
+    Command, Effect, Run, Status,
     trace::{TraceId, TraceResult},
 };
 use intelligence_core::{routing::Catalog, space::revision};
 use intelligence_database::{
     access::{Access, Denied, Registry},
-    orm::{DatabaseConnection, DatabaseTransaction, DbErr, RuntimeErr, TransactionTrait},
+    orm::{DatabaseConnection, DbErr, TransactionTrait},
+    runs::{Created, Runs, Saved, Unreadable, expire},
+    seal::Seal,
     service_store::Store,
 };
 use reqwest::{Client, Url};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
-type ToolStore<'a> = Store<'a, DatabaseTransaction>;
+use tools::CallError;
+
+/// How often abandoned runs are removed. They are unreadable through the API at once.
+const EXPIRE_EVERY: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 struct App {
@@ -62,21 +70,20 @@ impl IntoResponse for ApiError {
 }
 
 impl From<DbErr> for ApiError {
-    fn from(error: DbErr) -> Self {
-        if let DbErr::Exec(RuntimeErr::SqlxError(sqlx::Error::Database(error)))
-        | DbErr::Query(RuntimeErr::SqlxError(sqlx::Error::Database(error))) = &error
-        {
-            if error.code().as_deref() == Some("55P03") {
-                return Self(StatusCode::CONFLICT, "Run is busy".into());
-            }
-            if error.is_unique_violation() {
-                return Self(StatusCode::CONFLICT, "Run already exists".into());
-            }
-        }
+    fn from(_: DbErr) -> Self {
         Self(
             StatusCode::SERVICE_UNAVAILABLE,
             "Storage unavailable".into(),
         )
+    }
+}
+
+impl From<Unreadable> for ApiError {
+    fn from(unreadable: Unreadable) -> Self {
+        match unreadable {
+            Unreadable::Key => Self(StatusCode::FORBIDDEN, "Wrong run key".into()),
+            Unreadable::Storage(error) => error.into(),
+        }
     }
 }
 
@@ -85,6 +92,22 @@ fn required(name: &str) -> Result<String, String> {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| format!("{name} is required"))
+}
+
+/// An accepted caller with the key of the run, unless it is a background run.
+#[derive(Clone)]
+struct Caller {
+    access: Access,
+    seal: Option<Arc<Seal>>,
+}
+
+impl Caller {
+    fn runs<'a>(&'a self, db: &'a DatabaseConnection) -> Runs<'a, DatabaseConnection> {
+        Runs::of(db, &self.access)
+    }
+    fn seal(&self) -> Option<&Seal> {
+        self.seal.as_deref()
+    }
 }
 
 /// Reads the request, lets the registry accept it once and hands the caller to the handler.
@@ -120,7 +143,20 @@ async fn admit(State(app): State<App>, request: Request, next: Next) -> Result<R
             .map_or(0, |now| now.as_secs()),
     )
     .await?;
-    parts.extensions.insert(access);
+    let seal = match parts.headers.get(SEAL_HEADER) {
+        None => None,
+        Some(header) => Some(
+            header
+                .to_str()
+                .ok()
+                .and_then(Seal::parse)
+                .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "Invalid run key".into()))?,
+        ),
+    };
+    parts.extensions.insert(Caller {
+        access,
+        seal: seal.map(Arc::new),
+    });
     Ok(next.run(Request::from_parts(parts, body.into())).await)
 }
 
@@ -213,9 +249,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     intelligence_database::native(&db).await?;
 
+    let connection = intelligence_database::postgres_connection(&db);
+    tokio::spawn({
+        let db = connection.clone();
+        async move {
+            let mut interval = tokio::time::interval(EXPIRE_EVERY);
+            loop {
+                interval.tick().await;
+                if expire(&db).await.is_err() {
+                    eprintln!("Cannot remove abandoned runs");
+                }
+            }
+        }
+    });
     let app = App {
         artifacts,
-        db: intelligence_database::postgres_connection(&db),
+        db: connection,
         http,
         environment,
         provider,
@@ -231,7 +280,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         browse_hosts,
     };
     let router = Router::new()
-        .route("/runs/{id}", post(create).get(read))
+        .route("/runs/{id}", post(create).get(read).delete(remove))
         .route("/runs/{id}/{action}", post(advance))
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), admit))
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
@@ -295,49 +344,69 @@ async fn ready(State(app): State<App>) -> Result<StatusCode, ApiError> {
 async fn create(
     State(app): State<App>,
     Path(id): Path<String>,
-    Extension(access): Extension<Access>,
+    Extension(caller): Extension<Caller>,
     Json(input): Json<CreateRun>,
 ) -> Result<Response, ApiError> {
     validate_run_id(&id)?;
+    if caller.seal.is_some() == input.background {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Send a run key, or ask for a background run".into(),
+        ));
+    }
     let mut run = Run::new(input.goal).map_err(|error| ApiError(StatusCode::BAD_REQUEST, error))?;
     run.route = Some(
         app.catalog
-            .select(access.caller(), input.route.as_deref())
+            .select(caller.access.caller(), input.route.as_deref())
             .ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "Model route denied".into()))?,
     );
-    Store::new(&app.db, &access)
-        .create(&id, serde_json::to_value(&run).map_err(invalid_state)?)
-        .await?;
-    Ok(run_response(StatusCode::CREATED, 0, run))
+    match caller
+        .runs(&app.db)
+        .create(&id, caller.seal(), &run, None)
+        .await?
+    {
+        Created::New => Ok(run_response(StatusCode::CREATED, 0, run)),
+        Created::Exists => Err(ApiError(StatusCode::CONFLICT, "Run already exists".into())),
+        Created::Deleted => Err(ApiError(StatusCode::GONE, "Run was deleted".into())),
+    }
+}
+
+async fn load(app: &App, caller: &Caller, id: &str) -> Result<Saved, ApiError> {
+    validate_run_id(id)?;
+    caller
+        .runs(&app.db)
+        .load(id, caller.seal())
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))
 }
 
 async fn read(
     State(app): State<App>,
     Path(id): Path<String>,
-    Extension(access): Extension<Access>,
+    Extension(caller): Extension<Caller>,
 ) -> Result<Response, ApiError> {
-    validate_run_id(&id)?;
-    let row = Store::new(&app.db, &access)
-        .read(&id)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-    Ok(run_response(
-        StatusCode::OK,
-        row.version,
-        serde_json::from_value(row.state).map_err(invalid_state)?,
-    ))
+    let saved = load(&app, &caller, &id).await?;
+    Ok(run_response(StatusCode::OK, saved.version, saved.run))
 }
-fn invalid_state(_: serde_json::Error) -> ApiError {
-    ApiError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Storage unavailable".into(),
-    )
+
+async fn remove(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let expected = expected_version(&headers)?;
+    load(&app, &caller, &id).await?;
+    if !caller.runs(&app.db).delete(&id, expected).await? {
+        return Err(version_changed());
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 struct Advance {
     id: String,
     action: Action,
-    access: Access,
+    caller: Caller,
     trace: TraceId,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -346,12 +415,11 @@ struct Advance {
 async fn advance(
     State(app): State<App>,
     Path((id, action)): Path<(String, Action)>,
-    Extension(access): Extension<Access>,
+    Extension(caller): Extension<Caller>,
     Extension(trace): Extension<TraceId>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
-    validate_run_id(&id)?;
     let streams = action == Action::Step
         && headers
             .get(header::ACCEPT)
@@ -359,13 +427,20 @@ async fn advance(
     let request = Advance {
         id,
         action,
-        access,
+        caller,
         trace,
         headers,
         body,
     };
     if !streams {
-        return app.advance(request, None).await;
+        // A caller that disconnects drops this future, but the answer of the model must be saved.
+        let work = tokio::spawn(async move { app.advance(request, None).await });
+        return work.await.unwrap_or_else(|_| {
+            Err(ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Request failed".into(),
+            ))
+        });
     }
     expected_version(&request.headers)?;
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(128);
@@ -393,6 +468,20 @@ async fn advance(
         .into_response())
 }
 
+fn version_changed() -> ApiError {
+    ApiError(
+        StatusCode::PRECONDITION_FAILED,
+        "Run version changed".into(),
+    )
+}
+fn conflict(error: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::CONFLICT, error.into())
+}
+fn text(body: &[u8]) -> Result<String, ApiError> {
+    String::from_utf8(body.to_vec())
+        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Expected UTF-8 text".into()))
+}
+
 impl App {
     async fn advance(
         &self,
@@ -402,198 +491,163 @@ impl App {
         let Advance {
             id,
             action,
-            access,
+            caller,
             trace,
             headers,
             body,
         } = request;
-        if matches!(action, Action::Enqueue) {
-            let store = Store::new(&self.db, &access);
-            let row = store
-                .read(&id)
-                .await?
-                .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-            let run: Run = serde_json::from_value(row.state).map_err(invalid_state)?;
-            if !run.accepts_message() {
-                return Err(ApiError(StatusCode::CONFLICT, "Run closed".into()));
+        let runs = caller.runs(&self.db);
+        if action == Action::Enqueue {
+            if !load(self, &caller, &id).await?.run.accepts_message() {
+                return Err(conflict("Run closed"));
             }
             let msg: intelligence_core::Incoming = serde_json::from_slice(&body)
                 .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid message".into()))?;
-            let position = store
+            let position = runs
                 .inbox()
-                .enqueue(&id, &msg.message_id, &msg.content)
+                .enqueue(&id, &msg.message_id, &msg.content, caller.seal())
                 .await?
-                .ok_or_else(|| {
-                    ApiError(
-                        StatusCode::CONFLICT,
-                        "Invalid, conflicting or full inbox".into(),
-                    )
-                })?;
+                .ok_or_else(|| conflict("Invalid, conflicting or full inbox"))?;
             return Ok((StatusCode::ACCEPTED, Json(json!({"position":position}))).into_response());
         }
         let expected = expected_version(&headers)?;
-        let transaction = self.db.begin().await?;
-        let row = Store::new(&transaction, &access)
-            .lock_run(&id)
-            .await?
-            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-        let version = row.version;
-        if expected != version {
-            return Err(ApiError(
-                StatusCode::PRECONDITION_FAILED,
-                "Run version changed".into(),
-            ));
+        let Saved {
+            version, mut run, ..
+        } = load(self, &caller, &id).await?;
+        if matches!(run.status, Status::Running) {
+            return Err(conflict("Run is busy"));
         }
-        let mut run: Run = serde_json::from_value(row.state).map_err(invalid_state)?;
+        if expected != version {
+            return Err(version_changed());
+        }
         if matches!(action, Action::Approve | Action::Step | Action::Steer)
-            && !self.catalog.check(access.caller(), &mut run)
+            && !self.catalog.check(caller.access.caller(), &mut run)
         {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
                 "Model route changed or denied".into(),
             ));
         }
-        if sink.is_some() && !run.can_stream() {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "Requires text-only route".into(),
-            ));
-        }
         let command = match action {
+            Action::Step => return self.step(&caller, &trace, &id, version, run, sink).await,
             Action::Enqueue => unreachable!(),
             Action::Steer => Command::Steer {
-                instruction: String::from_utf8(body.to_vec())
-                    .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid instruction".into()))?,
+                instruction: text(&body)?,
             },
             Action::Compact => Command::Compact,
             Action::Approve => Command::Approve,
             Action::Reject => Command::Reject,
             Action::Receipt => Command::Receipt {
-                output: String::from_utf8(body.to_vec()).map_err(|_| {
-                    ApiError(StatusCode::BAD_REQUEST, "Expected a UTF-8 receipt".into())
-                })?,
+                output: text(&body)?,
             },
             Action::Cancel => Command::Cancel,
             Action::Retry => Command::Retry,
-            Action::Step => {
-                if let Some(text) = Store::new(&transaction, &access)
-                    .inbox()
-                    .next(&id, run.inbox_cursor)
-                    .await?
-                {
-                    run.deliver(text);
-                }
-                let effect = run.effect().ok_or_else(|| {
-                    ApiError(StatusCode::CONFLICT, "Run has no pending step".into())
-                })?;
-                let started = std::time::Instant::now();
-                match effect {
-                    Effect::Model { body } => match self
-                        .complete(&trace, body, run.target().expect("checked route"), sink)
-                        .await
-                    {
-                        Ok(response) => {
-                            let mut next = run.clone();
-                            match next.apply(Command::Model { response }) {
-                                Ok(()) => {
-                                    trace::event(
-                                        &trace,
-                                        "effect.completed",
-                                        "model",
-                                        TraceResult::Success,
-                                        started,
-                                    );
-                                    run = next;
-                                    return persist(transaction, &access, &id, version, run).await;
-                                }
-                                Err(error) => {
-                                    trace::event(
-                                        &trace,
-                                        "effect.completed",
-                                        "model",
-                                        TraceResult::Failure,
-                                        started,
-                                    );
-                                    Command::Fail { error }
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            trace::event(
-                                &trace,
-                                "effect.completed",
-                                "model",
-                                TraceResult::Failure,
-                                started,
-                            );
-                            Command::Fail { error }
-                        }
-                    },
-                    Effect::Tool {
-                        name, arguments, ..
-                    } => {
-                        // A tool failure can abort its PostgreSQL transaction. Keep a
-                        // savepoint so the run can still record the failure.
+        };
+        run.apply(command).map_err(conflict)?;
+        let next = runs
+            .edit(&id, version, caller.seal(), &run)
+            .await?
+            .ok_or_else(|| conflict("Run changed or a step is in progress"))?;
+        Ok(run_response(StatusCode::OK, next, run))
+    }
 
-                        let savepoint = transaction.begin().await?;
-                        match self
-                            .tool(
-                                &trace,
-                                &Store::new(&savepoint, &access),
-                                (&id, version),
-                                &name,
-                                arguments,
-                            )
-                            .await
-                        {
-                            Ok(output) => {
-                                savepoint.commit().await?;
-                                trace::event(
-                                    &trace,
-                                    "effect.completed",
-                                    "tool",
-                                    TraceResult::Success,
-                                    started,
-                                );
-                                Command::Tool { output }
-                            }
-                            Err(error) => {
-                                savepoint.rollback().await?;
-                                trace::event(
-                                    &trace,
-                                    "effect.completed",
-                                    "tool",
-                                    TraceResult::Failure,
-                                    started,
-                                );
-                                Command::Fail { error }
-                            }
-                        }
-                    }
+    /// Claims the pending effect, performs it without a database connection and saves the result.
+    async fn step(
+        &self,
+        caller: &Caller,
+        trace: &TraceId,
+        id: &str,
+        version: i64,
+        mut run: Run,
+        sink: Option<&tokio::sync::mpsc::Sender<String>>,
+    ) -> Result<Response, ApiError> {
+        if sink.is_some() && !run.can_stream() {
+            return Err(conflict("Requires text-only route"));
+        }
+        let (runs, seal) = (caller.runs(&self.db), caller.seal());
+        if let Some(text) = runs.inbox().next(id, run.inbox_cursor, seal).await? {
+            run.deliver(text);
+        }
+        let effect = run
+            .effect()
+            .ok_or_else(|| conflict("Run has no pending step"))?;
+        let claim = runs
+            .claim(id, version, seal, &run)
+            .await?
+            .ok_or_else(|| conflict("Run changed or a step is in progress"))?;
+        let started = std::time::Instant::now();
+        let (kind, result, write) = match effect {
+            Effect::Model { body } => {
+                let target = run.target().expect("checked route");
+                let result = match self.complete(trace, body, target, sink).await {
+                    Ok(response) => Ok(Command::Model { response }),
+                    Err(CallError::Lost) => Ok(Command::Lose),
+                    Err(CallError::Failed(error)) => Err(error),
+                };
+                ("model", result, None)
+            }
+            Effect::Tool {
+                name, arguments, ..
+            } => {
+                let store = Store::new(&self.db, &caller.access);
+                match self
+                    .tool(trace, &store, (id, version), &name, arguments)
+                    .await
+                {
+                    Ok((output, write)) => ("tool", Ok(Command::Tool { output }), write),
+                    Err(error) => ("tool", Err(error), None),
                 }
             }
         };
-        run.apply(command)
-            .map_err(|error| ApiError(StatusCode::CONFLICT, error))?;
-        persist(transaction, &access, &id, version, run).await
+        let lost = matches!(result, Ok(Command::Lose));
+        let mut next = run.clone();
+        let result = result.and_then(|command| next.apply(command));
+        // The write of a tool and the run change together, and only for the holder of the claim.
+        let result = match result {
+            Ok(()) => {
+                let transaction = self.db.begin().await?;
+                let saved = Runs::of(&transaction, &caller.access)
+                    .complete(id, &claim, seal, &next)
+                    .await?;
+                let written = match (saved, write) {
+                    (Some(_), Some(write)) => {
+                        write.save(&Store::new(&transaction, &caller.access)).await
+                    }
+                    _ => Ok(()),
+                };
+                match written {
+                    Ok(()) => {
+                        transaction.commit().await?;
+                        Ok(saved)
+                    }
+                    Err(error) => {
+                        transaction.rollback().await?;
+                        Err(error)
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        };
+        trace::event(
+            trace,
+            "effect.completed",
+            kind,
+            if result.is_ok() && !lost {
+                TraceResult::Success
+            } else {
+                TraceResult::Failure
+            },
+            started,
+        );
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(error) => {
+                next = run;
+                next.apply(Command::Fail { error }).map_err(conflict)?;
+                runs.complete(id, &claim, seal, &next).await?
+            }
+        };
+        let version = saved.ok_or_else(|| conflict("Run was deleted or the step was given up"))?;
+        Ok(run_response(StatusCode::OK, version, next))
     }
-}
-
-async fn persist(
-    transaction: DatabaseTransaction,
-    access: &Access,
-    id: &str,
-    version: i64,
-    run: Run,
-) -> Result<Response, ApiError> {
-    let next = Store::new(&transaction, access)
-        .save(
-            id,
-            version,
-            serde_json::to_value(&run).map_err(invalid_state)?,
-        )
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::CONFLICT, "Run version changed".into()))?;
-    transaction.commit().await?;
-    Ok(run_response(StatusCode::OK, next, run))
 }

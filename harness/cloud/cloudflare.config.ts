@@ -1,11 +1,13 @@
 import { bindings, defineConfig, exports, triggers } from "cf/config";
 
+// Removes abandoned runs. The index repair costs model calls, so it has its own schedule.
+const schedules = new Set(["*/5 * * * *", process.env.INDEX_REPAIR_CRON].filter(cron => cron !== undefined && cron !== ""));
 const stateId = process.env.INTELLIGENCE_D1_ID;
 
 export default defineConfig({
   worker: {
     name: "intelligence-worker",
-    triggers: process.env.INDEX_REPAIR_CRON ? [triggers.scheduled({schedule:process.env.INDEX_REPAIR_CRON})] : [],
+    triggers: [...schedules].map(schedule => triggers.scheduled({schedule})),
     compatibilityDate: "2026-12-17",
     entrypoint: "./entry.js",
     compatibilityFlags: ["nodejs_compat"],
@@ -22,6 +24,7 @@ export default defineConfig({
       OPENAI_FALLBACK_MODEL: bindings.text(process.env.OPENAI_FALLBACK_MODEL ?? ""),
       MODEL_ROUTES: bindings.text(process.env.MODEL_ROUTES ?? ""),
       OPENAI_MODEL: bindings.text(process.env.OPENAI_MODEL ?? "gpt-4.1-mini"),
+      INDEX_REPAIR_CRON: bindings.text(process.env.INDEX_REPAIR_CRON ?? ""),
       BROWSER_ORIGINS: bindings.text(process.env.BROWSER_ORIGINS ?? ""),
     },
   },

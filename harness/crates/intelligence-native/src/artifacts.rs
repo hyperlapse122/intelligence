@@ -1,7 +1,7 @@
 use std::{env, time::Duration};
 
-use super::ToolStore;
 use futures_util::TryStreamExt;
+use intelligence_database::{orm::DatabaseConnection, service_store::Store};
 use object_store::{
     ObjectStore,
     aws::{AmazonS3, AmazonS3Builder},
@@ -33,19 +33,18 @@ impl Artifacts {
         Ok(Self { s3 })
     }
 
+    /// Returns what the database keeps: the value, or the key of the object that holds it.
     pub(super) async fn put(
         &self,
-        db: &ToolStore<'_>,
+        tenant: &str,
         (run_id, version): (&str, i64),
-        key: &str,
         value: Value,
-    ) -> Result<(), String> {
+    ) -> Result<(Value, Option<String>), String> {
         let bytes = value.to_string().into_bytes();
         if bytes.len() > ARTIFACT_LIMIT {
             return Err("Artifact exceeds the size limit".into());
         }
-        let (value, object_key) = if let Some(store) = &self.s3 {
-            let tenant = db.tenant();
+        if let Some(store) = &self.s3 {
             let path = Path::from(format!(
                 "artifacts/tenant-{tenant}/run-{run_id}/{version}.json"
             ));
@@ -53,17 +52,17 @@ impl Artifacts {
                 .await
                 .map_err(|_| "Artifact storage write timed out")?
                 .map_err(storage_error)?;
-            (Value::Null, Some(path.to_string()))
+            Ok((Value::Null, Some(path.to_string())))
         } else {
-            (value, None)
-        };
-        db.put_artifact(key, value, object_key)
-            .await
-            .map_err(storage_error)?;
-        Ok(())
+            Ok((value, None))
+        }
     }
 
-    pub(super) async fn get(&self, db: &ToolStore<'_>, key: &str) -> Result<Option<Value>, String> {
+    pub(super) async fn get(
+        &self,
+        db: &Store<'_, DatabaseConnection>,
+        key: &str,
+    ) -> Result<Option<Value>, String> {
         let record = db.artifact(key).await.map_err(storage_error)?;
         match record {
             None => Ok(None),

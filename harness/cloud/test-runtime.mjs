@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import { until as eventually } from "../tests/model.mjs";
 import { authorization, createKey } from "../tests/sign.mjs";
 
 const assistant=items=>({role:"assistant",content:null,tool_calls:items.map(({id,name,args})=>({id,type:"function",function:{name,arguments:JSON.stringify(args)}}))});
 const runId=parts=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
-/** Later tests use the fixtures and counters of earlier ones, so they run in order. */
+/** Background runs, which the harness drives and these tests edit. Later tests use the fixtures and counters of earlier ones, so they run in order. */
 export function runtimeTests(host) {
   async function request(path,{method="GET",body,version,status=200,who=host.alpha}={}) {
     const payload=typeof body==="string"?body:JSON.stringify(body);
@@ -20,24 +20,19 @@ export function runtimeTests(host) {
     return response.json().catch(()=>null);
   }
   const post=(path,body,version,status=200)=>request(path,{method:"POST",body,version,status});
-  const create=(id,goal)=>post("/runs/"+id,{goal,route:"default"},undefined,201);
+  const create=(id,goal)=>post("/runs/"+id,{goal,route:"default",background:true},undefined,201);
   const save=(id,run)=>host.db.prepare("UPDATE runs SET state=? WHERE tenant=? AND id=?").bind(JSON.stringify(run),"alpha_home",id).run();
-  async function until(path,done,who) {
-    const deadline=Date.now()+20000;
-    while(Date.now()<deadline){
-      const view=await request(path,{who});
-      if(done(view)) return view;
-      await delay(100);
-    }
-    throw new Error("Timed out waiting for "+path);
-  }
+  const until=(path,done,who)=>eventually(async()=>{
+    const view=await request(path,{who});
+    return done(view)&&view;
+  },path,30);
 
   test("revised goals, routes and compaction keep their checks", async () => {
     const original=await create("steering","first");
     const changed=await post("/runs/steering/steer","replacement",original.version);
     assert.equal(changed.run.messages[1].content,"replacement");
     await post("/runs/steering/steer","stale",original.version,412);
-    await post("/runs/route",{goal:"test",route:"unlisted"},undefined,403);
+    await post("/runs/route",{goal:"test",route:"unlisted",background:true},undefined,403);
     const compact=await create("compact","compact");
     for(const id of ["first","second"]){
       compact.run.messages.push(assistant([{id,name:"memory_get",args:{key:"note"}}]),{role:"tool",tool_call_id:id,content:"value"});
@@ -73,7 +68,7 @@ export function runtimeTests(host) {
   test("model requests follow the route and refuse redirects", async () => {
     for (const goal of ["answer","switch","redirect"]) {
       const path="/runs/"+goal;
-      const initial=await post(path,{goal,route:"plain"},undefined,201);
+      const initial=await post(path,{goal,route:"plain",background:true},undefined,201);
       const final=await post(path+"/step",undefined,initial.version);
       if (goal!=="redirect") assert.equal(final.run.status.Completed,"ok");
       else assert.equal(final.run.status.Failed,"Run effect failed");
@@ -169,7 +164,7 @@ export function runtimeTests(host) {
     const timers="/conversations/session/timers/";
     const due=Math.floor(Date.now()/1000)+5;
     const run="/runs/"+runId(["leaked_home","session","mine"]);
-    const settled=await request(run,{method:"POST",body:{goal:"mine",route:"default"},who:next,status:201});
+    const settled=await request(run,{method:"POST",body:{goal:"mine",route:"default",background:true},who:next,status:201});
     await request(run+"/cancel",{method:"POST",version:settled.version,who:next});
     await request(timers+"stolen",{method:"PUT",body:{input:"stolen",due},who:old});
     await request(timers+"mine",{method:"PUT",body:{input:"mine",due},who:next});
@@ -180,6 +175,50 @@ export function runtimeTests(host) {
     assert.equal((await request(timers+"stolen",{method:"DELETE",who:next})).state,"withdrawn");
   });
 
+  test("deleting the run of a timer clears its turn and an expired run frees the next turn", async () => {
+    const path="/conversations/ended/timers/";
+    const put=(id,due)=>request(path+id,{method:"PUT",body:{input:"held "+id,due}});
+    const {run}=await put("first",1);
+    host.model.answer("held first","first answer");
+    await until(path+"first",v=>v.answer==="first answer");
+    const {version}=await request("/runs/"+run);
+    await request("/runs/"+run,{method:"DELETE",version:version-1,status:412});
+    assert.equal((await request(path+"first")).answer,"first answer");
+    await request("/runs/"+run,{method:"DELETE",version,status:204});
+    await request("/runs/"+run,{status:404});
+    const cleared=await request(path+"first");
+    assert.deepEqual([cleared.state,cleared.answer],["deleted",null]);
+
+    const expired=await put("second",1);
+    await host.model.arrived("held second");
+    await put("third",2);
+    await host.sql(`UPDATE runs SET expires=1 WHERE id='${expired.run}'`);
+    host.model.answer("held second","too late");
+    host.model.answer("held third","third answer");
+    await until(path+"third",v=>v.answer==="third answer");
+    assert.equal((await request(path+"second")).state,"expired");
+  });
+
+  test("deleting the run of a stopped timer clears its turn", async () => {
+    const old=await host.register("quitter");
+    const {secret,publicKey}=await createKey();
+    const next={...old,keyId:"k2",secret};
+    await host.sql(`INSERT INTO app_keys (app, id, public_key) VALUES ('quitter', 'k2', '${publicKey}')`);
+    const path="/conversations/session/timers/stuck";
+    const turn={method:"PUT",body:{input:"held stuck",due:1}};
+    const run="/runs/"+(await request(path,{...turn,who:old})).run;
+    await host.model.arrived("held stuck");
+    host.model.lose("held stuck");
+    await until(run,view=>view.run.status==="Unknown",next);
+    await host.sql("DELETE FROM app_keys WHERE app = 'quitter' AND id = 'k1'");
+    await until(path,view=>view.state==="stopped",next);
+    const {version}=await request(run,{who:next});
+    await request(run,{method:"DELETE",version,who:next,status:204});
+    assert.equal((await request(path,{who:next})).state,"deleted");
+    await request(path,{...turn,who:next,status:409});
+    assert.equal(host.model.count("held stuck"),1);
+  });
+
   test("a removed key stops saved work until a new key renews it", async () => {
     const old=await host.register("leaver");
     const {secret,publicKey}=await createKey();
@@ -188,7 +227,7 @@ export function runtimeTests(host) {
     const timers="/conversations/session/timers/";
     const turn={method:"PUT",body:{input:"first",due:Math.floor(Date.now()/1000)+5}};
     const timerRun="/runs/"+runId(["leaver_home","session","first"]);
-    const goal=body=>({method:"POST",body,who:next,status:201});
+    const goal=body=>({method:"POST",body:{...body,background:true},who:next,status:201});
     // The run of the timer is settled already, so that a wake only has to read it.
     const settled=await request(timerRun,goal({goal:"first",route:"default"}));
     await request(timerRun+"/cancel",{method:"POST",version:settled.version,who:next});

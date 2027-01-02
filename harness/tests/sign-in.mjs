@@ -9,6 +9,7 @@ import { authorization, createKey, registration } from './sign.mjs';
  */
 export function signInTests(host) {
   const check = (title, run) => test(title + ' (' + host.name + ')', run);
+  const seal = 'A'.repeat(43);
   let notes, tasks;
 
   async function app(id, space) {
@@ -18,6 +19,7 @@ export function signInTests(host) {
   }
   async function send(token, { method, path, version, body }, headers = {}) {
     if (token) headers.Authorization = token;
+    headers['X-Intelligence-Seal'] = seal;
     if (version !== undefined) headers['If-Match'] = '"' + version + '"';
     if (body) headers['Content-Type'] = 'application/json';
     const response = await host.send(path, { method, headers, body });
@@ -167,7 +169,8 @@ export function signInTests(host) {
   check('a body without a length has the same limit', async () => {
     const streamed = async request => {
       const body = new Blob([request.body]).stream();
-      const headers = { Authorization: await authorization(notes, request), 'Content-Type': 'application/json' };
+      const headers = { Authorization: await authorization(notes, request), 'Content-Type': 'application/json',
+        'X-Intelligence-Seal': seal };
       return (await host.send(request.path, { method: request.method, headers, body, duplex: 'half' })).status;
     };
     assert.equal(await streamed(create('streamed')), 201);
