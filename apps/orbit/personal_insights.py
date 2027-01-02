@@ -375,19 +375,27 @@ def _health_batch(state, records, items, legacy_ids, body):
     matches = {}
     for row, old in zip(items, prior, strict=True):
         legacy = legacy_ids.get(row["id"])
+        if not legacy or legacy not in health:
+            continue
+        candidate = dict(row, id=legacy)
+        # Early FHIR imports retained only the date. Never ignore a stored
+        # timestamp or link without presenting the source choice.
+        if "measured_at" not in health[legacy]:
+            candidate.pop("measured_at", None)
         if (
-            legacy
-            and old is None
+            old is None
             and ("health", legacy) not in keys
-            and health.get(legacy) == dict(row, id=legacy)
+            and health[legacy] == candidate
         ):
             matches[row["id"]] = legacy
     counts = Counter(matches.values())
     matches = {key: old for key, old in matches.items() if counts[old] == 1}
     bindings = [
         [
-            row["kind"],
-            row["id"],
+            # JSON clients may round-trip an integral 60.0 as 60.
+            dict(row, value=int(row["value"]))
+            if isinstance(row.get("value"), float) and row["value"].is_integer()
+            else row,
             old,
             deleted.get(digest([row["kind"], row["id"]]), 0),
         ]

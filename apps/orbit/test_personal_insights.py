@@ -200,8 +200,29 @@ class PersonalInsightsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview(a, a)
 
+    def test_health_preview_binds_proposed_values(self):
+        row = self.save(
+            "health", "weight", date="2026-07-01", metric="Weight", value=60, unit="kg"
+        )
+        change = row | {"value": 61.0}
+        preview = self.call("preview_health", records=[change])
+        with self.assertRaises(FileExistsError):
+            self.call(
+                "import_health",
+                records=[row | {"value": 62}],
+                version=preview["version"],
+            )
+        self.assertEqual(self.call("list")["items"], [row])
+        for _ in range(2):
+            saved = self.call(
+                "import_health",
+                records=[row | {"value": 61}],
+                version=preview["version"],
+            )
+            self.assertEqual(saved["items"], [change])
+
     def test_legacy_bundle_reconciliation(self):
-        for key in ("link", "separate", "concurrent"):
+        for key in ("link", "separate", "concurrent", "date-only"):
             source = {
                 "resourceType": "Observation",
                 "id": key,
@@ -211,6 +232,8 @@ class PersonalInsightsTests(unittest.TestCase):
             }
             old = self.call("preview_health", text=json.dumps(source))["items"][0]
             self.call("import_health", records=[old])
+            if key == "date-only":
+                source["effectiveDateTime"] += "T08:14:23+09:00"
             entry = {
                 "fullUrl": f"https://one.invalid/Observation/{key}",
                 "resource": source,
@@ -239,13 +262,17 @@ class PersonalInsightsTests(unittest.TestCase):
                     "import_health",
                     **(args | {"keep_separate": not args["keep_separate"]}),
                 )
+            if key == "date-only":
+                self.assertEqual(
+                    saved["items"][0]["measured_at"], source["effectiveDateTime"]
+                )
             self.assertNotIn("legacy_id", saved["items"][0])
             rows = self.call("list", kind="health")["items"]
             self.assertEqual(old in rows, key == "separate")
             self.assertEqual(
                 self.call("preview_health", text=text)["items"], saved["items"]
             )
-        self.assertEqual(len(self.call("list", kind="health")["items"]), 4)
+        self.assertEqual(len(self.call("list", kind="health")["items"]), 5)
 
     def test_preview_rejects_invalid_batches(self):
         for text in (
