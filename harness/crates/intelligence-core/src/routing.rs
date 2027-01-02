@@ -1,5 +1,5 @@
 //! Tenant grants stay in host configuration. Only the selected models enter a checkpoint.
-use crate::Run;
+use crate::{Run, provider::Provider};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,7 @@ pub enum ReasoningEffort {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
+    pub provider: Provider,
     pub model: String,
     pub fallback: Option<String>,
     pub max_tokens: u32,
@@ -104,33 +105,23 @@ impl Route {
         self.tools.as_ref().is_none_or(|tools| tools.contains(name))
     }
 }
-/// Only explicit provider names select the shared gateway compatibility endpoint.
-pub fn compatible(body: &Value) -> bool {
-    body["model"]
-        .as_str()
-        .is_some_and(|m| m.starts_with("anthropic/") || m.starts_with("openai/"))
-}
 impl Target {
     /// Apply the pinned route to a model request on either host.
     pub fn prepare(&self, body: &mut Value) -> Result<(), &'static str> {
         let fields = body.as_object_mut().ok_or("Invalid completion request")?;
         fields.insert("model".into(), json!(self.model));
         fields.insert("stream".into(), json!(false));
-        fields.remove("reasoning_effort");
-        fields.remove("max_tokens");
-        fields.remove("max_completion_tokens");
-        let limit = if let Some(effort) = self.reasoning_effort {
+        fields.insert("max_tokens".into(), json!(self.max_tokens));
+        if let Some(effort) = self.reasoning_effort {
             fields.insert("reasoning_effort".into(), json!(effort));
-            "max_completion_tokens"
-        } else {
-            "max_tokens"
-        };
-        fields.insert(limit.into(), json!(self.max_tokens));
+        }
         Ok(())
     }
+    /// Another model at the same provider, after a status that says the first one did not run.
+    /// A route never moves a prompt to a second provider by itself.
     pub fn fallback_for(&self, status: u16) -> Option<&str> {
         match status {
-            429 | 503 => self.fallback.as_deref(),
+            429 | 503 | 529 => self.fallback.as_deref(),
             _ => None,
         }
     }
@@ -152,44 +143,14 @@ impl Target {
 }
 
 impl Catalog {
-    pub fn load(
-        config: Option<&str>,
-        model: String,
-        fallback: Option<String>,
-    ) -> Result<Self, &'static str> {
-        let entries = match config {
-            Some(raw) if !raw.is_empty() => {
-                let rows: Vec<Entry> =
-                    serde_json::from_str(raw).map_err(|_| "Invalid model catalog")?;
-                let mut entries = BTreeMap::new();
-                for entry in rows {
-                    let name = entry.alias.clone();
-                    if entries.insert(name, entry).is_some() {
-                        return Err("Duplicate model route");
-                    }
-                }
-                entries
+    pub fn load(config: &str) -> Result<Self, &'static str> {
+        let rows: Vec<Entry> = serde_json::from_str(config).map_err(|_| "Invalid model catalog")?;
+        let mut entries = BTreeMap::new();
+        for entry in rows {
+            if entries.insert(entry.alias.clone(), entry).is_some() {
+                return Err("Duplicate model route");
             }
-            _ => {
-                let target = Target {
-                    model,
-                    fallback: fallback.filter(|s| !s.is_empty()),
-                    max_tokens: 2048,
-                    reasoning_effort: None,
-                };
-                BTreeMap::from([(
-                    "default".into(),
-                    Entry {
-                        alias: "default".into(),
-                        tenants: vec!["*".into()],
-                        primary: target.clone(),
-                        delegate: target,
-                        tools: None,
-                        delegate_tools: None,
-                    },
-                )])
-            }
-        };
+        }
         if entries.is_empty()
             || entries.len() > 64
             || entries.iter().any(|(name, e)| {
@@ -213,6 +174,14 @@ impl Catalog {
             return Err("Invalid model catalog");
         }
         Ok(Self(entries))
+    }
+
+    /// Every provider that a route names.
+    pub fn providers(&self) -> BTreeSet<Provider> {
+        self.0
+            .values()
+            .flat_map(|entry| [entry.primary.provider, entry.delegate.provider])
+            .collect()
     }
 
     pub fn select(&self, caller: Caller<'_>, alias: Option<&str>) -> Option<Route> {

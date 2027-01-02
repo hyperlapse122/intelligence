@@ -1,5 +1,7 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use intelligence_core::provider::{EMBEDDINGS, Provider, embedding};
+use intelligence_core::stream::Completion;
 use intelligence_core::trace::{HEADER, TraceId, TraceResult};
 use intelligence_database::{
     orm::{DatabaseConnection, DatabaseTransaction, DbErr},
@@ -13,6 +15,8 @@ use super::{App, trace};
 
 const PROVIDER_LIMIT: usize = 262_144;
 const TOOL_LIMIT: usize = 16_384;
+/// A call and its fallback must end before the lease of the step does.
+const MODEL_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct Key {
@@ -139,10 +143,14 @@ async fn upstream(
     response.map_err(|_| "Upstream request failed".into())
 }
 
-async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
+async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
     if !response.status().is_success() {
         return Err(format!("Upstream returned HTTP {}", response.status().as_u16()).into());
     }
+    read_body(response, limit).await
+}
+
+async fn read_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
         if body.len() + chunk.len() > limit {
@@ -154,42 +162,41 @@ async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<V
 }
 
 impl App {
-    fn provider_request(&self, route: &str, body: &Value) -> Result<RequestBuilder, String> {
-        let route = if self.gateway
-            && route == "chat/completions"
-            && intelligence_core::routing::compatible(body)
-        {
-            "../compat/chat/completions"
-        } else {
-            route
-        };
-        let url = self
-            .provider
-            .join(route)
+    /// A key travels only to the address of its own provider.
+    fn provider_request(
+        &self,
+        provider: Provider,
+        path: &str,
+        body: &Value,
+    ) -> Result<RequestBuilder, String> {
+        let upstream = self
+            .providers
+            .get(&provider)
+            .ok_or("Provider is not configured")?;
+        let url = upstream
+            .address
+            .join(path)
             .map_err(|_| "Invalid provider URL")?;
-        let mut request = self.http.post(url).json(body);
-        if let Some(key) = &self.provider_key {
-            request = if self.gateway {
-                request
-                    .header("cf-aig-authorization", format!("Bearer {key}"))
-                    .header("cf-aig-byok-alias", "default")
-                    .header("cf-aig-skip-cache", "true")
-                    .header("cf-aig-collect-log", "false")
-            } else {
-                request.bearer_auth(key)
-            };
-        }
-        Ok(request)
+        let request = self.http.post(url).json(body);
+        Ok(match provider {
+            Provider::Anthropic => request
+                .header("x-api-key", &upstream.key)
+                .header("anthropic-version", Provider::ANTHROPIC_VERSION),
+            Provider::OpenRouter => request.bearer_auth(&upstream.key),
+        })
     }
 
     async fn model_call(
         &self,
         id: &TraceId,
         operation: &'static str,
+        provider: Provider,
         body: &Value,
     ) -> Result<reqwest::Response, CallError> {
         let start = Instant::now();
-        let request = self.provider_request("chat/completions", body)?;
+        let request = self
+            .provider_request(provider, provider.completions(), &provider.encode(body)?)?
+            .timeout(MODEL_TIMEOUT);
         let response = request.header(HEADER, id.as_str()).send().await;
         let result = response.as_ref().map_or(TraceResult::Failure, |response| {
             TraceResult::Http(response.status().as_u16())
@@ -211,18 +218,30 @@ impl App {
         target: &intelligence_core::routing::Target,
         sink: Option<&tokio::sync::mpsc::Sender<String>>,
     ) -> Result<Value, CallError> {
+        let provider = target.provider;
         target.prepare(&mut body)?;
         body["stream"] = json!(sink.is_some());
-        let mut response = self.model_call(id, "model.primary", &body).await?;
+        let mut model = target.model.as_str();
+        let mut response = self
+            .model_call(id, "model.primary", provider, &body)
+            .await?;
         if let Some(fallback) = target.fallback_for(response.status().as_u16()) {
+            model = fallback;
             body["model"] = json!(fallback);
-            response = self.model_call(id, "model.fallback", &body).await?;
+            response = self
+                .model_call(id, "model.fallback", provider, &body)
+                .await?;
+        }
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            if Provider::uncertain(status) {
+                return Err(CallError::Lost);
+            }
+            let body = read_body(response, TOOL_LIMIT).await.unwrap_or_default();
+            return Err(provider.failure(status, &body).into());
         }
         if let Some(sink) = sink {
-            if !response.status().is_success() {
-                return Err("Gateway stream unavailable".into());
-            }
-            let mut decoder = intelligence_core::stream::Completion::default();
+            let mut decoder = Completion::new(provider);
             let mut listening = true;
             while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
                 let delta = decoder.push(&chunk)?;
@@ -236,13 +255,15 @@ impl App {
             return decoder.finish().map_err(|_| CallError::Lost);
         }
         let bytes = read_bounded(response, PROVIDER_LIMIT).await?;
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid completion response".into())
+        let reply = serde_json::from_slice(&bytes).map_err(|_| "Invalid completion response")?;
+        Ok(provider.decode(model, &reply)?)
     }
 
     async fn embed(&self, id: &TraceId, input: &str) -> Result<Vec<f32>, String> {
         let request = self.provider_request(
-            "embeddings",
-            &json!({"model": self.embedding_model, "input": input, "encoding_format": "float"}),
+            Provider::OpenRouter,
+            EMBEDDINGS,
+            &embedding(&self.embedding_model, input, None),
         )?;
         let bytes = read_bounded(upstream(id, "embedding", request).await?, PROVIDER_LIMIT).await?;
         let response: Embeddings =

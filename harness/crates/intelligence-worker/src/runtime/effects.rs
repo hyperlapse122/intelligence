@@ -1,6 +1,8 @@
 use intelligence_core::space::valid_id;
 use intelligence_core::{
     Command, Effect,
+    provider::{EMBEDDINGS, Provider, embedding},
+    stream::Completion,
     trace::{HEADER, TraceId, TraceResult},
 };
 
@@ -18,6 +20,8 @@ use worker::{
 
 const MAX_TOOL_TEXT: usize = 16 * 1024;
 const MAX_INDEX_TEXT: usize = 2 * 1024;
+/// What the Vectorize index was created with.
+const DIMENSIONS: u32 = 768;
 const MAX_REPAIRED_SPACES: u64 = 100;
 
 pub async fn execute(
@@ -34,37 +38,35 @@ pub async fn execute(
             if !sink.is_undefined() {
                 body["stream"] = json!(true);
             }
-            let endpoint = |body: &Value| {
-                gateway(
-                    env,
-                    if intelligence_core::routing::compatible(body) {
-                        "compat/chat/completions"
-                    } else {
-                        "openai/chat/completions"
-                    },
-                )
-            };
-            let (url, headers) = endpoint(&body)?;
+            let provider = target.provider;
+            let mut model = target.model.as_str();
             // Fetch does not tell whether a request without an answer arrived, so it may have.
-            let Ok(mut response) = post_json(trace, "model.primary", &url, headers, &body).await
+            let Some(mut response) = complete(env, trace, "model.primary", provider, &body).await?
             else {
                 return Ok(Command::Lose);
             };
             if let Some(fallback) = target.fallback_for(response.status_code()) {
+                model = fallback;
                 body["model"] = json!(fallback);
-                let (url, headers) = endpoint(&body)?;
-                let Ok(answer) = post_json(trace, "model.fallback", &url, headers, &body).await
+                let Some(answer) = complete(env, trace, "model.fallback", provider, &body).await?
                 else {
                     return Ok(Command::Lose);
                 };
                 response = answer;
             }
-            if !(200..300).contains(&response.status_code()) {
-                return Err(Error::from("Gateway request failed"));
+            let status = response.status_code();
+            if !(200..300).contains(&status) {
+                if Provider::uncertain(status) {
+                    return Ok(Command::Lose);
+                }
+                let error = read_error(&mut response).await;
+                return Ok(Command::Fail {
+                    error: provider.failure(status, &error),
+                });
             }
             if !sink.is_undefined() {
                 let mut chunks = response.stream()?;
-                let mut decoder = intelligence_core::stream::Completion::default();
+                let mut decoder = Completion::new(provider);
                 while let Some(chunk) = chunks.next().await {
                     let Ok(chunk) = chunk else {
                         return Ok(Command::Lose);
@@ -81,8 +83,13 @@ pub async fn execute(
             let Ok(text) = response.text().await else {
                 return Ok(Command::Lose);
             };
-            let response = serde_json::from_str(&text)?;
-            Ok(Command::Model { response })
+            let reply = serde_json::from_str(&text)?;
+            Ok(match provider.decode(model, &reply) {
+                Ok(response) => Command::Model { response },
+                Err(error) => Command::Fail {
+                    error: error.into(),
+                },
+            })
         }
         Effect::Tool {
             name, arguments, ..
@@ -148,7 +155,35 @@ async fn tool(
     }
 }
 
-fn gateway(env: &Env, route: &str) -> Result<(String, Headers)> {
+/// `None` when no answer arrived.
+async fn complete(
+    env: &Env,
+    trace: &TraceId,
+    operation: &'static str,
+    provider: Provider,
+    body: &Value,
+) -> Result<Option<worker::Response>> {
+    let body = provider.encode(body).map_err(Error::from)?;
+    let (url, headers) = gateway(env, provider, provider.completions())?;
+    Ok(post_json(trace, operation, &url, headers, &body).await.ok())
+}
+
+/// The start of a refusal, which names its kind. A longer one is cut and then has no kind.
+async fn read_error(response: &mut worker::Response) -> Vec<u8> {
+    let mut body = Vec::new();
+    if let Ok(mut chunks) = response.stream() {
+        while let Some(Ok(chunk)) = chunks.next().await {
+            body.extend(chunk);
+            if body.len() > MAX_TOOL_TEXT {
+                break;
+            }
+        }
+    }
+    body
+}
+
+/// The gateway adds the stored key of the provider, so a request carries none.
+fn gateway(env: &Env, provider: Provider, path: &str) -> Result<(String, Headers)> {
     let account = account(env)?;
     let gateway = env.var("AI_GATEWAY_ID")?.to_string();
     if account.len() != 32
@@ -165,23 +200,30 @@ fn gateway(env: &Env, route: &str) -> Result<(String, Headers)> {
     headers.set("cf-aig-byok-alias", "default")?;
     headers.set("cf-aig-skip-cache", "true")?;
     headers.set("cf-aig-collect-log", "false")?;
+    let name = match provider {
+        Provider::Anthropic => {
+            headers.set("anthropic-version", Provider::ANTHROPIC_VERSION)?;
+            "anthropic"
+        }
+        Provider::OpenRouter => "openrouter",
+    };
     Ok((
-        format!("https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/{route}"),
+        format!("https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/{name}/{path}"),
         headers,
     ))
 }
 
 async fn embed(env: &Env, input: &str, trace: &TraceId) -> Result<Vec<f32>> {
-    let (url, headers) = gateway(env, "openai/embeddings")?;
-    let request = json!({"model":"text-embedding-3-small","dimensions":768,
-                         "input":input,"encoding_format":"float"});
+    let model = env.var("INTELLIGENCE_EMBEDDING_MODEL")?.to_string();
+    let (url, headers) = gateway(env, Provider::OpenRouter, EMBEDDINGS)?;
+    let request = embedding(&model, input, Some(DIMENSIONS));
     let mut response = post_json(trace, "embedding", &url, headers, &request).await?;
     if !(200..300).contains(&response.status_code()) {
         return Err(Error::from("Gateway embedding failed"));
     }
     let data: Value = response.json().await?;
     let vector: Vec<f32> = serde_json::from_value(data["data"][0]["embedding"].clone())?;
-    if vector.len() != 768
+    if vector.len() != DIMENSIONS as usize
         || !vector.iter().all(|v| v.is_finite())
         || vector.iter().all(|v| *v == 0.)
     {

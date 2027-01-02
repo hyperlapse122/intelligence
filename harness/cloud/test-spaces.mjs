@@ -1,6 +1,7 @@
 import { runtimeTests } from "./test-runtime.mjs";
 import { commandCall } from "./space-client.ts";
 import { heldModel, until } from "../tests/model.mjs";
+import { mockProviders, providerRoutes, providerTests } from "../tests/providers.mjs";
 import { sealedRunTests } from "../tests/sealed.mjs";
 import { signInTests } from "../tests/sign-in.mjs";
 import { authorization, createKey, registration, runKey } from "../tests/sign.mjs";
@@ -61,11 +62,19 @@ const bundle = Object.fromEntries(paths.map(path=>[path,{
   type:path.endsWith(".wasm")?"wasm":"esm",contents:readFileSync(resolve(root,path))}]));
 bundle["fixture.js"]=esm(readFileSync("test-index-fixture.js","utf8"));
 const model = heldModel();
-const provider = createServer(async (request,response) => {
-  let body = "";
-  for await (const chunk of request) body += chunk;
-  await model.handle(JSON.parse(body),response);
-}).listen(0,"127.0.0.1");
+const providers = mockProviders({
+  held: model,
+  // The gateway adds the stored key, so a request with a key of its own would bypass it.
+  credentials(provider,headers) {
+    const {authorization,"x-api-key":key,"anthropic-version":version}=headers;
+    assert.deepEqual([authorization,key,version],[undefined,undefined,provider==="anthropic"?"2026-10-21":undefined]);
+    assert.deepEqual(Object.entries(headers).filter(([name])=>name.startsWith("cf-aig-")).sort(),[
+      ["cf-aig-authorization","Bearer gateway-token-4d1f"],["cf-aig-byok-alias","default"],
+      ["cf-aig-collect-log","false"],["cf-aig-skip-cache","true"]]);
+  },
+  reply: (goal,messages,body) => ({content:body.stream?"hello":"ok"}),
+});
+const provider = createServer(providers.handle).listen(0,"127.0.0.1");
 await once(provider,"listening");
 const storage = mkdtempSync(tmpdir()+"/harness-worker-");
 const logs = [];
@@ -76,20 +85,21 @@ const options = {resourcePersistencePath:storage,
     manifest:manifest({"index.js":esm(consumer),"space-client.js":esm(client),
       "sign.js":esm(readFileSync("../tests/sign.mjs","utf8"))})}},
   {config:{...flags,name:"harness",manifest:{...manifest(bundle),mainModule:"fixture.js"},
-    env:{AI_GATEWAY_ID:{type:"text",value:"intelligence"},AI_GATEWAY_TOKEN:{type:"text",value:"fixture"},
+    env:{AI_GATEWAY_ID:{type:"text",value:"intelligence"},AI_GATEWAY_TOKEN:{type:"text",value:"gateway-token-4d1f"},
     CLOUDFLARE_ACCOUNT_ID:{type:"text",value:"0".repeat(32)},ARTIFACTS:{type:"r2",name:"test-artifacts"},STATE:{type:"d1",name:"test",id:"11111111-1111-4111-8111-111111111111"},
     INTELLIGENCE_ENVIRONMENT:{type:"text",value:environment},
     MODEL_ROUTES:{type:"text",value:JSON.stringify([
-      {alias:"default",tenants:["*"],primary:{model:"test",max_tokens:2048},delegate:{model:"test",max_tokens:2048}},
-      {alias:"plain",tenants:["alpha_home","leaver_home"],tools:[],primary:{model:"reasoner",fallback:"anthropic/fixture",max_tokens:256,reasoning_effort:"medium"},delegate:{model:"test",max_tokens:128}}
-    ])},OPENAI_MODEL:{type:"text",value:"test"},INDEX_REPAIR_CRON:{type:"text",value:"* * * * *"},
-    TEST_MODEL:{type:"text",value:"http://127.0.0.1:"+provider.address().port},OPENAI_FALLBACK_MODEL:{type:"text",value:""}},
+      {alias:"default",tenants:["*"],primary:{provider:"openrouter",model:"test",max_tokens:2048},delegate:{provider:"openrouter",model:"test",max_tokens:2048}},
+      {alias:"plain",tenants:["alpha_home","leaver_home"],tools:[],primary:{provider:"anthropic",model:"reasoner",max_tokens:256,reasoning_effort:"medium"},delegate:{provider:"openrouter",model:"test",max_tokens:128}},
+      ...providerRoutes
+    ])},INTELLIGENCE_EMBEDDING_MODEL:{type:"text",value:"embedder"},INDEX_REPAIR_CRON:{type:"text",value:"* * * * *"},
+    TEST_MODEL:{type:"text",value:"http://127.0.0.1:"+provider.address().port}},
     exports:{RunDriver:{type:"durable-object",storage:"sqlite"},ConversationTimer:{type:"durable-object",storage:"sqlite"}}}}
 ]};
 let mf = new Miniflare(options);
 
 const host = {
-  name:"Worker", environment, model,
+  name:"Worker", environment, model, providers, secrets:["gateway-token-4d1f"],
   async connect() {
     host.db = await mf.getD1Database("STATE","harness");
     host.harness = await mf.getWorker("harness");
@@ -142,6 +152,7 @@ const call = async (who,kind,params={}) =>
 
 signInTests(host);
 sealedRunTests(host);
+providerTests(host);
 
 test("private streams and queued messages stay in their space", async () => {
   await call(alpha,"start",{id:"live",goal:"stream",route:"plain"});

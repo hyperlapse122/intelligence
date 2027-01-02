@@ -327,15 +327,7 @@ fn grant_response(access: &Access) -> Result<Response> {
 }
 
 fn catalog(env: &Env) -> Result<Catalog> {
-    Catalog::load(
-        env.var("MODEL_ROUTES")
-            .ok()
-            .map(|v| v.to_string())
-            .as_deref(),
-        env.var("OPENAI_MODEL")?.to_string(),
-        env.var("OPENAI_FALLBACK_MODEL").ok().map(|v| v.to_string()),
-    )
-    .map_err(worker::Error::from)
+    Catalog::load(&env.var("MODEL_ROUTES")?.to_string()).map_err(worker::Error::from)
 }
 
 async fn create_run(
@@ -423,6 +415,7 @@ async fn step(
     };
     let target = run.target().expect("checked route");
     let result = match effects::execute(env, runs.db, effect, trace, target).await {
+        Ok(Command::Fail { error }) => Err(error),
         Ok(command) => {
             let lost = matches!(command, Command::Lose);
             run.apply(command).map(|()| lost)

@@ -198,9 +198,9 @@ fn manual_compaction_keeps_latest_group_and_refuses_pending_work() {
 fn catalog_pins_delegates_and_rejects_changed_permissions() {
     use intelligence_core::routing::Catalog;
     let entry = json!({"alias":"analysis","tenants":["demo"],
-        "primary":{"model":"main","fallback":"backup","max_tokens":512},
-        "delegate":{"model":"small","max_tokens":128}});
-    let load = |value: Value| Catalog::load(Some(&value.to_string()), "unused".into(), None);
+        "primary":{"provider":"openrouter","model":"main","fallback":"backup","max_tokens":512},
+        "delegate":{"provider":"openrouter","model":"small","max_tokens":128}});
+    let load = |value: Value| Catalog::load(&value.to_string());
     let catalog = load(json!([entry])).unwrap();
     assert!(load(json!([entry, entry])).is_err());
     assert!(catalog.select(caller("other"), Some("analysis")).is_none());
@@ -234,6 +234,12 @@ fn catalog_pins_delegates_and_rejects_changed_permissions() {
             .unwrap()
             .check(caller("demo"), &mut restored)
     );
+    let mut unnamed = entry.clone();
+    unnamed["delegate"]
+        .as_object_mut()
+        .unwrap()
+        .remove("provider");
+    assert!(load(json!([unnamed])).is_err());
     changed["delegate"]["max_tokens"] = json!(0);
     assert!(load(json!([changed])).is_err());
 }
@@ -241,10 +247,11 @@ fn catalog_pins_delegates_and_rejects_changed_permissions() {
 #[test]
 fn completion_settings_are_pinned_and_fallback_is_limited() {
     use intelligence_core::routing::Target;
-    let target: Target =
-        serde_json::from_value(json!({"model":"basic","max_tokens":42,"fallback":"backup"}))
-            .unwrap();
-    let mut body = json!({"reasoning_effort":"high","max_completion_tokens":500,"stream":true});
+    let target: Target = serde_json::from_value(
+        json!({"provider":"anthropic","model":"basic","max_tokens":42,"fallback":"backup"}),
+    )
+    .unwrap();
+    let mut body = json!({"max_tokens":500,"stream":true});
     target.prepare(&mut body).unwrap();
     assert_eq!(
         body,
@@ -252,10 +259,11 @@ fn completion_settings_are_pinned_and_fallback_is_limited() {
     );
     assert_eq!(target.fallback_for(429), Some("backup"));
     assert_eq!(target.fallback_for(503), Some("backup"));
+    assert_eq!(target.fallback_for(529), Some("backup"));
     assert_eq!(target.fallback_for(403), None);
     assert!(
         serde_json::from_value::<Target>(
-            json!({"model":"basic","max_tokens":42,"reasoning_effort":"unknown"})
+            json!({"provider":"anthropic","model":"basic","max_tokens":42,"reasoning_effort":"unknown"})
         )
         .is_err()
     );
@@ -265,8 +273,8 @@ fn completion_settings_are_pinned_and_fallback_is_limited() {
 fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
     use intelligence_core::routing::Catalog;
     let load = |tools: Value| {
-        Catalog::load(Some(&json!([{"alias":"default","tenants":["demo"],"tools":tools,
-        "primary":{"model":"main","max_tokens":500},"delegate":{"model":"helper","max_tokens":100}}]).to_string()),"unused".into(),None)
+        Catalog::load(&json!([{"alias":"default","tenants":["demo"],"tools":tools,
+        "primary":{"provider":"openrouter","model":"main","max_tokens":500},"delegate":{"provider":"openrouter","model":"helper","max_tokens":100}}]).to_string())
     };
     for invalid in [json!(null), json!(["unknown"]), json!(["browse", "browse"])] {
         assert!(load(invalid).is_err());
@@ -302,9 +310,8 @@ fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
 #[test]
 fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     use intelligence_core::routing::Catalog;
-    let config = json!([{"alias":"review","tenants":["alice"],"primary":{"model":"main","max_tokens":128},"delegate":{"model":"helper","max_tokens":128},"tools":["delegate","memory_get"],"delegate_tools":["memory_get"]}]);
-    let catalog =
-        |config: Value| Catalog::load(Some(&config.to_string()), "main".into(), None).unwrap();
+    let config = json!([{"alias":"review","tenants":["alice"],"primary":{"provider":"openrouter","model":"main","max_tokens":128},"delegate":{"provider":"openrouter","model":"helper","max_tokens":128},"tools":["delegate","memory_get"],"delegate_tools":["memory_get"]}]);
+    let catalog = |config: Value| Catalog::load(&config.to_string()).unwrap();
     let mut run = Run::new("review".into()).unwrap();
     run.route = catalog(config.clone()).select(caller("alice"), Some("review"));
     let ask = |name: &str, args: Value| model(json!({"tool_calls":[call("x",name,args)]}));
@@ -323,7 +330,7 @@ fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     })
     .unwrap();
     assert!(
-        matches!(run.effect(),Some(Effect::Model{body}) if body["messages"][2]["content"]=="note" && body.get("tools").is_none())
+        matches!(run.effect(),Some(Effect::Model{body}) if body["messages"][2]["content"]=="note" && body["tool_choice"]=="none")
     );
     assert!(run.apply(ask("memory_get", json!({"key":"x"}))).is_err());
     run.apply(model(json!({"content":"reviewed"}))).unwrap();

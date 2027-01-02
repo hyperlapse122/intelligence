@@ -37,17 +37,12 @@ export function heldModel() {
       calls.set(goal, { count: call.count, ...deferred() });
       call.resolve(null);
     },
-    /** Takes a parsed chat request. */
-    async handle({ model, messages, stream }, response) {
-      const call = of(messages[1].content);
+    /** The message for a call of this goal, or `null` when its connection must break. */
+    async answered(goal) {
+      const call = of(goal);
       call.count++;
       const content = await call.promise;
-      if (content === null) return response.destroy();
-      if (!stream) {
-        return response.end(JSON.stringify({ model, choices: [{ message: { role: 'assistant', content } }] }));
-      }
-      const event = { choices: [{ delta: { content }, finish_reason: 'stop' }] };
-      response.end('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n');
+      return content === null ? null : { content };
     },
   };
 }

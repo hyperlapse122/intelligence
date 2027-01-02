@@ -1,5 +1,6 @@
 //! Portable, checkpointable chat-completion loop. The host owns I/O and locking.
 pub mod journal;
+pub mod provider;
 pub mod routing;
 pub mod space;
 pub mod stream;
@@ -80,6 +81,8 @@ struct Call {
 struct ChildRead {
     call: Call,
     output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replay: Option<Value>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -264,6 +267,9 @@ impl Run {
             return;
         }
         if let Status::Completed(answer) = &self.status {
+            let answer = answer.clone();
+            // The answer is stored without its reasoning, so older reasoning must go too.
+            self.forget_reasoning();
             self.messages
                 .push(json!({"role":"assistant","content":answer}));
         }
@@ -320,6 +326,19 @@ impl Run {
         Some(match self.pending.front() {
             Some(call) if call.name == "delegate" => {
                 let mut body = json!({"messages":[{"role":"user","content":call.args["goal"]}],"max_tokens":limit});
+                // A provider checks that a follow-up still starts with the same tools.
+                let allowed = TOOLS
+                    .into_iter()
+                    .filter(|(name, _)| {
+                        self.route
+                            .as_ref()
+                            .is_some_and(|route| route.delegate_permits(name))
+                    })
+                    .map(schema)
+                    .collect::<Vec<_>>();
+                if !allowed.is_empty() {
+                    body["tools"] = json!(allowed);
+                }
                 if let Some(child) = &self.child {
                     let read = &child.call;
                     if !self.route.as_ref()?.delegate_permits(&read.name) {
@@ -332,19 +351,14 @@ impl Run {
                             key: format!("child-{}-{}", self.steps, read.id),
                         });
                     };
-                    body["messages"].as_array_mut()?.resize(3, Value::Null);
-                    body["messages"][1] = json!({"role":"assistant","content":null,"tool_calls":[{"id":read.id,"type":"function","function":{"name":read.name,"arguments":read.args.to_string()}}]});
-                    body["messages"][2] =
-                        json!({"role":"tool","tool_call_id":read.id,"content":output});
-                } else if let Some(route) = &self.route {
-                    let allowed = TOOLS
-                        .into_iter()
-                        .filter(|(name, _)| route.delegate_permits(name))
-                        .map(schema)
-                        .collect::<Vec<_>>();
-                    if !allowed.is_empty() {
-                        body["tools"] = json!(allowed);
+                    let mut turn = json!({"role":"assistant","content":null,"tool_calls":[{"id":read.id,"type":"function","function":{"name":read.name,"arguments":read.args.to_string()}}]});
+                    if let Some(replay) = &child.replay {
+                        turn["replay"] = replay.clone();
                     }
+                    let messages = body["messages"].as_array_mut()?;
+                    messages.push(turn);
+                    messages.push(json!({"role":"tool","tool_call_id":read.id,"content":output}));
+                    body["tool_choice"] = json!("none");
                 }
                 Effect::Model { body }
             }
@@ -387,6 +401,7 @@ impl Run {
                 }
                 let goal = self.messages.get_mut(1).ok_or("Missing goal")?;
                 goal["content"] = json!(instruction);
+                self.forget_reasoning();
             }
             (Ready, Command::Compact) if self.pending.is_empty() => {
                 let before = self.omitted_messages;
@@ -410,7 +425,10 @@ impl Run {
                 }
                 self.finish_tool(output)?;
             }
-            (Approval, Command::Approve) | (Failed(_) | Unknown, Command::Retry) => {
+            (Approval, Command::Approve) | (Unknown, Command::Retry) => self.status = Ready,
+            (Failed(_), Command::Retry) => {
+                // The provider may have refused the replayed reasoning.
+                self.forget_reasoning();
                 self.status = Ready
             }
             (Ready | Running, Command::Lose) => {
@@ -459,9 +477,14 @@ impl Run {
                         {
                             return Err("duplicate tool call".into());
                         }
+                        let replay = replay(msg)?;
                         self.pending = parsed;
-                        self.messages
-                            .push(json!({"role":"assistant","content":null,"tool_calls":calls}));
+                        let mut turn =
+                            json!({"role":"assistant","content":null,"tool_calls":calls});
+                        if let Some(replay) = replay {
+                            turn["replay"] = replay;
+                        }
+                        self.messages.push(turn);
                         self.next();
                     } else {
                         self.status = Completed(answer(msg)?);
@@ -488,7 +511,11 @@ impl Run {
                         {
                             return Err("Delegate tool denied".into());
                         }
-                        self.child = Some(ChildRead { call, output: None });
+                        self.child = Some(ChildRead {
+                            call,
+                            output: None,
+                            replay: replay(msg)?,
+                        });
                     } else {
                         self.finish_tool(answer(msg)?)?;
                         self.child = None;
@@ -532,6 +559,16 @@ impl Run {
         Ok(())
     }
 
+    /// Reasoning is valid only after the exact messages it was written for. Drop all of it or none.
+    fn forget_reasoning(&mut self) {
+        for message in self.messages.iter_mut().filter_map(Value::as_object_mut) {
+            message.remove("replay");
+        }
+        if let Some(child) = &mut self.child {
+            child.replay = None;
+        }
+    }
+
     fn trim_history(&mut self, limit: usize) {
         // Keep the goal and complete assistant/tool groups. Never orphan a tool reply.
         if self.pending.is_empty() {
@@ -546,8 +583,11 @@ impl Run {
                     keep = index;
                 }
             }
-            self.omitted_messages += (keep - 2) as u64;
-            self.messages.drain(2..keep);
+            if keep > 2 {
+                self.omitted_messages += (keep - 2) as u64;
+                self.messages.drain(2..keep);
+                self.forget_reasoning();
+            }
         }
     }
 
@@ -560,6 +600,14 @@ impl Run {
         } else {
             Status::Ready
         };
+    }
+}
+
+/// Reasoning blocks that the provider wants back unchanged. Only `provider` looks inside.
+fn replay(msg: &Value) -> Result<Option<Value>, String> {
+    match msg.get("replay") {
+        Some(blocks) if blocks.to_string().len() > 131_072 => Err("oversized reasoning".into()),
+        blocks => Ok(blocks.cloned()),
     }
 }
 

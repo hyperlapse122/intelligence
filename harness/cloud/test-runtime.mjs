@@ -65,14 +65,12 @@ export function runtimeTests(host) {
 
   });
 
-  test("model requests follow the route and refuse redirects", async () => {
-    for (const goal of ["answer","switch","redirect"]) {
-      const path="/runs/"+goal;
-      const initial=await post(path,{goal,route:"plain",background:true},undefined,201);
-      const final=await post(path+"/step",undefined,initial.version);
-      if (goal!=="redirect") assert.equal(final.run.status.Completed,"ok");
-      else assert.equal(final.run.status.Failed,"Run effect failed");
-    }
+  test("model requests refuse redirects", async () => {
+    host.providers.script("redirect",{status:307,headers:{Location:"https://invalid.example/"}});
+    const initial=await post("/runs/redirect",{goal:"redirect",route:"plain",background:true},undefined,201);
+    const final=await post("/runs/redirect/step",undefined,initial.version);
+    assert.equal(final.run.status.Failed,"Upstream returned HTTP 307");
+    assert.equal(host.providers.of("redirect").length,1);
   });
 
   test("index repair serves registered apps only and search stays in its space", async () => {

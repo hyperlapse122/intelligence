@@ -12,7 +12,7 @@ getrandom = "0.2"
 harness-protocol.workspace = true
 intelligence-core.workspace = true
 object_store = { version = "0.12.5", default-features = false, features = ["aws"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
