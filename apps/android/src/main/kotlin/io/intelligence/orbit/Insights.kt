@@ -237,7 +237,7 @@ private val labels = mapOf("target_date" to "목표일", "email" to "이메일",
     "relationship" to "관계", "time" to "시작 시간 (HH:MM)", "goal_id" to "생활 목표", "habit_id" to "습관")
 private val cadences = mapOf("weekly" to "매주", "monthly" to "매월", "yearly" to "매년")
 
-internal fun personalRequest(kind: String, id: String, values: Map<String, String>, original: Obj? = null): Obj? {
+internal fun personalRequest(kind: String, id: String, values: Map<String, String>, original: Obj? = null, generation: Long = 0): Obj? {
     if (original != null && (original.optString("kind") != kind || original.optString("id") != id)) return null
     val data = Obj()
     for (key in fields.getValue(kind)) {
@@ -257,7 +257,7 @@ internal fun personalRequest(kind: String, id: String, values: Map<String, Strin
         original.opt("measured_at")?.let { data.put("measured_at", it) }
     }
     return if (kind == "plan") data.put("op", "plan").put("operation", id)
-        else obj("op" to "save", "expected" to (original ?: Obj.NULL), "record" to data.put("kind", kind).put("id", id))
+        else obj("op" to "save", "generation" to generation, "expected" to (original ?: Obj.NULL), "record" to data.put("kind", kind).put("id", id))
 }
 
 private fun describe(row: Obj): String {
@@ -300,14 +300,15 @@ internal fun PersonalPanel(m: OrbitModel) {
         put("import_health", "건강·운동 기록 가져오기")
     }
     var selected by rememberSaveable { mutableStateOf(modes.keys.first()) }
-    var editing by remember { mutableStateOf<Obj?>(null) }
-    val mode = editing?.getString("kind") ?: selected.takeIf { it in modes } ?: modes.keys.first()
+    var editing by remember { mutableStateOf<Pair<Obj, Long>?>(null) }
+    val mode = editing?.first?.getString("kind") ?: selected.takeIf { it in modes } ?: modes.keys.first()
     PersonalForm(m, modes, mode, editing, { editing = it }) { selected = it }
 }
 
 @Composable
 private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String,
-    original: Obj?, editRecord: (Obj?) -> Unit, select: (String) -> Unit) {
+    editing: Pair<Obj, Long>?, editRecord: (Pair<Obj, Long>?) -> Unit, select: (String) -> Unit) {
+    val original = editing?.first
     key(mode, original) {
         var message by remember { mutableStateOf("") }
         var id by remember { mutableStateOf(original?.getString("id") ?: requestID()) }
@@ -363,8 +364,8 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                     val detail = if (kind in fields) describe(row) else kind
                     Text(kinds[kind] ?: kind)
                     Text(detail)
-                    if (kind in kinds) TextButton({ editRecord(row) }, enabled = !m.busy) { Text("기록 수정") }
                     val generation = generations.optLong("$kind:${row.getString("id")}")
+                    if (kind in kinds) TextButton({ editRecord(row to generation) }, enabled = !m.busy) { Text("기록 수정") }
                     ConfirmRemoval("기록 삭제", detail, !m.busy) {
                         m.online("personal_insights", obj("op" to "delete", "kind" to kind,
                             "id" to row.getString("id"), "expected" to row, "generation" to generation), { it }) {
@@ -442,7 +443,7 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                             values[field].orEmpty(), !m.busy, 512, edit)
                     }
                 }
-                val request = personalRequest(mode, id, values, original)
+                val request = personalRequest(mode, id, values, original, editing?.second ?: 0L)
                 Button({
                     m.online("personal_insights", requireNotNull(request), { it }) { reply ->
                         message = if (mode == "plan" && !reply.optBoolean("pending"))

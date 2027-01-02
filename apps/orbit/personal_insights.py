@@ -530,10 +530,17 @@ def dispatch(app, team, body):
                 "items": rows,
                 **({"generations": generations} if generations else {}),
             }
+        if op in ("save", "delete"):
+            expected_generation = body.get("generation", 0)
+            if type(expected_generation) is not int or expected_generation < 0:
+                raise ValueError("Invalid record generation")
         if op == "save":
             current = records.get(item["kind"], {}).get(item["id"])
-            if current is None and digest([item["kind"], item["id"]]) in deleted:
+            generation = deleted.get(digest([item["kind"], item["id"]]), 0)
+            if current is None and generation:
                 raise FileExistsError("Record deleted. Choose a new ID")
+            if generation != expected_generation:
+                raise FileExistsError("Record restored. Refresh before editing")
             if "expected" in body and current != body["expected"] and current != item:
                 raise FileExistsError("Record changed")
             return _save(records, item)
@@ -542,9 +549,6 @@ def dispatch(app, team, body):
             marker = digest([kind, key])
             receipts = state.get("personal_delete_receipts", {})
             generation = deleted.get(marker, 0)
-            expected_generation = body.get("generation", 0)
-            if type(expected_generation) is not int or expected_generation < 0:
-                raise ValueError("Invalid record generation")
             if (
                 "expected" not in body
                 and current is not None

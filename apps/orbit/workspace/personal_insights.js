@@ -113,13 +113,14 @@ async function personal_insights() {
       `<form class="stack" id="recordEdit">${fields[kind].map((k) => field(k, item[k])).join("")}<button class="primary">저장</button></form>`,
     );
     const id = item.id || crypto.randomUUID();
+    const generation = generations[`${kind}:${id}`] ?? 0;
     form("#recordEdit", async (values) => {
       const record = { kind, id };
       for (const [k, v] of Object.entries(values))
         if (v.trim())
           record[k] = ["minutes", "value"].includes(k) ? Number(v) : v.trim();
       if (item.measured_at && record.date === item.date) record.measured_at = item.measured_at;
-      await request("save", { record, expected: item.id ? item : null });
+      await request("save", { record, generation, expected: item.id ? item : null });
       await refresh(kind, "기록을 저장했습니다.");
     });
   }
