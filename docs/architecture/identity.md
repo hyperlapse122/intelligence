@@ -1,7 +1,7 @@
 # Identity
 
 Part of the [target architecture](README.md). App to harness works since PR 04 and sealed runs since PR 05.
-PR 08 brings people and devices.
+People and devices work since PR 08 as the library `platform-identity`. The routes that call it come with PR 12.
 
 | | Personal deployment | Company deployment |
 | --- | --- | --- |
@@ -11,8 +11,12 @@ PR 08 brings people and devices.
 | Apps | system browser, code with PKCE, `resource` | system browser, code with PKCE, `scope` |
 
 `platform-identity` is a library, and its tables live in the database of each app. A revoked grant and the write it must
-stop are then in one commit. It uses `openidconnect` 4.1.1 and `jsonwebtoken` 12. A prototype ran both providers as local
-mocks. Real accounts were not used.
+stop are then in one commit. It uses `openidconnect` 4.1.1 and `jsonwebtoken` 12. The contract suite runs both providers
+as local mocks, on PostgreSQL and in workerd. Real accounts were not used.
+
+Tokens must be signed with RS256 by a published key of the one provider, for the audience of the hostname they came to.
+Clocks may differ by 30 seconds. Keys are kept for at most an hour. An unknown key id asks the provider again, at most
+once a minute, so a new key can take a minute to work.
 
 The personal deployment has two Access applications, because the token of an app and a browser sign-in look the same to
 our server. The web hostname accepts browser sign-in only. Managed OAuth is switched on for the API hostname only, and
@@ -28,7 +32,9 @@ configuration. The first visitor never becomes the owner.
 
 After the proof of the provider the server sets one opaque `__Host-` cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, at
 most eight hours and never longer than the proof allows. Only its digest is stored. Writes require the exact own
-`Origin`. Sign-in ends on a small same-site page, so that the strict cookie is sent on the next step.
+`Origin`. Sign-in ends on a small same-site page, so that the strict cookie is sent on the next step. In the company the
+proof is the ID token, which lives about an hour, so the browser then goes through Entra again. In the personal
+deployment Access asserts the person on every request, and the cookie must belong to the same person.
 
 ## Device
 
@@ -41,10 +47,19 @@ disappears. With personal reading switched off, existing devices keep their team
 Removing a device asks whether it was lost. A lost device ends all other web sessions of the person and locks new web
 sessions and new devices. Otherwise a thief could use the sign-in that the provider keeps in the browser of the phone and
 register again. The session that reported the loss can approve a new device. Without it, an administrator lifts the lock
-in the company, and a recovery code from the first setup does so in the personal deployment. The approval covers exactly
-one new device. Every later device also needs approval until the person switches this off from a trusted session. The rule
-does not depend on the provider. The person should still end the session at the provider, and the app links to the page
-for that.
+in the company, and a recovery code from the first setup does so in the personal deployment. An approval covers exactly
+one new device or one new web session, within 15 minutes. Every later one also needs approval until the person switches
+this off from a trusted session. The rule does not depend on the provider. The person should still end the session at the
+provider, and the app links to the page for that.
+
+- The recovery code opens one web session and ends all others. That session approves the devices. A device cannot use the
+  code, because a device approves nothing and the person would stay locked out.
+- A recovery code works once. To replace it takes the old one. The setup must offer it at the first sign-in, and again
+  after it was used.
+- While approval is needed, a web session that ends also needs a code to come back. So the person should end the session
+  at the provider and then switch approval off.
+- In the company the only administrator has nobody who could approve. The first administrator should therefore name a
+  second one.
 
 A stolen secret and token together work until the device is revoked. We accept that.
 [Decision 3](decisions.md#3-one-identity-provider-per-deployment-and-a-secret-per-device) gives the reason.
@@ -58,6 +73,18 @@ A stolen secret and token together work until the device is revoked. We accept t
 | Device offline | until it reconnects or the offline lease ends, at most 24 hours |
 | Model call in flight | cannot be stopped; its result is discarded |
 
+Every commit of a person checks the versions of the person, the credential, the membership and the policy, and the
+time of a web session, in the same transaction as the write. The person comes from the proof, never from the caller, also
+where a document has an access list. A job that refreshes a team source checks the team, the policy and the connector
+instead, so it goes on when the person who added it leaves.
+
+## Audit
+
+An edit and its audit entry are one commit. The entries of a space form a chain: each is encrypted and holds the hash of
+the one before, and an encrypted head holds the number and hash of the last. Each edit and each page checks the end of
+the chain. If it was changed, reading and editing stop. A person reads the entries of one feature at a time. The chain
+does not notice when somebody puts back an old copy of the whole database.
+
 ## App to harness
 
 Each request carries an Ed25519 token for that request: app, environment, space, allowed routes, method, path, body
@@ -69,4 +96,6 @@ credential. Each request also carries the key of its run, and the harness stores
 ## Limits
 
 Limits per address, person, device and app are counted in the database, with edge limits in front: 10 sign-in starts per
-minute, 120 API calls per minute, and model budgets separately.
+minute, 120 API calls per minute, and model budgets separately. The 10 sign-ins count for an address and again for a
+person, and include registrations. The 120 calls count for a session or device. The database stores a keyed tag of an
+address, never the address.
