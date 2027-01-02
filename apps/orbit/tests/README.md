@@ -20,8 +20,8 @@ owner, so that a rewrite cannot lose a behavior without anyone noticing.
 - `open`: no new test proves it yet.
 - `test:<name>`: the named test proves it. Separate several with a space, for example `test:a test:b`, when a row needs
   more than one platform.
-- `removed:<item>`: the behavior went on purpose, with an approved item of
-  [approved-changes.md](approved-changes.md).
+- `removed:<item>`: the behavior went on purpose. The item of [approved-changes.md](approved-changes.md) lists the id of
+  the row.
 
 The last pull request in `pr` closes the row. An owner that finishes only its part leaves the row open.
 
@@ -31,12 +31,14 @@ The last pull request in `pr` closes the row. An owner that finishes only its pa
 python3 scripts/check_ledger.py --base origin/main [--final] [REPORT ...]
 ```
 
-`--base` compares with the merge base. A row of the base cannot vanish, and a closed row cannot become open again.
+`--base` compares with the merge base. A row of the base cannot vanish, a closed row cannot become open again, and `source`, `behavior` and
+`security` stay as they are. Write a planned difference into `note`.
 `--final` also refuses open rows.
 
-Every `test:` name must have passed in one of the reports. A skipped, renamed or failed test does not count, and a
-report without a passed test is an error. Two formats are read:
+Every `test:` name must have passed in one of the reports. A renamed test does not count. Neither does a test that was
+skipped or failed in any of the reports. A report without a passed test is an error. Two formats are read:
 
 - **JUnit XML** (`*.xml`). The name is `<classname>::<name>`.
 - **`cargo test` output**, saved with `cargo test 2>&1 | tee report.txt` in a shell with `pipefail`. The name is
-  `<test binary>::<test path>`, for example `orbit_rules::merge::tests::same_line_asks`.
+  `<test binary>::<test path>`, for example `orbit_rules::merge::tests::same_line_asks`. Cargo does not print the package, so the file name of an
+  integration test that a row names must be unique in the repository. Run ignored tests with `--include-ignored`.

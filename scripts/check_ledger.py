@@ -41,7 +41,15 @@ def test_names(state: str) -> list[str]:
     return [part.removeprefix("test:") for part in re.split(r" (?=test:)", state)]
 
 
-def check_rows(rows: list[dict[str, str]], approved: set[str]) -> list[str]:
+def approved_rows(text: str) -> dict[str, set[str]]:
+    """Map each A item to the ids in the last column of its table row."""
+    return {
+        match[1]: set(re.findall(r"[A-Z]{3}-\d{3}", match[2]))
+        for match in re.finditer(r"^\| (A\d+) \|.*\|([^|]*)\|$", text, re.M)
+    }
+
+
+def check_rows(rows: list[dict[str, str]], approved: dict[str, set[str]]) -> list[str]:
     errors, seen = [], set()
     for row in rows:
         name, state = row["id"], row["state"]
@@ -60,38 +68,41 @@ def check_rows(rows: list[dict[str, str]], approved: set[str]) -> list[str]:
             if not re.fullmatch(r"0[1-9]|[12]\d|3[0-5]", owner):
                 errors.append(f"{name}: owner PR {owner!r} is not between 01 and 35")
         if state.startswith("removed:"):
-            if state.removeprefix("removed:") not in approved:
-                errors.append(f"{name}: {state} names no item of {APPROVED}")
+            if name not in approved.get(state.removeprefix("removed:"), ()):
+                errors.append(f"{name}: {APPROVED} does not list it for {state}")
         elif state != "open" and not all(test_names(state) or [""]):
             errors.append(f"{name}: unknown state {state!r}")
     return errors
 
 
 def check_base(rows: list[dict[str, str]], base: list[dict[str, str]]) -> list[str]:
-    now = {row["id"]: row["state"] for row in rows}
+    now = {row["id"]: row for row in rows}
     errors = []
     for row in base:
         name, before = row["id"], row["state"]
         if name not in now:
             errors.append(f"{name}: the row vanished, it was {before}")
-        elif now[name] == "open" and before != "open":
+            continue
+        if now[name]["state"] == "open" and before != "open":
             errors.append(f"{name}: the row is open again, it was {before}")
+        for column in ("source", "behavior", "security"):
+            if now[name][column] != row[column]:
+                errors.append(f"{name}: {column} changed, use note instead")
     return errors
 
 
-def read_report(path: Path) -> tuple[set[str], set[str]]:
-    """Return the names of passed and of failed tests."""
-    passed: set[str] = set()
-    failed: set[str] = set()
+def read_report(path: Path) -> dict[str, set[str]]:
+    """Return the names of the tests by outcome: ok, FAILED or ignored."""
+    found: dict[str, set[str]] = {"ok": set(), "FAILED": set(), "ignored": set()}
     if path.suffix == ".xml":
         for case in ElementTree.parse(path).iter("testcase"):
             name = "::".join(filter(None, (case.get("classname"), case.get("name"))))
             outcomes = {child.tag for child in case}
             if outcomes & {"failure", "error"}:
-                failed.add(name)
-            elif "skipped" not in outcomes:
-                passed.add(name)
-        return passed, failed
+                found["FAILED"].add(name)
+            else:
+                found["ignored" if "skipped" in outcomes else "ok"].add(name)
+        return found
     binary = ""
     for line in path.read_text(encoding="utf-8").splitlines():
         if match := re.match(r"\s*Running .*\(.*?([^/\\]+)-[0-9a-f]{16}\S*\)$", line):
@@ -99,48 +110,67 @@ def read_report(path: Path) -> tuple[set[str], set[str]]:
         elif match := re.match(r"\s*Doc-tests (\S+)$", line):
             binary = match[1]
         elif match := re.match(
-            r"test (.+?)(?: - should panic)? \.\.\. (ok|FAILED)$", line
+            r"test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b", line
         ):
-            (passed if match[2] == "ok" else failed).add(f"{binary}::{match[1]}")
-    return passed, failed
+            found[match[2]].add(f"{binary}::{match[1]}")
+    return found
 
 
-def check_reports(rows: list[dict[str, str]], reports: list[Path]) -> list[str]:
+def shared_binaries(files: list[str]) -> set[str]:
+    """Return the names of integration tests that exist in several packages."""
+    names = [
+        match[1]
+        for file in files
+        if (match := re.search(r"(?:^|/)tests/([^/]+?)(?:/main)?\.rs$", file))
+    ]
+    return {name for name in names if names.count(name) > 1}
+
+
+def check_reports(
+    rows: list[dict[str, str]], reports: list[Path], shared: set[str]
+) -> list[str]:
     errors = []
     passed: set[str] = set()
     failed: set[str] = set()
+    skipped: set[str] = set()
     for path in reports:
         try:
-            good, bad = read_report(path)
+            found = read_report(path)
         except (OSError, UnicodeDecodeError, ElementTree.ParseError) as error:
             errors.append(f"Cannot read report {path}: {error}")
             continue
-        if not good:
+        if not found["ok"]:
             errors.append(f"Report {path} holds no passed test")
-        passed |= good
-        failed |= bad
+        passed |= found["ok"]
+        failed |= found["FAILED"]
+        skipped |= found["ignored"]
     for row in rows:
         for name in test_names(row["state"]):
             if name in failed:
                 errors.append(f"{row['id']}: test {name} failed")
+            elif name in skipped:
+                errors.append(f"{row['id']}: test {name} was skipped")
+            elif name.split("::")[0] in shared:
+                errors.append(f"{row['id']}: several packages have the test of {name}")
             elif name not in passed:
                 errors.append(f"{row['id']}: test {name} did not pass in any report")
     return errors
 
 
-def base_ledger(root: Path, revision: str) -> str | None:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", "-C", str(root), *args],
-            check=True,
-            stdout=subprocess.PIPE,
-            encoding="utf-8",
-        ).stdout
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=True,
+        stdout=subprocess.PIPE,
+        encoding="utf-8",
+    ).stdout
 
-    base = git("merge-base", "HEAD", revision).strip()
-    if not git("ls-tree", "--name-only", base, "--", LEDGER):
+
+def base_ledger(root: Path, revision: str) -> str | None:
+    base = git(root, "merge-base", "HEAD", revision).strip()
+    if not git(root, "ls-tree", "--name-only", base, "--", LEDGER):
         return None
-    return git("show", f"{base}:{LEDGER}")
+    return git(root, "show", f"{base}:{LEDGER}")
 
 
 def main() -> int:
@@ -158,10 +188,9 @@ def main() -> int:
     args = parser.parse_args()
 
     rows, errors = parse((args.root / LEDGER).read_text(encoding="utf-8"))
-    approved = set(
-        re.findall(r"^\| ([AB]\d+) \|", (args.root / APPROVED).read_text("utf-8"), re.M)
+    errors += check_rows(
+        rows, approved_rows((args.root / APPROVED).read_text("utf-8"))
     )
-    errors += check_rows(rows, approved)
     if args.base:
         try:
             text = base_ledger(args.root, args.base)
@@ -172,7 +201,8 @@ def main() -> int:
                 print(f"The merge base with {args.base} has no ledger yet")
             else:
                 errors += check_base(rows, parse(text)[0])
-    errors += check_reports(rows, args.reports)
+    shared = shared_binaries(git(args.root, "ls-files").splitlines())
+    errors += check_reports(rows, args.reports, shared)
     still_open = [row["id"] for row in rows if row["state"] == "open"]
     if args.final and still_open:
         errors.append(f"{len(still_open)} rows are open: {' '.join(still_open)}")

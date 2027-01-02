@@ -40,8 +40,11 @@ class LedgerTests(unittest.TestCase):
         self.root = Path(folder.name)
         (self.root / LEDGER).parent.mkdir(parents=True)
         (self.root / "apps/orbit/tests/approved-changes.md").write_text(
-            "| Item | Feature |\n| --- | --- |\n| A1 | Pairing |\n| B2 | Erasure |\n"
+            "| Item | Feature | Rows |\n| --- | --- | --- |\n"
+            "| A1 | Pairing, see ABC-009 | ABC-001 ABC-002 |\n"
+            "| A2 | Other | none |\n| B2 | Erasure |\n"
         )
+        self.git("init", "-q", "-b", "main")
 
     def write(self, *rows):
         (self.root / LEDGER).write_text("\n".join((HEADER, *rows)) + "\n")
@@ -95,7 +98,11 @@ class LedgerTests(unittest.TestCase):
             (row("abc"), "'abc' is not an id"),
             (row("ABC-002", "done"), "ABC-002: unknown state 'done'"),
             (row("ABC-002", "test:"), "ABC-002: unknown state 'test:'"),
-            (row("ABC-002", "removed:A2"), "removed:A2 names no item"),
+            (row("ABC-002", "removed:A2"), "does not list it for removed:A2"),
+            (row("ABC-002", "removed:B2"), "does not list it for removed:B2"),
+            (row("ABC-009", "removed:A1"), "does not list it for removed:A1"),
+            (row("ABC-002").replace("t.py::t", ""), "source and behavior are required"),
+            (row("ABC-002").replace("It works.", ""), "source and behavior"),
             (row("ABC-002", pr="36"), "owner PR '36' is not between 01 and 35"),
             (row("ABC-002", pr="17,00"), "owner PR '00' is not between 01 and 35"),
             (row("ABC-002", pr=""), "owner PR '' is not between 01 and 35"),
@@ -108,12 +115,11 @@ class LedgerTests(unittest.TestCase):
                 self.assert_fails(message)
 
     def test_rows_of_the_merge_base_cannot_vanish_or_reopen(self):
-        self.git("init", "-q", "-b", "main")
         closed = row("ABC-002", "removed:A1")
         self.commit(row("ABC-001"), closed)
         self.git("switch", "-qc", "work")
 
-        self.commit(row("ABC-001", "removed:B2"), closed, row("ABC-003"))
+        self.commit(row("ABC-001", "removed:A1"), closed, row("ABC-003"))
         self.assert_passes("--base", "main")
         self.write(row("ABC-001"), row("ABC-002"))
         self.assert_fails(
@@ -124,6 +130,15 @@ class LedgerTests(unittest.TestCase):
         self.write(closed)
         self.assert_fails("ABC-001: the row vanished", "--base", "main")
 
+        for column, old, new in (
+            ("source", "t.py::t", "t.py::u"),
+            ("behavior", "It works.", "Anything."),
+            ("security", "none", "auth"),
+        ):
+            with self.subTest(changed=column):
+                self.write(row("ABC-001").replace(old, new), closed)
+                self.assert_fails(f"ABC-001: {column} changed", "--base", "main")
+
         # A row that main closed later is not reopened by this branch.
         self.write(row("ABC-001"), closed)
         self.git("commit", "-qam", "reopen own row")
@@ -132,6 +147,30 @@ class LedgerTests(unittest.TestCase):
         self.git("switch", "-q", "work")
         self.assert_passes("--base", "main")
         self.assert_fails("Cannot read the merge base with gone", "--base", "gone")
+
+    def test_header_must_hold_the_columns(self):
+        (self.root / LEDGER).write_text("id\tstate\nABC-001\topen\n")
+        self.assert_fails("The first line must hold the columns")
+
+    def test_first_ledger_has_no_base(self):
+        self.git("commit", "-qm", "empty", "--allow-empty")
+        self.write(row("ABC-001"))
+        self.assert_passes("--base", "main")
+
+    def test_same_test_name_in_another_package_closes_nothing(self):
+        run = "     Running tests/contract.rs (target/debug/deps/contract-0123456789abcdef)\n"
+        name = "test:contract::guard"
+        good = self.report("good.txt", run + "test guard ... ok\n")
+        skipped = self.report("skipped.txt", run + "test guard ... ignored\n")
+        self.write(row("ABC-001", name))
+        self.assert_passes(good)
+        self.assert_fails("was skipped", good, skipped)
+        for package in ("a", "b"):
+            path = self.root / package / "tests/contract.rs"
+            path.parent.mkdir(parents=True)
+            path.touch()
+        self.git("add", "-A")
+        self.assert_fails("several packages have the test", good)
 
     def test_named_tests_must_have_passed(self):
         cargo = self.report("cargo.txt", CARGO)
@@ -147,10 +186,10 @@ class LedgerTests(unittest.TestCase):
                 self.write(row("ABC-001", f"test:{name}"))
                 self.assert_passes(cargo, junit)
         for name, message in (
-            ("orbit_rules::merge::later", "did not pass in any report"),
+            ("orbit_rules::merge::later", "was skipped"),
             ("orbit_rules::merge::renamed", "did not pass in any report"),
             ("merge::same_line_asks", "did not pass in any report"),
-            ("app.DraftTest::off", "did not pass in any report"),
+            ("app.DraftTest::off", "was skipped"),
             ("orbit_rules::merge::broken", "failed"),
             ("app.DraftTest::bad", "failed"),
             ("orbit_rules::merge::empty test:gone", "test gone did not pass"),

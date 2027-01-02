@@ -14,6 +14,8 @@ FILES = {
     "scripts/run.sh": "",
     "scripts/test_one.py": "",
     "web/index.js": "",
+    "web/nested/only.ts": "",
+    "actions/setup/action.yml": "",
     "apps/android/shared/src/a.kt": "",
     "apps/apple/Shared/a.swift": "",
     "docs/one guide.md": "",
@@ -31,6 +33,8 @@ FILES = {
         "      - run: bash scripts/run.sh\n"
         '      - run: |\n          for file in web/*.js; do node "$file"; done\n'
         '          "$RUNNER_TEMP/bin/tool" && python3 -m unittest discover -s scripts -p test_one.py\n'
+        "      - uses: ./actions/setup\n"
+        "      - working-directory: docs\n        run: make\n"
         "      - working-directory: apps/apple\n        run: bash ./verify.sh\n"
     ),
     "apps/apple/project.yml": (
@@ -41,7 +45,7 @@ FILES = {
     "apps/android/build.gradle.kts": 'val x = file("src/main")\nval y = file(name)\n',
     "apps/cloud/package.json": (
         '{"scripts": {"build": "cd ../../crates/app && build --out-dir ../../out",'
-        ' "start": "node ../../web/index.js"}}'
+        ' "start": "cd ../../web && node ./index.js"}}'
     ),
     "README.md": (
         "[a](docs/one%20guide.md#part) [b](https://example.org/x) [c](#here) [d]\n"
@@ -86,6 +90,8 @@ class LayoutTests(unittest.TestCase):
             ("deploy/compose.yaml", "deploy/Dockerfile", "deploy/Other"),
             (".github/workflows/ci.yml", "scripts/run.sh", "scripts/gone.sh"),
             (".github/workflows/ci.yml", "web/*.js", "web/*.ts"),
+            (".github/workflows/ci.yml", "./actions/setup", "./actions/old"),
+            (".github/workflows/ci.yml", "directory: docs", "directory: doc"),
             (".github/workflows/ci.yml", "-s scripts", "-s script"),
             (".github/workflows/ci.yml", "test_one.py", "test_two.py"),
             (
@@ -111,6 +117,23 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertRegex(result.stderr, rf"(?m)^{name}: .* does not exist$")
                 self.write(name, FILES[name])
+
+    def test_other_spellings_are_read(self):
+        name = "deploy/compose.yaml"
+        for build, missing in (
+            ("build:\n      dockerfile: Gone\n      context: ..\n", "Gone"),
+            ("build: ../web\n", "Dockerfile"),
+            ("build:\n      context: ../crates\n", "Dockerfile"),
+        ):
+            with self.subTest(build=build):
+                self.write(name, f"services:\n  app:\n    {build}    init: true\n")
+                self.assertIn(f"{name}: {missing} does not exist", self.check().stderr)
+        self.write(name, FILES[name])
+        name = "deploy/Dockerfile"
+        self.write(name, 'COPY --link ["Cargo.toml", "crates", "./"]\n')
+        self.assertEqual(self.check().stderr, "")
+        self.write(name, 'ADD ["Cargo.toml", "gone", "./"]\n')
+        self.assertIn(f"{name}: gone does not exist", self.check().stderr)
 
     def test_untracked_file_does_not_count(self):
         self.write(".gitignore", "web/\n")

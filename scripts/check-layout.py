@@ -8,7 +8,6 @@ import json
 import re
 import subprocess
 import sys
-from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from posixpath import normpath
 from urllib.parse import unquote
@@ -112,9 +111,27 @@ def gradle_paths(text: str):
 
 def dockerfile_paths(text: str):
     for line in text.replace("\\\n", " ").splitlines():
-        words = line.split()
-        if words[:1] in (["COPY"], ["ADD"]) and "--from=" not in line:
-            yield from (word for word in words[1:-1] if not word.startswith("--"))
+        match = re.match(r"\s*(?:COPY|ADD)\s+((?:--\S+\s+)*)(.+)", line)
+        if match and "--from=" not in match[1]:
+            words = match[2]
+            yield from (json.loads(words) if words[0] == "[" else words.split())[:-1]
+
+
+def compose_paths(text: str):
+    """Yield (context, Dockerfile) for each build mapping."""
+    for _, short, block in re.findall(
+        r"(?m)^( *)build: *(\S*)\n((?:\1 +.*\n?)*)", text
+    ):
+        keys = dict(re.findall(r"(?m)^ *(context|dockerfile): *(\S+)", block))
+        yield keys.get("context", short or "."), keys.get("dockerfile", "Dockerfile")
+
+
+def glob_matches(pattern: str, names: set[str]) -> bool:
+    """Match like a shell: only ** crosses a directory."""
+    parts = re.split(r"(\*\*/|\*\*|\*)", pattern)
+    special = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
+    regex = re.compile("".join(special.get(part, re.escape(part)) for part in parts))
+    return any(regex.fullmatch(name) for name in names)
 
 
 def markdown_paths(text: str):
@@ -139,9 +156,7 @@ def paths_in(name: str, text: str):
         return [(".", line[1:]) for line in text.split() if line.startswith("!")]
     if re.fullmatch(r"(?:docker-)?compose\.ya?ml", file.name):
         found = []
-        for context, dockerfile in re.findall(
-            r"context: *(\S+)\n *dockerfile: *(\S+)", text
-        ):
+        for context, dockerfile in compose_paths(text):
             found += [(here, context), (normpath(f"{here}/{context}"), dockerfile)]
         return found
     if file.match(".github/workflows/*"):
@@ -198,7 +213,7 @@ def main() -> None:
         for directory, path in paths_in(name, (root / name).read_text("utf-8")):
             target = normpath(f"{directory}/{path}")
             if target not in known and not (
-                "*" in target and any(fnmatchcase(item, target) for item in files)
+                "*" in target and glob_matches(target, known)
             ):
                 errors.append(f"{name}: {path} does not exist")
     if errors:

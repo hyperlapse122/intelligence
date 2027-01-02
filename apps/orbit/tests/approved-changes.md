@@ -1,22 +1,22 @@
 # Approved removals and changes
 
 The owner approved these items on 2027-01-02 as part of the [target architecture](../../../docs/architecture/README.md).
-A row of [behaviors.tsv](behaviors.tsv) with the state `removed:A1` refers to item A1 here. Notes in that file refer to
-the B items.
+A row of [behaviors.tsv](behaviors.tsv) can have the state `removed:A1` only when item A1 here lists its id. A new id in
+that list needs the approval of the owner. Notes in that file refer to the B items, which remove nothing.
 
 ## A. Features that go
 
-| Item | Feature | What remains |
-| --- | --- | --- |
-| A1 | Device pairing codes and the one-time start link | Sign-in in the app. The device list, revocation per device, the limit of 20 devices and the 300-second limit stay. After a device is reported lost, other web sessions end and new sign-ins are locked. One approval, a company administrator or the personal recovery code lets in one new device. Apps ask for a new sign-in when the grant of the identity provider ends, which is a deployment setting. Until then they do not sync in the background. Before, a paired device never expired. |
-| A2 | Google as a way to sign in to Orbit | Google Drive, Gmail and Calendar as sources |
-| A3 | IMAP IDLE for iCloud Mail | Polling every 5 minutes on both deployments |
-| A4 | The word2vec file (`embedding_file`) | Text ranking and hashed vectors |
-| A5 | Single-machine install with systemd, configuration files, `install.sh`, `smoke.py` | The two deployments, settings in the database and deployment secrets, the contract tests, a readiness check. `POST /refresh` with a shared secret becomes a signed-in command. |
-| A6 | The embedded agent host in `crates/intelligence` and `examples/rust-consumer` | The harness and the probe app |
-| A7 | Functions no client could reach (`propose_export`, `propose_write`, `history`, `goals.status`, whole-person import) | NDJSON export |
-| A8 | Input forms, fields and data stored by older versions | Nothing. Compatibility was ruled out. |
-| A9 | The typed form `/ 일정 추가: home <start> <end> <title>` (add event) | The planner understands the same request in normal Korean, and there is an event form. |
+| Item | Feature | What remains | Rows that go |
+| --- | --- | --- | --- |
+| A1 | Device pairing codes and the one-time start link | Sign-in in the app. The device list, revocation per device, the limit of 20 devices and the 300-second limit stay. After a device is reported lost, other web sessions end and new sign-ins are locked. One approval, a company administrator or the personal recovery code lets in one new device. Apps ask for a new sign-in when the grant of the identity provider ends, which is a deployment setting. Until then they do not sync in the background. Before, a paired device never expired. | NAT-002 |
+| A2 | Google as a way to sign in to Orbit | Google Drive, Gmail and Calendar as sources | none |
+| A3 | IMAP IDLE for iCloud Mail | Polling every 5 minutes on both deployments | none |
+| A4 | The word2vec file (`embedding_file`) | Text ranking and hashed vectors | CRT-034 CRT-035 |
+| A5 | Single-machine install with systemd, configuration files, `install.sh`, `smoke.py` | The two deployments, settings in the database and deployment secrets, the contract tests, a readiness check. `POST /refresh` with a shared secret becomes a signed-in command. | WPO-006 RDY-004 RDY-005 |
+| A6 | The embedded agent host in `crates/intelligence` and `examples/rust-consumer` | The harness and the probe app | CRT-006 CRT-014 CRT-021 CRT-022 CRT-023 CRT-024 CRT-025 CRT-026 CRT-027 CRT-028 CRT-029 CRT-040 CRT-041 CRT-042 CRT-043 CRT-044 |
+| A7 | Functions no client could reach (`propose_export`, `propose_write`, `history`, `goals.status`, whole-person import) | NDJSON export | LIF-041 LIF-042 LIF-047 LIF-048 |
+| A8 | Input forms, fields and data stored by older versions | Nothing. Compatibility was ruled out. | NAT-024 NAT-029 LIF-030 LIF-031 LIF-074 LIF-091 PIN-016 PIN-020 PIN-021 PIN-022 AND-044 CRT-039 |
+| A9 | The typed form `/ 일정 추가: home <start> <end> <title>` (add event) | The planner understands the same request in normal Korean, and there is an event form. | NAT-028 LIF-093 LIF-094 |
 
 ## B. Behavior that changes
 
