@@ -23,8 +23,9 @@ async fn start(endpoint: &str, signer: Signer, space: &str) -> anyhow::Result<se
 }
 ```
 
-Create the `Signer` from the [registered key](../harness/protocol/README.md) of the app.
-It signs each request. Keep the same run ID and goal on retry. Read the current version before any
+Create the `Signer` from the [registered key](../harness/protocol/README.md) of the app
+and its [`seal` secret](../harness/protocol/README.md#run-key). It signs each request and
+adds the key of the run. Keep the same run ID and goal on retry. Read the current version before any
 transition. Stop on a conflict and re-read before asking for a new decision.
 For metered work use the local job or conversation worker. Calling
 `Runner::step` directly leaves budget enforcement to the host.
@@ -117,7 +118,7 @@ Use `spaceClient(...).steer(id, version, instruction)` or POST UTF-8 text to
 the native run's `/steer` action with the current quoted If-Match version.
 The new instruction replaces the user goal in the next model request. Prior
 tool results remain in context. Only a Ready run without pending tools can
-change its goal. Reload after a lease conflict or version mismatch. This
+change its goal. Reload after a conflict or version mismatch. This
 operation cannot interrupt a provider call already in flight.
 
 For a route with `"tools":[]`, call `await client.stream(id, version)` on a
@@ -149,7 +150,7 @@ position. Changing the content under an existing ID returns a conflict.
 
 ```ts
 const position = await client.enqueue(runId, "follow_01", "Include the tax breakdown.");
-await client.drive(runId);
+// Then step the run, or call drive for a background run.
 ```
 
 On the native host, POST JSON to the run's `/enqueue` action with
@@ -165,9 +166,10 @@ Start another run when that lifetime limit or the model budget is reached.
 A model call already in progress keeps its original input. One message
 enters the next eligible primary model step, after pending tools and reviews.
 A completed answer remains in history when a follow-up reopens the run.
-Failed runs require retry. Cancellation and exhaustion stop delivery.
+Failed runs and runs with an unknown result require retry. Cancellation and exhaustion stop delivery.
 
 The log lives in the fresh D1 and PostgreSQL schemas. Its position advances
 in the same checkpoint as the run state. This protects against duplicate
-conversation entries after restart. A crash before checkpointing can still
-repeat an upstream model call.
+conversation entries after restart. A crash during a model call leaves the
+run [`Unknown`](../harness/protocol/README.md#lost-model-calls), and only an explicit
+retry repeats the call.

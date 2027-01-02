@@ -1,10 +1,14 @@
 # Native run service
 
 The Rust service stores run state, artifacts, and the memory of each space in PostgreSQL
-with pgvector. Several replicas can share a database. Each step takes a row
-lock before calling a provider or tool. PostgreSQL commits tool writes and the
-run update together. If a process dies during a provider call, the next
-attempt can repeat the call and incur another provider charge.
+with pgvector. Several replicas can share a database. Runs are
+[sealed with a key of the app](../protocol/README.md#run-key). Each step claims
+the run with one short write before calling a provider or tool and holds no
+database connection during the call. PostgreSQL commits tool writes and the
+run update together. If a process dies during a provider call, the run becomes
+[`Unknown`](../protocol/README.md#lost-model-calls) and only an explicit retry
+repeats the call. Every replica removes expired runs at its start and every five
+minutes.
 
 ## Configuration
 
@@ -64,24 +68,25 @@ to the cluster.
 ## HTTP API
 
 Sign every run request with an [app token](../protocol/README.md#token). It
-names the space. Run IDs allow up to 64 ASCII letters, digits, hyphens and
+names the space. Add the [run key](../protocol/README.md#run-key). Run IDs allow up to 64 ASCII letters, digits, hyphens and
 underscores.
 
 | Request | Effect |
 | --- | --- |
 | `POST /runs/{id}` with `{"goal":"..."}` | Create a run, version 0. |
+| `DELETE /runs/{id}` | [Delete the run](../protocol/README.md#end-of-a-run) and its queued messages. |
 | `GET /runs/{id}` | Read current state. |
 | `POST /runs/{id}/step` | Execute one pending effect. |
 | `POST /runs/{id}/approve` | Resume a run waiting for approval. |
 | `POST /runs/{id}/compact` | Keep the goal and latest complete tool group when Ready and idle. |
-| `POST /runs/{id}/retry` | Resume a failed run. |
+| `POST /runs/{id}/retry` | Resume a failed run, or repeat a step with an unknown result. |
 | `POST /runs/{id}/cancel` | Cancel a run. |
 | `GET /healthz` | Check process liveness. |
 | `GET /readyz` | Check database connectivity. |
 
 Run responses include a `version` integer, a `run` object, and the version in
-the `ETag` header. Send that ETag as `If-Match` to advance, approve, retry, or
-cancel. A missing version yields 428. A stale version yields 412. A busy run,
+the `ETag` header. Send that ETag as `If-Match` to advance, approve, retry,
+cancel or delete. A step raises the version twice, when it starts and when it ends. A missing version yields 428. A stale version yields 412. A busy run,
 duplicate create, or unavailable transition yields 409.
 
 Memory and artifacts share keys across runs within their space. A put replaces
@@ -115,6 +120,7 @@ the `agent_jobs` schema on first use. [SeaORM](../crates/intelligence-database/R
 | JOB_KEY_ID | Id of the registered key |
 | JOB_ENDPOINT | Stable HTTPS API origin without a path, trusted by the container. The sample HTTP ClusterIP needs a TLS front end. |
 | JOB_KEY | [Secret of the app](../protocol/README.md#let-an-app-in). The worker signs every request with it. |
+| JOB_SEAL | [Secret for the run keys](../protocol/README.md#run-key), the same for every worker on this database |
 | JOB_DAILY_MICROS | Shared daily allowance in positive integer micro-units |
 | JOB_CALL_MICROS | Per-call reservation in the same units. The default worker conservatively retains this charge when rates are absent. |
 | JOB_MODEL_RATES | Optional JSON map from model to prompt and completion rates, for example `{"model":[10,20]}` |
@@ -156,5 +162,7 @@ Use Unix seconds. Placement uses database time and selects one due head per
 session per scan. Each worker takes a session lock before driving a turn.
 Use `queue.history("planning")` for placed turns and
 `queue.withdraw("planning", "review-42")` to withdraw an unstarted input.
-A worker waits for the normal approval or receipt when required. Existing
+A worker waits for the normal approval or receipt when required, and for a
+retry or cancel when the result of a model call is unknown. A turn whose run
+expires ends as `expired`, and the next turn can start. Existing
 SQLite timers are not migrated automatically.

@@ -1,7 +1,8 @@
 # Cloudflare Worker
 
 This deployment runs the Rust agent loop on Workers. D1 stores each run and its
-version under the space of the signed request. R2 stores artifacts under that tenant's
+version under the space of the signed request, [sealed with a key of the
+app](../protocol/README.md#run-key) unless it is a background run. R2 stores artifacts under that tenant's
 prefix. D1 stores exact memory values, and OpenAI embeddings via AI Gateway and Vectorize provide
 similarity search with the tenant as the namespace. The `search` and
 `memory_search` tools query that namespace. Browser Run returns markdown from
@@ -55,28 +56,34 @@ uploading it, run `pnpm exec cf deploy --prebuilt --dry-run` from this directory
 | `GET /health` | Check that the Worker is serving requests. |
 | `POST /runs/{id}` | Create a run with the JSON body `{"goal":"..."}`. |
 | `GET /runs/{id}` | Read the saved run. |
+| `DELETE /runs/{id}` | [Delete the run](../protocol/README.md#end-of-a-run) and its queued messages. |
 | `POST /runs/{id}/step` | Execute its pending model request or tool call. |
 | `POST /runs/{id}/approve` | Approve the pending tool call. |
 | `POST /runs/{id}/compact` | Keep the goal and latest complete tool group when Ready and idle. |
-| `POST /runs/{id}/retry` | Retry a failed run. |
+| `POST /runs/{id}/retry` | Retry a failed run, or repeat a step with an unknown result. |
 | `POST /runs/{id}/cancel` | Cancel a run. |
 
-Sign every run request with an [app token](../protocol/README.md#token). IDs may contain
+Sign every run request with an [app token](../protocol/README.md#token) and add the
+[run key](../protocol/README.md#run-key). IDs may contain
 letters, digits, underscores and hyphens, with a maximum of 64 bytes. Successful run
 responses contain `version` and `run`. For actions on an existing run, pass its version as a quoted
 `If-Match` value, such as `If-Match: "0"`. A version mismatch returns 412.
 Concurrent changes and actions that cannot proceed in the current state return
 409. Read the saved run before retrying either response.
 
-A step claims the current version before making an external call. An
-interrupted claim expires after ten minutes. A later worker can reclaim it, so
-external calls can repeat after an interruption. D1 memory writes and R2
-artifact writes replace the same tenant-scoped key on retry.
+A step claims the run before making an external call, which raises the version
+once, and saves the result with another version. An interrupted step becomes
+[`Unknown`](../protocol/README.md#lost-model-calls) after five minutes and only an
+explicit retry repeats it. When the caller disconnects, Cloudflare gives the step up
+to 30 more seconds to save its answer. A slower model call is cut off and becomes
+`Unknown`, so keep the connection open until the step answers. D1 memory writes and R2 artifact writes happen before
+the result is saved. They replace the same tenant-scoped key on retry.
 
 ## Background execution
 
-After creating a run, send a signed `POST /runs/{id}/drive` without
-a body. A 202 response means the SQLite-backed RunDriver Agent scheduled a
+Create the run with `"background": true` and without a run key, because the harness
+must read it on its own. Then send a signed `POST /runs/{id}/drive` without
+a body. A sealed run answers 409. A 202 response means the SQLite-backed RunDriver Agent scheduled a
 wake. Each wake reads D1 and attempts one versioned step. It stops when the
 run leaves Ready. Call drive again after approval, a receipt, or a manual retry.
 The Agent stores the run ID and the app, key and routes of the drive request. Each
@@ -93,7 +100,11 @@ Send a signed request with the `default` route to
 Use GET on the same path for the run ID, state and final answer. DELETE
 withdraws a scheduled or stopped input. Changed terms under an existing ID return 409.
 The default route handles these turns. Use the existing run controls to
-resolve approval waits and external receipts.
+resolve approval waits, unknown results and external receipts. The runs of timers
+are background runs, and the turns keep their input and answer as context for
+later turns. Deleting the run of a turn clears that turn. Later turns that already
+quoted it keep the quote until their own runs are deleted. A turn whose run
+expires ends as `expired`, and the next turn can start.
 
 A session Agent stores inputs, pinned goals and results in SQLite. It arms
 the earliest deadline, polls active runs at roughly ten-second intervals
@@ -104,14 +115,16 @@ signed with a removed key gets the state `stopped`, and the later timers of the
 session run. The same PUT with a registered key continues it. Avoid registering
 the same work in both operator and Agent queues.
 
-Run `pnpm run test:spaces` after building the Worker locally. The fixture pre-cancels the run before scheduling.
+Run `pnpm run test:spaces` after building the Worker locally. The suite answers the model calls itself and kills the local
+runtime to check what survives.
 
 ## Trusted Service Binding client
 
-Use `spaceClient(binding, sign)` in the calling Worker. `sign` gets each request
-and returns its [app token](../protocol/README.md#token). The client exposes
-`start`, `read`, `drive`, `cancel`, `approve`, `reject`, `retry`, `compact` and
-`receipt`. Bind each client to a verified user. Restrict review methods to
+Use `spaceClient(binding, sign, seal)` in the calling Worker. `sign` gets each request
+and returns its [app token](../protocol/README.md#token). `seal` gets a run ID and
+returns its [run key](../protocol/README.md#run-key), or undefined for a background run.
+The client exposes `start`, `read`, `drive`, `cancel`, `approve`, `reject`, `retry`,
+`compact`, `receipt` and `delete`. Bind each client to a verified user. Restrict review methods to
 authorized reviewers. Send the version of the reviewed snapshot for every
 manual change. Pass receipt text as the third argument, limited to 16 KiB
 of UTF-8. Read again after a conflict and review the new pending action.
@@ -128,11 +141,13 @@ replace a ready run's goal between steps. See [live responses](../../docs/runs.m
 Apply every migration before you deploy. Do not point this build at a
 database created before the SeaORM baseline.
 
-## Scheduled index recovery
+## Scheduled work
+
+A schedule every five minutes removes expired runs.
 
 Set `INDEX_REPAIR_CRON` in the build environment to a Cloudflare cron expression
-such as `*/5 * * * *` to register the scheduled handler on the next deployment.
-Omit it to leave periodic processing disabled. No public repair route is
+such as `*/5 * * * *` to repair the index as well from the next deployment on.
+Omit it to leave the repair disabled. No public repair route is
 exposed. Each tick attempts one pending memory in each of up to 100 spaces of
 apps with a registered key, four at a time. The handler uses the existing BYOK embedding
 connection. Failed writes remain pending for later ticks. Size the schedule
