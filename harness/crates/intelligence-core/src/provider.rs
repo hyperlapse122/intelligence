@@ -12,8 +12,8 @@ pub enum Provider {
     OpenRouter,
 }
 
-/// Who may see a prompt that OpenRouter forwards: no endpoint that stores it or trains on it.
-/// OpenRouter allows both unless a request says otherwise, so every request body carries this.
+/// OpenRouter may forward a prompt only to endpoints that do not collect user data. It allows
+/// the others unless a request says otherwise, so every request body carries this.
 fn openrouter_policy() -> Value {
     json!({"data_collection":"deny"})
 }

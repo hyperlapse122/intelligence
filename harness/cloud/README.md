@@ -31,16 +31,21 @@ Vectorize and Browser Run against designated resources.
 ## Configure an environment
 
 Create a D1 database named `intelligence-state`, an R2 bucket named
-`intelligence-artifacts`, and a Vectorize index named `intelligence-search-openai-v1`.
-Use 768 dimensions with cosine similarity for `text-embedding-3-small`.
+`intelligence-artifacts`, and a Vectorize index named `intelligence-search-openai-v1`
+with 768 dimensions and cosine similarity.
 Re-embed prior D1 entries before switching search traffic. Keep vectors from
 different models in separate indexes even when dimensions match. Export
 `INTELLIGENCE_D1_ID` and run `pnpm run db:generate` from this directory. Apply the generated files to a fresh D1 database with
 `pnpm exec cf d1 migrations apply "$INTELLIGENCE_D1_ID"`.
 
-Set `CLOUDFLARE_ACCOUNT_ID`, `AI_GATEWAY_ID` and `OPENAI_MODEL` for the Worker
-build. Set `INTELLIGENCE_ENVIRONMENT` to the name of the deployment. Set `AI_GATEWAY_ID=intelligence` and keep authentication and BYOK-only mode enabled. Configure the OpenAI provider
-key under its default key alias. Set the Worker secret `AI_GATEWAY_TOKEN` and
+Set `CLOUDFLARE_ACCOUNT_ID`, `AI_GATEWAY_ID` and
+[`MODEL_ROUTES`](../../docs/runs.md#model-selection-and-checkpoint-compatibility) for the Worker
+build. Set `INTELLIGENCE_ENVIRONMENT` to the name of the deployment. Set `AI_GATEWAY_ID=intelligence` and keep authentication and BYOK-only mode enabled. Store the
+Anthropic and OpenRouter keys that your routes need in the gateway, each under its default key
+alias. Leave request retries off in the gateway, because a repeated call can be paid twice.
+To search memory by meaning, set `INTELLIGENCE_EMBEDDING_MODEL` to an OpenRouter embedding model
+that can return 768 dimensions, such as `openai/text-embedding-3-small`. Without it the Worker
+searches memory by words and does not use Vectorize. Set the Worker secret `AI_GATEWAY_TOKEN` and
 [register each app](../protocol/README.md#let-an-app-in). Set `BROWSER_ORIGINS` to a comma-separated list of HTTPS
 origins you authorize. An empty value disables browsing. Browser Run uses the
 Worker binding and applies a same-origin request filter. Memory changes can take

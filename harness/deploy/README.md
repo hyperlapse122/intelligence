@@ -16,15 +16,19 @@ minutes.
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection URL. Install pgvector on the server and enable the `vector` extension in the database. The service creates its tables at startup. |
 | `INTELLIGENCE_ENVIRONMENT` | Name of this deployment, such as `production`. Tokens for another name are refused. |
-| `OPENAI_BASE_URL` | Use `https://gateway.ai.cloudflare.com/v1/<account-id>/intelligence/openai` for BYOK, or a private OpenAI-compatible endpoint for on-premises operation. |
-| `OPENAI_MODEL` | Chat completion model. |
-| `OPENAI_EMBEDDING_MODEL` | Embedding model. Semantic search uses rows written with this model and the matching embedding dimension. |
-| `AI_GATEWAY_TOKEN` | Required for the authenticated intelligence gateway. Keep BYOK-only mode enabled. |
-| `OPENAI_API_KEY` | Optional private provider bearer token. Ignored in gateway mode. |
+| `MODEL_ROUTES` | [Model routes](../../docs/runs.md#model-selection-and-checkpoint-compatibility) as JSON. Each target names its provider. |
+| `ANTHROPIC_API_KEY` | Required when a route names `anthropic`. |
+| `OPENROUTER_API_KEY` | Required when a route names `openrouter` or an embedding model is set. |
+| `INTELLIGENCE_EMBEDDING_MODEL` | Optional OpenRouter embedding model. Memory search then ranks by meaning the entries written with this model. Other entries, or all of them without a model, are searched by words. |
+| `ANTHROPIC_BASE_URL`, `OPENROUTER_BASE_URL` | Optional HTTPS address in front of a provider. The defaults are `https://api.anthropic.com` and `https://openrouter.ai/api/v1`. |
 | `INTELLIGENCE_SEARCH_URL` | Optional trusted JSON search endpoint. The service sends a GET with the query in the `q` parameter. |
 | `INTELLIGENCE_BROWSE_HOSTS` | Optional comma-separated hostnames. Browsing permits exact HTTPS hosts on port 443 that resolve to public addresses. |
 | `INTELLIGENCE_S3_BUCKET` | Optional pre-existing S3-compatible bucket for artifact contents. PostgreSQL stores the contents by default. |
 | `INTELLIGENCE_BIND` | Listen address. The binary defaults to `127.0.0.1:8080`. The image defaults to `0.0.0.0:8080`. |
+
+The service calls the providers itself and trusts the certificate authorities of
+the system, or those in `SSL_CERT_FILE`. It refuses to start with a model address
+that is not HTTPS or that contains credentials. A model call ends after two minutes.
 
 Use `docker compose -f harness/deploy/compose.yaml up --build` from the repository
 root with the environment and provider variables set. Then

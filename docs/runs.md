@@ -94,16 +94,24 @@ model configurations and the permitted tools in the run.
   "alias": "review",
   "tenants": ["notes_alice"],
   "tools": ["memory_get", "delegate"],
-  "primary": {"model": "configured-primary", "max_tokens": 1024, "reasoning_effort": "medium"},
-  "delegate": {"model": "configured-helper", "max_tokens": 256, "reasoning_effort": "low"}
+  "primary": {"provider": "anthropic", "model": "configured-primary", "max_tokens": 1024, "reasoning_effort": "medium"},
+  "delegate": {"provider": "openrouter", "model": "configured-helper", "max_tokens": 256, "reasoning_effort": "low"}
 }]
 ```
 
-Replace the example names with models supported by your BYOK connection.
-Set `reasoning_effort` to `low`, `medium` or `high` only when both the model
-and its optional fallback support that setting and `max_completion_tokens`.
-Omitting effort keeps the original `max_tokens` parameter. Only HTTP 429
-and 503 trigger a configured fallback. Delegates have no tools by default.
+Each target names its `provider`, `anthropic` or `openrouter`, and a model ID of that
+provider. Set `reasoning_effort` to `low`, `medium` or `high` only when both the
+model and its optional fallback support it. Reasoning counts toward `max_tokens`.
+
+`fallback` is another model of the same provider. Only HTTP 429, 503 and 529 trigger
+it, because the first model did not run then. HTTP 408, 504, 524 and a lost reply
+make the run [`Unknown`](../harness/protocol/README.md#lost-model-calls) instead, because
+the model may have answered and charged for it. Delegates have no tools by default.
+
+The native service calls the provider directly with its own key. The Worker calls it
+through the intelligence AI Gateway, which adds the stored key. Every OpenRouter
+request sets `data_collection` to `deny`, so OpenRouter picks only endpoints that
+do not collect user data. No setting turns this off.
 
 Omitting `tools` keeps the original tool catalog. Set `tools` to an empty array
 for a text-only route. Unknown and duplicate names invalidate the catalog.
@@ -132,18 +140,17 @@ Each line contains a provisional `delta` string or a final numeric `status`
 for the step. Always read the saved run to determine whether it completed.
 A successfully persisted Failed state can also return 200. Do not publish
 partial text as a completed answer. A stream requires a stop event and the
-provider's DONE marker. It cannot switch models after emitting text.
+end marker of the provider. It cannot switch models after emitting text.
 
-On the intelligence AI Gateway, use `openai/<model>` or `anthropic/<model>`
-to select the compatibility endpoint. Both primary and fallback use the
-same authenticated BYOK gateway. Unprefixed models keep the OpenAI endpoint.
-The native local provider receives model names unchanged.
+The reasoning of a tool loop goes back to the provider unchanged and is saved
+with the run. A change of earlier messages, such as a new instruction or a
+compaction, drops all of it, because it is only valid after the original messages.
 
 To grant a delegate one read per delegation, set `"delegate_tools":["memory_get"]`
 alongside `"tools":["delegate","memory_get"]`. The only other supported read
 is `artifact_get`. Every child grant must also be available to the parent.
 The delegate receives the task and the single read result. The next delegate
-request has no tools. Both requests use the delegate model and count toward
+request repeats the tool list but forbids another call. Both requests use the delegate model and count toward
 the parent's budget. Changing either grant blocks checkpoint resumption.
 
 ## Queue a follow-up during inference
