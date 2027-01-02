@@ -79,6 +79,28 @@ class TeamInsightsTests(unittest.TestCase):
             rows = team_insights._view([doc], "risks", "atlas", {"ada"})
             self.assertEqual([r["kind"] for r in rows], ["dependency"], claim)
 
+    def test_dependency_matches_complete_target_across_sources(self):
+        for label in (
+            "Atlas | depends on | Billing: Invoices",
+            "Dependency: Billing: Invoices",
+            "의존：Billing: Invoices",
+        ):
+            source = {"title": "Atlas", "text": label, "citation": {"id": "a"}}
+            for name, expected in (
+                ("Billing: Invoices", "dependency"),
+                ("Invoices", "risk"),
+            ):
+                owner = {
+                    "title": "Other",
+                    "text": f"{name} | owner | Ada",
+                    "citation": {"id": "b"},
+                }
+                rows = team_insights._view([source, owner], "risks", "atlas", {"ada"})
+                self.assertEqual([row["kind"] for row in rows], [expected], label)
+                self.assertEqual(rows[0]["text"], label)
+                self.assertEqual(rows[0]["citation"], source["citation"])
+                self.assertEqual(set(rows[0]), {"kind", "title", "text", "citation"})
+
     def test_late_relationships(self):
         document = {
             "title": "status",
