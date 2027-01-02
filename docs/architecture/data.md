@@ -106,7 +106,7 @@ Remote D1 was not run. At an assumed 100 ms per batch, 342 batches add about 34 
 
 | Group | Main rows |
 | --- | --- |
-| Identity (from `platform-identity`) | person, subject, team, membership, session, sign-in flow, device, rate window |
+| Identity (from `platform-identity`) | data key, person, subject, team, membership, policy, sign-in state, session, sign-in flow, device, rate window |
 | Organization | policy, directory head, connector, connector secret, write target |
 | Sources | source, source head, item, chunk, reader set, index segment |
 | Knowledge | graph head, name, edge, link; claims, memory, interest, dialogue |
