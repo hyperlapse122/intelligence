@@ -26,8 +26,11 @@ internal const val DEFAULT_EVENT_LIMIT = 21
 internal val corpusFeatures = setOf("read", "ask", "graph", "index", "resolve")
 internal fun Obj.lease() = (optJSONObject("limits")?.optInt("offline_seconds", MAX_OFFLINE_SECONDS)
     ?: MAX_OFFLINE_SECONDS).coerceIn(0, MAX_OFFLINE_SECONDS) * 1000L
-internal fun Obj.eventLimit() = (optJSONObject("limits")?.optInt("events", DEFAULT_EVENT_LIMIT)
-    ?: DEFAULT_EVENT_LIMIT).coerceIn(0, 256)
+internal fun Obj.eventLimit(): Int {
+    val limits = optJSONObject("limits") ?: return DEFAULT_EVENT_LIMIT
+    val available = limits.optInt("budget", 24).coerceAtLeast(1) - 1
+    return minOf(limits.optInt("events", DEFAULT_EVENT_LIMIT).coerceIn(0, 256), available)
+}
 internal fun Obj.valid(now: Long) = has("validated") && now - getLong("validated") in 0L until lease()
 internal fun Obj.indexedAt() = optJSONObject("corpus")?.getLong("indexed") ?: optLong("indexed")
 

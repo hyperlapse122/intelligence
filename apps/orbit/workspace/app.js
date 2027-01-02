@@ -487,6 +487,26 @@ function studio() {
     };
   }
 
+  function updateBudget() {
+    const enabled = $("#include-event")?.checked;
+    const count = enabled ? $("#event-list").children.length : 0;
+    const available = Math.max(0, Math.min(state.limits.events, state.limits.budget - draft.steps.length));
+    if ($("#include-event")) {
+      $("#add-event").disabled = count >= available;
+      $("#event-limit").textContent = `현재 실행 순서로 최대 ${available}개까지 제안할 수 있습니다. 승인한 일정만 외부 캘린더에 전송됩니다.`;
+      $("#include-event").disabled = !enabled && !available;
+    }
+    const remaining = state.limits.budget - draft.steps.length - count;
+    $("#steps").querySelectorAll("[data-add]").forEach((btn) => {
+      btn.disabled = remaining <= 0;
+    });
+    const over = remaining < 0 || count > state.limits.events;
+    $("#goal .primary").disabled = over;
+    $("#budget-status").textContent = over
+      ? "실행 한도를 초과했습니다. 단계나 일정을 줄여 주세요."
+      : `실행 한도 ${state.limits.budget}단계 중 ${draft.steps.length + count}단계를 사용합니다.`;
+  }
+
   function initEvents(writes) {
     const panel = $("#event"),
       list = $("#event-list"),
@@ -498,7 +518,7 @@ function studio() {
           .querySelector("button")
           .setAttribute("aria-label", "일정 " + (i + 1) + " 삭제");
       });
-      add.disabled = list.children.length >= Math.min(state.limits.events, state.limits.budget - 1);
+      updateBudget();
     }
     function append(write) {
       const event = write?.action;
@@ -535,6 +555,7 @@ function studio() {
     function toggle() {
       panel.disabled = panel.hidden = !$("#include-event").checked;
       if (!panel.hidden && !list.children.length) append();
+      updateBudget();
     }
     writes.forEach(append);
     add.onclick = () => append().querySelector("input").focus();
@@ -575,6 +596,7 @@ function studio() {
       <label>워크플로 이름<input name="title" required maxlength="120" pattern=".*\\S.*" value="${esc(title ?? Array.from(draft.query).slice(0, 40).join(""))}"></label>
       <label>질문<textarea required name="query" maxlength="4096">${esc(draft.query)}</textarea></label>
       <div id="steps"></div>
+      <small id="budget-status" role="status"></small>
       ${
         team
           ? ""
@@ -585,7 +607,7 @@ function studio() {
           <legend>일정 정보 · ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</legend>
           <div class="stack" id="event-list"></div>
           <button type="button" id="add-event">일정 하나 더 추가</button>
-          <small>최대 ${Math.min(state.limits.events, state.limits.budget - 1)}개까지 제안할 수 있습니다. 실행 후 승인한 일정만 외부 캘린더에 전송됩니다.</small>
+          <small id="event-limit"></small>
         </fieldset>`
             : "<small>일정을 제안할 수 있는 캘린더가 없습니다.</small>"
       }
@@ -667,6 +689,7 @@ function studio() {
           `<button type="button" data-add="${s}">${icon("plus")}${stepNames[s]}</button>`,
       )
       .join("")}</div>`;
+    updateBudget();
     panel.onclick = (e) => {
       const btn = e.target.closest("button");
       if (!btn || busy) return;

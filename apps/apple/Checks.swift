@@ -53,6 +53,8 @@ import CryptoKit
         precondition(!Offline.valid(["validated":100.0,"limits":["offline_seconds":0]],now:100))
         precondition(!Offline.valid(["validated":100.0,"limits":["offline_seconds":60]],now:160))
         precondition(Offline.events(fixture) == 2)
+        precondition(Offline.events(["limits":["events":3,"budget":2]]) == 1)
+        precondition(Offline.events(["limits":["events":3,"budget":1]]) == 0)
         var longDraft = Draft(revision:"v1",text:"")
         longDraft.edit(String(repeating:"😀",count:Draft.limit - 1) + "e\u{301}")
         precondition(longDraft.tooLong && longDraft.request != nil)

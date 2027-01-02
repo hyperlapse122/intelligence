@@ -276,6 +276,9 @@ struct Goals: View {
                         }
                     }
                 }
+                if events.count >= store.eventLimit {
+                    Text("현재 실행 한도에서 일정은 최대 \(store.eventLimit)개까지 추가할 수 있습니다.")
+                }
                 Button("일정 제안 추가") { events.append(Proposal(target:first)) }.disabled(events.count >= store.eventLimit)
             }
             Button(store.online ? "목표 등록" : "목표 전송 예약") {
