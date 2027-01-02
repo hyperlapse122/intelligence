@@ -3,7 +3,7 @@
   "scripts": [
     {
       "name": "Install project skills",
-      "command": "npx --yes @sentry/dotagents@3.5.0 --project install",
+      "command": "sh scripts/install-skills.sh",
       "icon": "configure",
       "runOnWorktreeCreate": true,
       "async": false

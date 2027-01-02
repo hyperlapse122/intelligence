@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for git while scripts/install-skills.sh runs. Dotagents 3.5.0 fetches
+# once per skill, even when the pinned commit is cached
+# (https://github.com/getsentry/dotagents/issues/245). Answer those fetches from
+# the cache and pass every other command to the real git.
+set -eu
+if [ "$#" -eq 6 ] && [ "$1 $2 $3 $4 $5" = "fetch --force --depth=1 -- origin" ]; then
+    case "$6" in *[!0-9a-f]*) sha= ;; *) sha=$6 ;; esac
+    # Only a full SHA is immutable. Leave missing or damaged commits to the real git.
+    if [ "${#sha}" -eq 40 ] &&
+        "$DOTAGENTS_REAL_GIT" rev-list --objects --no-walk --quiet "$sha" -- 2>/dev/null; then
+        printf '%s\t\t%s\n' "$sha" "cached" > .git/FETCH_HEAD
+        exit 0
+    fi
+fi
+exec "$DOTAGENTS_REAL_GIT" "$@"
