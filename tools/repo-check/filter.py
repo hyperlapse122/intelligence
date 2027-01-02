@@ -61,8 +61,10 @@ def copy(repo: Repository, owner: str, destination: Path, rust: bool) -> None:
     if f"{owner}/app.toml" in repo.files:
         kept += [*SHARED_WITH_APPS, *CLIENT_NEEDS]
         kept += [target for source, target in EXCEPTIONS if within(source, owner)]
+    elif owner == "platform":
+        kept += ["Cargo.toml", "Cargo.lock"]
     elif owner != "harness":
-        raise SystemExit(f"{owner} is neither an app nor harness")
+        raise SystemExit(f"{owner} is neither an app, platform nor harness")
     destination.mkdir(parents=True)
     for name in sorted({*repo.files, *repo.links}):
         if any(within(name, path) for path in kept):
