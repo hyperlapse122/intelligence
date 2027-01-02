@@ -38,8 +38,9 @@ python3 scripts/check_ledger.py --base origin/main [--final] [REPORT ...]
 Every `test:` name must have passed in one of the reports. A renamed test does not count. Neither does a test that was
 skipped or failed in any of the reports. A report without a passed test is an error. Two formats are read:
 
-- **JUnit XML** (`*.xml`). The name is `<classname>::<name>`. Node writes the class name `test`, so a top-level test is
-  `test::<title>`.
+- **JUnit XML** (`*.xml`). The name is `<classname>::<name>`. Node reports the file instead of a class, so the name of
+  a Node test is `<file>::<title>` with the path from the repository root, for example
+  `harness/tests/native-tests.mjs::a locked timer blocks its session only and rollback allows replay`.
 - **`cargo test` output**, saved with `cargo test 2>&1 | tee report.txt` in a shell with `pipefail`. The name is
   `<test binary>::<test path>`, for example `orbit_rules::merge::tests::same_line_asks`. Cargo does not print the package, so the file name of an
   integration test that a row names must be unique in the repository. Run ignored tests with `--include-ignored`.

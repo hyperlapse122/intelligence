@@ -172,6 +172,33 @@ class LedgerTests(unittest.TestCase):
         self.git("add", "-A")
         self.assert_fails("several packages have the test", good)
 
+    def test_same_title_in_another_node_suite_closes_nothing(self):
+        for file in ("harness/tests/a.mjs", "tests/a.mjs", "harness/tests/b.mjs"):
+            (self.root / file).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / file).touch()
+        self.git("add", "-A")
+
+        def suite(file):
+            # Node writes the path on the machine that ran the test.
+            return self.report(
+                "node.xml",
+                f'<testsuites><testcase name="works: once" classname="test" file="{file}"/></testsuites>',
+            )
+
+        self.write(row("ABC-001", "test:harness/tests/a.mjs::works: once"))
+        self.assert_passes(suite("/home/runner/work/x/x/harness/tests/a.mjs"))
+        for file in (
+            "/work/x/harness/tests/b.mjs",
+            "/work/x/tests/a.mjs",
+            "/tmp/a.mjs",
+        ):
+            with self.subTest(file=file):
+                self.assert_fails("did not pass in any report", suite(file))
+        self.write(row("ABC-001", "test:test::works: once"))
+        self.assert_fails(
+            "did not pass in any report", suite("/work/x/harness/tests/a.mjs")
+        )
+
     def test_named_tests_must_have_passed(self):
         cargo = self.report("cargo.txt", CARGO)
         junit = self.report("junit.xml", JUNIT)
