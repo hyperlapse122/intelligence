@@ -5,7 +5,7 @@ use crate::entities::service::{
 use sea_orm::{
     QueryOrder, QuerySelect, Set,
     entity::prelude::*,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Expr, ExprTrait, OnConflict},
 };
 
 pub struct Store<'a, C> {
@@ -40,7 +40,51 @@ impl<'a, C: ConnectionTrait> Store<'a, C> {
             .one(self.db)
             .await
     }
+    /// Nearest entries first when the deployment embeds memory, then entries that share words.
     pub async fn search(
+        &self,
+        query: &str,
+        embedding: Option<(&str, Vec<f32>)>,
+    ) -> Result<Vec<(String, Json)>, DbErr> {
+        let model = embedding.as_ref().map(|(model, _)| *model);
+        let mut rows = match embedding {
+            Some((model, vector)) => self.nearest(model, vector).await?,
+            None => Vec::new(),
+        };
+        rows.extend(self.matching(query, model).await?);
+        Ok(rows)
+    }
+    /// Entries ranked by how many words of the query they contain, without those that `model`
+    /// embedded.
+    async fn matching(
+        &self,
+        query: &str,
+        model: Option<&str>,
+    ) -> Result<Vec<(String, Json)>, DbErr> {
+        use memory::Column::*;
+        let mut score = Expr::cust("0");
+        for word in query.split_whitespace().take(16) {
+            score = score.add(Expr::cust_with_values(
+                "(strpos(lower(key || ' ' || (value #>> '{}')), lower($1)) > 0)::int",
+                [word],
+            ));
+        }
+        let mut rows = memory::Entity::find()
+            .select_only()
+            .columns([Key, Value])
+            .filter(Tenant.eq(self.tenant))
+            .filter(score.clone().gt(0));
+        if let Some(model) = model {
+            rows = rows.filter(EmbeddingModel.is_null().or(EmbeddingModel.ne(model)));
+        }
+        rows.order_by(score, sea_orm::Order::Desc)
+            .order_by_asc(Key)
+            .limit(5)
+            .into_tuple()
+            .all(self.db)
+            .await
+    }
+    async fn nearest(
         &self,
         model: &str,
         embedding: Vec<f32>,
@@ -99,16 +143,16 @@ impl Store<'_, sea_orm::DatabaseTransaction> {
         &self,
         key: &str,
         value: Json,
-        model: &str,
-        embedding: Vec<f32>,
+        embedding: Option<(String, Vec<f32>)>,
     ) -> Result<(), DbErr> {
         use memory::Column::*;
+        let (model, embedding) = embedding.unzip();
         memory::Entity::insert(memory::ActiveModel {
             tenant: Set(self.tenant.into()),
             key: Set(key.into()),
             value: Set(value),
-            embedding_model: Set(model.into()),
-            embedding: Set(embedding.into()),
+            embedding_model: Set(model),
+            embedding: Set(embedding.map(PgVector::from)),
         })
         .on_conflict(
             OnConflict::columns([Tenant, Key])

@@ -48,7 +48,7 @@ struct App {
     environment: String,
     providers: BTreeMap<Provider, Upstream>,
     catalog: Catalog,
-    embedding_model: String,
+    embedding_model: Option<String>,
     search: Option<Url>,
     browse_hosts: Vec<String>,
     artifacts: artifacts::Artifacts,
@@ -225,12 +225,14 @@ fn upstream(provider: Provider) -> Result<Upstream, String> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let environment = required("INTELLIGENCE_ENVIRONMENT")?;
     let catalog = Catalog::load(&required("MODEL_ROUTES")?)?;
-    let embedding_model = required("INTELLIGENCE_EMBEDDING_MODEL")?;
+    let embedding_model = env::var("INTELLIGENCE_EMBEDDING_MODEL")
+        .ok()
+        .filter(|model| !model.is_empty());
     let mut providers = BTreeMap::new();
     for provider in catalog
         .providers()
         .into_iter()
-        .chain([Provider::OpenRouter])
+        .chain(embedding_model.is_some().then_some(Provider::OpenRouter))
     {
         providers.insert(provider, upstream(provider)?);
     }

@@ -6,6 +6,8 @@ mod m20270102_000001_apps;
 #[cfg(feature = "access")]
 mod m20270103_000001_sealed_runs;
 #[cfg(feature = "postgres")]
+mod m20270104_000001_plain_memory;
+#[cfg(feature = "postgres")]
 mod native;
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -69,6 +71,7 @@ fn chain(target: Target) -> Vec<Box<dyn MigrationTrait>> {
             Box::new(m20270103_000001_sealed_runs::Migration {
                 old_runs: "intelligence_runs",
             }),
+            Box::new(m20270104_000001_plain_memory::Migration),
         ],
         #[cfg(all(feature = "d1", feature = "sqlite"))]
         Target::Cloud => vec![

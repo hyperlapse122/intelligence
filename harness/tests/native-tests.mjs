@@ -67,11 +67,12 @@ function settings(routes = defaults) {
     DATABASE_URL: process.env.TEST_DATABASE_URL, SSL_CERT_FILE: process.env.TEST_TLS + '/ca.pem',
     ANTHROPIC_BASE_URL: address + '/anthropic', ANTHROPIC_API_KEY: keys.anthropic,
     OPENROUTER_BASE_URL: address + '/openrouter', OPENROUTER_API_KEY: keys.openrouter,
-    INTELLIGENCE_EMBEDDING_MODEL: 'test', INTELLIGENCE_ENVIRONMENT: environment,
+    INTELLIGENCE_EMBEDDING_MODEL: embedding, INTELLIGENCE_ENVIRONMENT: environment,
     MODEL_ROUTES: JSON.stringify(routes),
   };
 }
 
+let embedding = 'test';
 let native, endpoint, printed = '';
 async function stop(signal) {
   if (native && native.exitCode === null && native.signalCode === null) {
@@ -289,6 +290,32 @@ test('memory and artifact reads remain scoped even with identical keys and mixed
     {matches:[{key:'scope',value:'private-b'}]}]);
 });
 
+test('memory without an embedding model is searched by its words', async t => {
+  t.after(() => { embedding = 'test'; });
+  embedding = '';
+  providers.calls.length = 0;
+  await restart();
+  await psql(`INSERT INTO intelligence_memory VALUES ('beta_home','foreign','"orchid"',NULL,NULL),
+    ('alpha_home','embedded','"blue orchid"','test','[1,1]')`);
+  const search = { tool_calls: [tool('memory_put', { key: 'plain', value: 'A red Orchid' }), tool('memory_search', { query: 'red ORCHID' })] };
+  const goal = 'search by words';
+  providers.script(goal, search, { content: 'done' });
+  const waiting = await drive('words', await request('words', { goal }));
+  const { run } = await drive('words', await request('words', { action: 'approve', version: waiting.version }));
+  const { matches } = JSON.parse(run.messages.at(-1).content);
+  assert.deepEqual(matches.slice(0, 2), [{ key: 'plain', value: 'A red Orchid' }, { key: 'embedded', value: 'blue orchid' }]);
+  assert.doesNotMatch(JSON.stringify(matches), /foreign/);
+  assert.ok(providers.calls.every(({ path }) => path !== 'embeddings'));
+
+  // With a model again, what has no vector is still found after what has one.
+  embedding = 'test';
+  await restart();
+  providers.script(goal + ' again', { tool_calls: [tool('memory_search', { query: 'orchid' })] }, { content: 'done' });
+  const again = await drive('words2', await request('words2', { goal: goal + ' again' }));
+  const keys = JSON.parse(again.run.messages.at(-1).content).matches.map(match => match.key);
+  assert.ok(keys.indexOf('embedded') < keys.indexOf('plain') && keys.includes('embedded'), keys.join());
+});
+
 test('route permissions and model limits apply to delegation and revocation', async () => {
   const entry = {
     alias: 'review', tenants: ['alpha_home'], tools: ['delegate'],
@@ -367,7 +394,7 @@ function psql(sql) {
 test('repeated starts apply each migration once', async () => {
   const applied = () => psql('SELECT version FROM seaql_migrations ORDER BY version');
   const before = await applied();
-  assert.equal(before.split('\n').length, 3);
+  assert.equal(before.split('\n').length, 4);
   await restart();
   await restart();
   assert.equal(await applied(), before);
@@ -560,6 +587,8 @@ test('a start needs routes, the key of each named provider and HTTPS addresses',
   }
   assert.match(await start({ MODEL_ROUTES: '' }), /MODEL_ROUTES is required/);
   assert.match(await start({ MODEL_ROUTES: unnamed }), /Invalid model catalog/);
-  const accepted = await start({});
-  assert.doesNotMatch(accepted, /required|HTTPS|catalog/);
+  const anthropic = JSON.stringify(providerRoutes.filter(route => route.alias === 'anthropic'));
+  const alone = { MODEL_ROUTES: anthropic, OPENROUTER_API_KEY: '', INTELLIGENCE_EMBEDDING_MODEL: '' };
+  assert.match(await start({ ...alone, INTELLIGENCE_EMBEDDING_MODEL: 'test' }), /OPENROUTER_API_KEY is required/);
+  for (const accepted of [{}, alone]) assert.doesNotMatch(await start(accepted), /required|HTTPS|catalog/);
 });

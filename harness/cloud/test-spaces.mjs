@@ -1,7 +1,7 @@
 import { runtimeTests } from "./test-runtime.mjs";
 import { commandCall } from "./space-client.ts";
 import { heldModel, until } from "../tests/model.mjs";
-import { mockProviders, providerRoutes, providerTests } from "../tests/providers.mjs";
+import { mockProviders, providerRoutes, providerTests, toolCall } from "../tests/providers.mjs";
 import { sealedRunTests } from "../tests/sealed.mjs";
 import { signInTests } from "../tests/sign-in.mjs";
 import { authorization, createKey, registration, runKey } from "../tests/sign.mjs";
@@ -233,3 +233,27 @@ test("an approved call takes one bounded receipt", async () => {
 });
 
 runtimeTests(host);
+
+test("memory without an embedding model is found by its words", async () => {
+  const setting=options.workers[1].config.env.INTELLIGENCE_EMBEDDING_MODEL;
+  setting.value="";
+  await host.restart();
+  const embeddings=()=>providers.calls.filter(({path})=>path==="embeddings").length;
+  const before=embeddings();
+  assert.ok(before>0);
+  providers.script("words",{tool_calls:[toolCall("memory_put",{key:"plain",value:"A red Orchid"}),
+    toolCall("memory_search",{query:"red ORCHID"})]},{content:"done"});
+  await host.sql("INSERT INTO memory(tenant,key,value) VALUES('beta_home','foreign','red orchid')");
+  const {version}=(await call(alpha,"start",{id:"words",goal:"words"})).value;
+  const step=async (kind,version)=>(await call(alpha,kind,{id:"words",version})).value;
+  const waiting=await step("step",version);
+  const approved=await step("approve",waiting.version);
+  const written=await step("step",approved.version);
+  const found=await step("step",written.version);
+  const {count,matches}=JSON.parse(found.run.messages.at(-1).content);
+  assert.equal(count,1);
+  assert.deepEqual([matches[0].score,matches[0].metadata],[1,{key:"plain",text:"A red Orchid"}]);
+  const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
+  assert.equal(repair.outcome,"ok");
+  assert.equal(embeddings(),before);
+});

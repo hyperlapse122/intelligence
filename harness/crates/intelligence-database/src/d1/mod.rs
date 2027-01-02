@@ -7,7 +7,7 @@ pub use proxy::connect;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
-    sea_query::{Expr, OnConflict, Query},
+    sea_query::{Expr, ExprTrait, OnConflict, Query},
 };
 
 /// Work that no request asks for needs an app that could still sign one. Any key of the app
@@ -95,6 +95,38 @@ impl Store {
                 let (key, value) = records.remove(id)?;
                 Some((id.clone(), *score, key, value))
             })
+            .collect())
+    }
+    /// Entries ranked by the share of the words of the query that they contain, in the shape of
+    /// [`Self::ranked_memory`].
+    pub async fn matching(&self, query: &str) -> Result<Vec<(String, f64, String, String)>, DbErr> {
+        use memory::Column::{Key, Tenant, Value};
+        let words: Vec<_> = query.split_whitespace().take(16).collect();
+        let mut score = Expr::cust("0");
+        for word in &words {
+            score = score.add(Expr::cust_with_values(
+                "(instr(lower(key || ' ' || value), lower(?)) > 0)",
+                [*word],
+            ));
+        }
+        // D1 returns the columns of a row in the order of their names.
+        let rows: Vec<(String, i64, String, String)> = memory::Entity::find()
+            .select_only()
+            .column(Key)
+            .expr_as(score.clone(), "score")
+            .column(Value)
+            .expr_as(Expr::cust("'memory-' || rowid"), "vector_id")
+            .filter(Tenant.eq(&self.tenant))
+            .filter(score.clone().gt(0))
+            .order_by(score, sea_orm::Order::Desc)
+            .order_by_asc(Key)
+            .limit(5)
+            .into_tuple()
+            .all(&self.db)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, score, value, id)| (id, score as f64 / words.len() as f64, key, value))
             .collect())
     }
     /// Retry an idempotent index update once. A superseded write must not be replayed.
@@ -253,6 +285,31 @@ mod tests {
             assert_eq!(store.pending_index().await?.is_some(), allowed, "{change}");
             assert_eq!(Store::pending(&db, 1).await?.len(), usize::from(allowed));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn memory_without_an_index_is_found_by_its_words() -> Result<(), DbErr> {
+        let db = sea_orm::Database::connect("sqlite::memory:").await?;
+        for (_, sql) in crate::d1_migrations() {
+            db.execute_unprepared(&sql).await?;
+        }
+        let space = |tenant: &str| Store {
+            db: db.clone(),
+            tenant: tenant.into(),
+        };
+        let store = space("alice_home");
+        store.remember("color", "Blue orchid").await?;
+        store.remember("flower", "a red ORCHID in spring").await?;
+        store.remember("meal", "soup").await?;
+        space("bob_home").remember("other", "red orchid").await?;
+        let found = store.matching("red orchid").await?;
+        let found: Vec<_> = found
+            .iter()
+            .map(|(_, score, key, _)| (key.as_str(), *score))
+            .collect();
+        assert_eq!(found, [("flower", 1.), ("color", 0.5)]);
+        assert!(store.matching("x' = 'x").await?.is_empty());
         Ok(())
     }
 

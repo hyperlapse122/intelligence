@@ -78,8 +78,7 @@ pub(super) enum Write {
     Memory {
         key: String,
         value: Value,
-        model: String,
-        vector: Vec<f32>,
+        embedding: Option<(String, Vec<f32>)>,
     },
     Artifact {
         key: String,
@@ -93,9 +92,8 @@ impl Write {
             Self::Memory {
                 key,
                 value,
-                model,
-                vector,
-            } => db.remember(&key, value, &model, vector).await,
+                embedding,
+            } => db.remember(&key, value, embedding).await,
             Self::Artifact {
                 key,
                 value,
@@ -259,11 +257,15 @@ impl App {
         Ok(provider.decode(model, &reply)?)
     }
 
-    async fn embed(&self, id: &TraceId, input: &str) -> Result<Vec<f32>, String> {
+    /// The vector with the model that made it, or `None` in a deployment without embeddings.
+    async fn embed(&self, id: &TraceId, input: &str) -> Result<Option<(&str, Vec<f32>)>, String> {
+        let Some(model) = self.embedding_model.as_deref() else {
+            return Ok(None);
+        };
         let request = self.provider_request(
             Provider::OpenRouter,
             EMBEDDINGS,
-            &embedding(&self.embedding_model, input, None),
+            &embedding(model, input, None),
         )?;
         let bytes = read_bounded(upstream(id, "embedding", request).await?, PROVIDER_LIMIT).await?;
         let response: Embeddings =
@@ -277,7 +279,7 @@ impl App {
         {
             return Err("Invalid embedding values".into());
         }
-        Ok(embedding.embedding.clone())
+        Ok(Some((model, embedding.embedding.clone())))
     }
 
     pub(super) async fn tool(
@@ -294,13 +296,12 @@ impl App {
                 let key = checked(&key, 256)?;
                 let text = value.as_str().ok_or("Expected a text memory value")?;
                 checked(text, 4096)?;
-                let vector = self.embed(id, text).await?;
+                let embedding = self.embed(id, text).await?;
                 let output = json!({"key": key}).to_string();
                 let write = Write::Memory {
                     key: key.into(),
                     value,
-                    model: self.embedding_model.clone(),
-                    vector,
+                    embedding: embedding.map(|(model, vector)| (model.to_owned(), vector)),
                 };
                 return Ok((output, Some(write)));
             }
@@ -315,10 +316,7 @@ impl App {
             "memory_search" => {
                 let Query { query } = parse(arguments)?;
                 let vector = self.embed(id, checked(&query, 4_096)?).await?;
-                let rows = db
-                    .search(&self.embedding_model, vector)
-                    .await
-                    .map_err(storage_error)?;
+                let rows = db.search(&query, vector).await.map_err(storage_error)?;
                 let mut entries = Vec::new();
                 for (key, value) in rows {
                     entries.push(json!({"key":key,"value":value}));

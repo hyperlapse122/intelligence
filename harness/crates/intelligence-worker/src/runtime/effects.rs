@@ -112,7 +112,12 @@ async fn tool(
         "memory_put" => {
             let key = key(input)?;
             let value = text(input, "value")?;
-            let vector = embed(env, value, trace).await?;
+            let Some(vector) = embed(env, value, trace).await? else {
+                db.remember(key, value)
+                    .await
+                    .map_err(super::storage_error)?;
+                return Ok("Saved memory".into());
+            };
             let index = binding(env, "SEARCH")?;
             db.remember_indexed(key,value,async |vector_id| {
                 let vectors=json!([{"id":format!("memory-{vector_id}"),"namespace":tenant,"values":vector}]);
@@ -213,8 +218,16 @@ fn gateway(env: &Env, provider: Provider, path: &str) -> Result<(String, Headers
     ))
 }
 
-async fn embed(env: &Env, input: &str, trace: &TraceId) -> Result<Vec<f32>> {
-    let model = env.var("INTELLIGENCE_EMBEDDING_MODEL")?.to_string();
+/// Empty in a deployment that finds memory by its words.
+fn embedding_model(env: &Env) -> Result<String> {
+    Ok(env.var("INTELLIGENCE_EMBEDDING_MODEL")?.to_string())
+}
+
+async fn embed(env: &Env, input: &str, trace: &TraceId) -> Result<Option<Vec<f32>>> {
+    let model = embedding_model(env)?;
+    if model.is_empty() {
+        return Ok(None);
+    }
     let (url, headers) = gateway(env, Provider::OpenRouter, EMBEDDINGS)?;
     let request = embedding(&model, input, Some(DIMENSIONS));
     let mut response = post_json(trace, "embedding", &url, headers, &request).await?;
@@ -229,7 +242,7 @@ async fn embed(env: &Env, input: &str, trace: &TraceId) -> Result<Vec<f32>> {
     {
         return Err(Error::from("Invalid embedding"));
     }
-    Ok(vector)
+    Ok(Some(vector))
 }
 
 /// One waiting row per space, with at most four embedding requests in flight.
@@ -238,6 +251,9 @@ pub(super) async fn repair_all(
     db: &intelligence_database::orm::DatabaseConnection,
     trace: &TraceId,
 ) -> Result<worker::Response> {
+    if embedding_model(env)?.is_empty() {
+        return worker::Response::empty();
+    }
     let spaces = intelligence_database::d1::Store::pending(db, MAX_REPAIRED_SPACES)
         .await
         .map_err(super::storage_error)?;
@@ -256,7 +272,9 @@ pub(super) async fn repair_all(
 async fn repair(env: &Env, db: &intelligence_database::d1::Store, trace: &TraceId) -> Result<()> {
     // Repair at most one interrupted write per search, even after an isolate restart.
     if let Some((key, value, id)) = db.pending_index().await.map_err(super::storage_error)? {
-        let vector = embed(env, &value, trace).await?;
+        let Some(vector) = embed(env, &value, trace).await? else {
+            return Ok(());
+        };
         let index = binding(env, "SEARCH")?;
         db.index(&key,&value,&id,async |vector_id| {
             let vectors=json!([{"id":format!("memory-{vector_id}"),"namespace":db.tenant(),"values":vector}]);
@@ -276,16 +294,33 @@ async fn search(
     trace: &TraceId,
 ) -> Result<String> {
     repair(env, db, trace).await?;
-    let embedding = embed(env, query, trace).await?;
+    let found = match embed(env, query, trace).await? {
+        Some(vector) => nearest(env, db, &vector).await?,
+        None => db.matching(query).await.map_err(super::storage_error)?,
+    };
+    let mut results = Vec::new();
+    for (id, score, key, value) in found {
+        let text = &value[..value.floor_char_boundary(MAX_INDEX_TEXT)];
+        results.push(json!({"id":id,"score":score,"metadata":{"key":key,"text":text}}));
+        if serde_json::to_vec(&results)?.len() > MAX_TOOL_TEXT - 64 {
+            results.pop();
+            break;
+        }
+    }
+    Ok(json!({"count":results.len(),"matches":results}).to_string())
+}
+
+async fn nearest(
+    env: &Env,
+    db: &intelligence_database::d1::Store,
+    vector: &[f32],
+) -> Result<Vec<(String, f64, String, String)>> {
     let index = binding(env, "SEARCH")?;
     let options = json!({ "namespace": db.tenant(), "topK": 5, "returnMetadata": "none" });
     let matches = call(
         &index,
         "query",
-        &[
-            Float32Array::from(embedding.as_slice()).into(),
-            serialize(&options)?,
-        ],
+        &[Float32Array::from(vector).into(), serialize(&options)?],
     )
     .await?;
     let matches: Value = serde_wasm_bindgen::from_value(matches)?;
@@ -296,20 +331,7 @@ async fn search(
         .take(5)
         .filter_map(|hit| Some((hit["id"].as_str()?.to_owned(), hit["score"].as_f64()?)))
         .collect::<Vec<_>>();
-    let mut results = Vec::new();
-    for (id, score, key, value) in db
-        .ranked_memory(&hits)
-        .await
-        .map_err(super::storage_error)?
-    {
-        let text = &value[..value.floor_char_boundary(MAX_INDEX_TEXT)];
-        results.push(json!({"id":id,"score":score,"metadata":{"key":key,"text":text}}));
-        if serde_json::to_vec(&results)?.len() > MAX_TOOL_TEXT - 64 {
-            results.pop();
-            break;
-        }
-    }
-    Ok(json!({"count":results.len(),"matches":results}).to_string())
+    db.ranked_memory(&hits).await.map_err(super::storage_error)
 }
 
 fn binding(env: &Env, name: &str) -> Result<JsValue> {

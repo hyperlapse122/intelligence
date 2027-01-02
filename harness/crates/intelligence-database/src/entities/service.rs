@@ -28,8 +28,8 @@ pub mod intelligence_memory {
         #[sea_orm(column_type = "JsonBinary")]
         pub value: Json,
         #[sea_orm(column_type = "Text")]
-        pub embedding_model: String,
-        pub embedding: PgVector,
+        pub embedding_model: Option<String>,
+        pub embedding: Option<PgVector>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
