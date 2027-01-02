@@ -3,7 +3,7 @@ use crate::fixture::{NOTES, opened};
 use crate::issuer::{Deployment, NOW, ORIGIN, with};
 use crate::lab::{App, Browser, Lab, kept, settings};
 use crate::world::{Case, Check, Fail, World, case, refused, same};
-use futures_util::future::join_all;
+use futures_util::future::{join, join_all};
 use platform_identity::{ApiRequest, Error, Requested, WebRequest, sweep};
 use platform_store::{Plan, Row, Value};
 use serde_json::json;
@@ -299,6 +299,22 @@ async fn an_app_needs_its_token_and_its_device_secret(w: &World<'_>) -> Check {
             lab.identity.device(&late, &request).await.map(drop),
             &Error::SignIn("time"),
         )?;
+        let named = async |length: usize| {
+            let (name, address) = ("n".repeat(length), lab.address());
+            let token = Some(mine.token.as_str());
+            let made = lab
+                .identity
+                .register_device(&host, token, &address, &name, None);
+            made.await.map(drop)
+        };
+        for length in [0, 201] {
+            refused(
+                "a name",
+                named(length).await,
+                &Error::Forbidden("device name"),
+            )?;
+        }
+        named(200).await?;
         // A stranger has a good token of the same issuer.
         refused(
             "a stranger",
@@ -459,6 +475,17 @@ async fn attempts_are_counted_in_the_database(w: &World<'_>) -> Check {
     let all = join_all((0..12).map(|_| lab.register("ann", None))).await;
     let fine = all.iter().filter(|r| r.is_ok()).count();
     same("registrations beside one sign-in", &fine, &9)?;
+    // One that starts over, as the row changed beside it, counts once.
+    lab.person(&root, "ben").await?;
+    let (devices, sessions) = join(
+        join_all((0..5).map(|_| lab.register("ben", None))),
+        join_all((0..4).map(|_| lab.sign_in("ben", None))),
+    )
+    .await;
+    let fine = devices.iter().filter(|r| r.is_ok()).count();
+    same("registrations beside sessions", &fine, &5)?;
+    let fine = sessions.iter().filter(|r| r.is_ok()).count();
+    same("sessions beside registrations", &fine, &4)?;
 
     // Requests of one device. Another one is not held back.
     let (loud, quiet) = (
@@ -473,6 +500,34 @@ async fn attempts_are_counted_in_the_database(w: &World<'_>) -> Check {
     same("requests of 130", &fine, &120)?;
     refused("one more", lab.call(&loud).await, &Error::Limited)?;
     lab.call(&quiet).await?;
+    // The same for a web session.
+    let (loud, quiet) = (
+        lab.sign_in("root", None).await?,
+        lab.sign_in("root", None).await?,
+    );
+    let mut fine = 0;
+    for _ in 0..13 {
+        let visits = join_all((0..10).map(|_| lab.visit(&loud))).await;
+        fine += visits.iter().filter(|r| r.is_ok()).count();
+    }
+    same("visits of 130", &fine, &120)?;
+    refused("one more", lab.visit(&loud).await, &Error::Limited)?;
+    lab.visit(&quiet).await?;
+    // The company counts the way to the issuer.
+    let company = Lab::new(w, Deployment::Company).await?;
+    let (host, address) = (company.host(), company.address());
+    for i in 0..11 {
+        let begun = company
+            .identity
+            .begin_sign_in(&host, Some(ORIGIN), &address, None)
+            .await
+            .map(drop);
+        if i < 10 {
+            begun?;
+        } else {
+            refused("sign-in 11", begun, &Error::Limited)?;
+        }
+    }
     Ok("10 sign-ins for an address and a person, 120 requests".into())
 }
 

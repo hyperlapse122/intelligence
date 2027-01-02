@@ -178,6 +178,7 @@ impl Ledger<'_> {
         let [head, last, page] = rows.as_slice() else {
             return Err(Error::Tampered);
         };
+        // The last entry is there, so a page that lost others has a gap in its numbers.
         let (_, end) = self.end(head, last)?;
         let mut entries = Vec::new();
         let (mut at, mut previous) = (after.max(0), None);
@@ -190,11 +191,6 @@ impl Ledger<'_> {
             if record.entry.feature == feature {
                 entries.push(record.entry);
             }
-        }
-        // Entries that are missing at the end of the page.
-        let full = u32::try_from(page.len()).is_ok_and(|n| n == limit);
-        if !full && at < end.sequence {
-            return Err(Error::Tampered);
         }
         Ok(History {
             entries,

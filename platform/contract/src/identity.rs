@@ -30,6 +30,8 @@ pub fn cases() -> Vec<Case> {
         case!(the_space_of_a_person_is_no_team),
         case!(a_publication_of_a_person_is_audited_and_happens_once),
         case!(a_person_lists_only_items_they_may_read),
+        case!(a_device_changes_nothing_about_sign_in),
+        case!(an_entry_from_an_older_copy_breaks_the_chain),
     ]
 }
 const REVOKED: Error = Error::Forbidden("access");
@@ -108,6 +110,8 @@ async fn only_an_administrator_changes_others(w: &World<'_>) -> Check {
         .set_administrator(&host, &root, root.id(), false)
         .await;
     refused("the last administrator", lowered, &own)?;
+    let code = identity.approve_for(&host, &root, root.id()).await;
+    refused("a code for oneself", code, &own)?;
     refused(
         "a second admission",
         identity.admit(&host, &root, &lab.subject("ann")).await,
@@ -838,4 +842,80 @@ async fn a_person_lists_only_items_they_may_read(w: &World<'_>) -> Check {
     let left = list(&What::Dead { limit }, Some(&ann)).await?;
     same("dead rows", &left, &vec![])?;
     Ok("staged, marked and dead".into())
+}
+
+/// It can be lost, so only a web session lists devices, makes codes and changes rights.
+async fn a_device_changes_nothing_about_sign_in(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let (host, root) = (lab.host(), lab.root().await?);
+    let app = lab.register("root", None).await?;
+    let phone = lab.call(&app).await?;
+    let no = Error::Forbidden("session");
+    let (identity, own) = (&lab.identity, &Requested::Personal);
+    refused("the list", identity.devices(&host, &phone).await, &no)?;
+    refused("an approval", identity.approve(&host, &phone).await, &no)?;
+    let code = identity.recovery_code(&host, &phone, None).await;
+    refused("a recovery code", code, &no)?;
+    let removed = identity.remove_device(&host, &phone, &app.id, false).await;
+    refused("a removal", removed, &no)?;
+    let allowed = lab.allow(&phone, own, NOTES, true).await;
+    refused("a right", allowed, &no)?;
+    let stopped = identity.stop_approvals(&host, &phone).await;
+    refused("an end of the approvals", stopped, &no)?;
+    let out = identity.sign_out(&host, &phone).await;
+    refused("a sign-out", out, &no)?;
+    // The same calls work in a session.
+    lab.allow(&root, own, NOTES, true).await?;
+    identity.approve(&host, &root).await?;
+    identity.stop_approvals(&host, &root).await?;
+    same("devices", &identity.devices(&host, &root).await?.len(), &1)?;
+    Ok(String::new())
+}
+
+/// Somebody with the database puts an old copy back, lets people go on, and then mixes an entry of
+/// the first history into the second one. It opens, and its number is right.
+async fn an_entry_from_an_older_copy_breaks_the_chain(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let root = lab.root().await?;
+    let access = lab.open(&root, &Requested::Personal).await?;
+    let save = async |id: &str| {
+        let plan = Plan::new().insert(note(&access, id), words(id));
+        edit(&access, plan, id).await.map(drop)
+    };
+    let space = lab.opened(root.id().as_str()).await?;
+    let entry = |n: i64| Key::new(&opened::AUDIT, access.space(), [n]);
+    let head = space.key(&opened::AUDIT_HEAD, "head");
+    let sealed = |row: &Row| {
+        let bytes = row.blob("sealed").map(<[u8]>::to_vec);
+        bytes.map(|bytes| Row::new().set("sealed", bytes))
+    };
+
+    save("a").await?;
+    let old = space.rows(&opened::AUDIT_HEAD).await?.remove(0);
+    save("b").await?;
+    let first = space.rows(&opened::AUDIT).await?.remove(1);
+    // The old copy: the head as it was, at its version, and no second entry.
+    let now = space.rows(&opened::AUDIT_HEAD).await?.remove(0);
+    let back = Plan::new()
+        .delete(entry(2), 1)
+        .delete(head.clone(), now.version()?);
+    space.commit(back).await?;
+    let back = Plan::new().insert(head.clone(), sealed(&old)?);
+    space.commit(back).await?;
+    for at in 1..old.version()? {
+        let same = Plan::new().update(head.clone(), at, sealed(&old)?);
+        space.commit(same).await?;
+    }
+    save("c").await?;
+    save("d").await?;
+    same("entries", &access.audit(0, 100).await?.entries.len(), &3)?;
+
+    let mixed = Plan::new().update(entry(2), 1, sealed(&first)?);
+    space.commit(mixed).await?;
+    refused(
+        "two histories in one",
+        access.audit(0, 100).await.map(|h| h.entries.len()),
+        &Error::Tampered,
+    )?;
+    Ok(String::new())
 }
