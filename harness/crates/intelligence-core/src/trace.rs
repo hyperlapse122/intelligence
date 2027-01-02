@@ -72,6 +72,7 @@ pub fn operation(method: &str, path: &str) -> &'static str {
     match (method, tail.split_once('/')) {
         ("GET", None) if !tail.is_empty() => "run.read",
         ("POST", None) if !tail.is_empty() => "run.create",
+        ("DELETE", None) if !tail.is_empty() => "run.delete",
         ("POST", Some((id, action))) if !id.is_empty() => match action {
             "step" => "run.step",
             "approve" => "run.approve",
@@ -116,6 +117,7 @@ mod tests {
         assert_eq!(event["status"], 412);
         assert!(!event.to_string().contains("private-id"));
         assert_eq!(operation("POST", "/runs/id/secret-action"), "unmatched");
+        assert_eq!(operation("DELETE", "/runs/id"), "run.delete");
         assert_eq!(operation("TOKEN", "/runs/id"), "unmatched");
     }
 }
