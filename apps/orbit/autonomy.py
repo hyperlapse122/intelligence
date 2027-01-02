@@ -58,7 +58,7 @@ def _plan(goal):
 
 
 def _recover(goal, now):
-    if goal["status"] not in ACTIVE:
+    if goal["status"] not in ACTIVE | {"failed", "exhausted"}:
         return
     if now >= goal["deadline"]:
         goal.update(status="expired", recommendations=[], steps=[], feedback=[])
@@ -317,13 +317,15 @@ def dispatch(app, team, body):
                     app.guard("feedback", team)
                 step = _next(goal)
                 feature = {
+                    # Every plan must run a researcher before it can finish.
+                    "planner": "reason",
                     "researcher": "reason",
                     "reviewer": "consolidate",
                     "advisor": "recommend",
                 }.get(step["agent"])
-                if feature:
-                    app.guard(feature, team)
                 enabled = life_policy.enabled(app.config, team)
+                if feature and not REQUIRED.get(feature, {feature}) <= enabled:
+                    raise PermissionError("Feature disabled")
                 followups = len(enabled & {"consolidate", "recommend"})
                 config, cost = _route(app, team, goal, step, followups)
                 token = uuid4().hex

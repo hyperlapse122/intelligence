@@ -17,7 +17,9 @@ each scope. Team members do not share a queue.
 
 Every operation except `list` returns one goal. The deadline is a Unix
 timestamp in seconds. Each scope holds 64 goals. A new goal can replace
-an expired or cancelled record when the scope is full.
+an expired or cancelled record when the scope is full. Failed and
+budget-exhausted plans also expire at their deadline. Completed reports
+remain available until cancelled, subject to current permissions.
 
 ## Execution
 

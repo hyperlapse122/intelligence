@@ -22,6 +22,15 @@ def _disabled(flags):
     return {name for name, enabled in flags.items() if not enabled}
 
 
+def member_teams(config):
+    """Only evaluate workspace preferences for the current person's teams."""
+    return sorted(
+        name
+        for name, profile in config.get("teams", {}).items()
+        if isinstance(profile, dict) and config["person"] in profile.get("members", [])
+    )
+
+
 def enabled(config, team=None):
     person = config["person"]
     if "directory_file" in config:
@@ -57,7 +66,7 @@ def enabled(config, team=None):
             or person not in profile["members"]
         ):
             return set()
-        denied |= _disabled(profile.get("permissions", {})) | {"memory"}
+        denied |= _disabled(profile.get("permissions", {})) | {"memory", "external"}
     if "read" in denied:
         denied |= KNOWLEDGE | ADVANCED
     if "local" in denied:

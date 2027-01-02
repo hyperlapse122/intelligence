@@ -112,6 +112,13 @@ impl<'a> Report<'a> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Window {
+    Daily,
+    Weekly,
+    WeeklyAgenda,
+}
+
 impl Session<'_> {
     /// Resolve one approved occurrence without materializing its series.
     pub fn life_occurrence<'a>(
@@ -154,7 +161,7 @@ impl Session<'_> {
         now: u64,
         zone: &str,
     ) -> Result<Report<'a>, Error> {
-        self.report(sources, now, zone, false)
+        self.report(sources, now, zone, Window::Daily)
     }
     pub fn weekly_review<'a>(
         &'a self,
@@ -162,16 +169,29 @@ impl Session<'_> {
         now: u64,
         zone: &str,
     ) -> Result<Report<'a>, Error> {
-        self.report(sources, now, zone, true)
+        self.report(sources, now, zone, Window::Weekly)
+    }
+
+    /// Project the native week without the review's historical task backlog.
+    /// Include overlapping events and completions recorded during the week.
+    pub fn weekly_agenda<'a>(
+        &'a self,
+        sources: &'a Sources,
+        now: u64,
+        zone: &str,
+    ) -> Result<Report<'a>, Error> {
+        self.report(sources, now, zone, Window::WeeklyAgenda)
     }
     fn report<'a>(
         &'a self,
         sources: &'a Sources,
         now: u64,
         zone: &str,
-        week: bool,
+        window: Window,
     ) -> Result<Report<'a>, Error> {
         let tz = TimeZone::get(zone).map_err(|_| Error::Invalid)?;
+        let week = window != Window::Daily;
+        let agenda_only = window == Window::WeeklyAgenda;
         let mut date = instant(now)?.to_zoned(tz.clone()).date();
         if week {
             date = date
@@ -222,8 +242,8 @@ impl Session<'_> {
                         ));
                     }
                 }
-                // Find the first event that can overlap the period. Tasks include
-                // overdue occurrences, so their lower bound remains zero.
+                // Reviews include the task backlog. A weekly replica starts
+                // at the first due time on or after the local Monday.
                 let bound = usize::try_from(rule.repeat.parts().0.unwrap_or(u64::MAX))
                     .unwrap_or(usize::MAX);
                 let search = |threshold: u64, use_end: bool| {
@@ -248,6 +268,8 @@ impl Session<'_> {
                 let upper = search(end, false);
                 let lower = if rule.end.is_some() {
                     search(start, true)
+                } else if agenda_only {
+                    search(start, false)
                 } else {
                     0
                 };
@@ -293,7 +315,11 @@ impl Session<'_> {
                         end: o.end,
                     };
                     match o.state {
-                        State::Open => report.include(item, now),
+                        State::Open
+                            if !agenda_only || item.end.is_some() || item.start >= start =>
+                        {
+                            report.include(item, now)
+                        }
                         State::Completed(at) if (start..end).contains(&at) && at <= now => {
                             report.completed.push((at, item))
                         }
@@ -317,6 +343,9 @@ impl Session<'_> {
             );
         }
         for r in self.due_reminders(sources, end - 1) {
+            if agenda_only && r.due < start {
+                continue;
+            }
             report.include(
                 AgendaItem {
                     origin: Origin::Reminder {

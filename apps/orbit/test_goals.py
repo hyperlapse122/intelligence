@@ -10,11 +10,27 @@ import goals
 import life_store
 
 
+def calendar_write():
+    return {
+        "name": "calendar",
+        "action": {
+            "kind": "event",
+            "verb": "create",
+            "title": "sensitive",
+            "start": 1800000000,
+            "end": 1800003600,
+        },
+    }
+
+
 class App:
     person = "ada"
 
     def __init__(self):
-        self.config = {"person": self.person}
+        self.config = {
+            "person": self.person,
+            "teams": {name: {"members": [self.person]} for name in ("travel", "lab")},
+        }
         self.calls = []
         self.proposals = {}
         self.denied = set()
@@ -22,7 +38,7 @@ class App:
         self.turn = 0
 
     def guard(self, feature, team):
-        if feature not in {"goals", "schedule"} or team in self.denied:
+        if feature not in {"goals", "schedule", "local"} or team in self.denied:
             raise PermissionError("Disabled")
 
     def validate_goal(self, team, results, *, state=None):
@@ -47,6 +63,9 @@ class App:
     def knowledge(self, request, *, team=None):
         self.calls.append((team, request.copy()))
         return {"suggestions": ["private suggestion"]}
+
+    def _target(self, name):
+        return {"provider": "google", "calendar_id": name, "token_env": "TEST_TOKEN"}
 
     def stage_goal(self, state, job):
         if job.get("write"):
@@ -88,6 +107,18 @@ class GoalTests(unittest.TestCase):
         self.clock = self.enterContext(
             patch("goals.time.time", return_value=1800000000)
         )
+
+    def test_grant_changes_preserve_receipts_and_budget(self):
+        steps = ["reason", "recommend"]
+        goals.submit(self.app, "first", "Atlas", steps=steps)
+        self.app.config["permissions"] = {"recommend": False}
+        with self.assertRaises(PermissionError):
+            goals.submit(self.app, "new", "Atlas", steps=steps)
+        with self.assertRaises(PermissionError):
+            goals.run(self.app, "first")
+        replay = goals.submit(self.app, "first", "Atlas", steps=steps)
+        self.assertEqual(replay["spent"], 0)
+        self.assertEqual(replay["state"], "pending")
 
     def test_team_plan_replay_returns_metadata_and_keeps_results_out_of_storage(self):
         queued = goals.submit(self.app, "trip", "plan: Trip", team="travel")
@@ -234,10 +265,7 @@ class GoalTests(unittest.TestCase):
         )
 
     def test_external_write_is_personal_validated_and_only_staged(self):
-        write = {
-            "name": "calendar",
-            "action": {"operation": "create", "title": "sensitive"},
-        }
+        write = calendar_write()
         with self.assertRaises(ValueError):
             goals.submit(
                 self.app, "teamwrite", "검토: sources", team="travel", write=write
@@ -271,7 +299,7 @@ class GoalTests(unittest.TestCase):
         self.assertEqual([call[0] for call in self.app.calls].count("write"), 1)
 
     def test_external_proposal_replay_after_lost_response(self):
-        write = {"name": "calendar", "action": {"kind": "edit"}}
+        write = calendar_write()
         queued = goals.submit(self.app, "external-replay", "Sources", write=write)
         original = self.app.propose_write
 
@@ -291,7 +319,7 @@ class GoalTests(unittest.TestCase):
             self.app,
             "partial",
             "Sources",
-            write={"name": "calendar", "action": {"kind": "edit"}},
+            write=calendar_write(),
         )
         original = self.app.advanced
 
@@ -325,7 +353,7 @@ class GoalTests(unittest.TestCase):
             self.app,
             "cancel-check",
             "Sources",
-            write={"name": "calendar", "action": {}},
+            write=calendar_write(),
         )
 
         execute = goals._execute

@@ -147,6 +147,11 @@ fn long_and_forever_series_are_lazy_and_report_truncation() -> Result<(), Error>
     s.approve_life("done-long", &done, now)?;
     let report = s.daily_briefing(&sources, now, NY)?;
     assert!(report.truncated);
+    let agenda = s.weekly_agenda(&sources, now, NY)?;
+    assert!(!agenda.truncated);
+    assert_eq!(agenda.completed.len(), 1);
+    assert_eq!(agenda.agenda.len() + agenda.overdue.len(), 8);
+    assert!(agenda.overdue.iter().all(|item| item.start >= agenda.start));
     assert_eq!(report.completed.len(), 1);
     assert_eq!(
         report.completed[0].1.origin,

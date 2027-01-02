@@ -52,6 +52,26 @@ class AutonomyTests(unittest.TestCase):
     def call(self, op, **args):
         return autonomy.dispatch(self.app, None, dict(op=op, **args))
 
+    def test_missing_research_prerequisite_does_not_spend_last_attempt(self):
+        key = self.call("create", query="Atlas", budget=2)["id"]
+        prerequisites = ("reason", "ask", "graph", "index", "resolve")
+        for feature in prerequisites:
+            self.app.config["permissions"] = {feature: False}
+            with self.assertRaises(PermissionError):
+                self.call("run", id=key)
+            self.assertEqual(self.call("get", id=key)["spent"], 0)
+        self.app.config["permissions"] = {}
+        planned = self.call("run", id=key)
+        for feature in prerequisites:
+            self.app.config["permissions"] = {feature: False}
+            with self.assertRaises(PermissionError):
+                self.call("run", id=key)
+            current = self.call("get", id=key)
+            for field in ("spent", "status", "steps"):
+                self.assertEqual(current[field], planned[field])
+        self.app.config["permissions"] = {}
+        self.assertEqual(self.call("run", id=key)["steps"][1]["status"], "completed")
+
     def test_completed_results_survive_revision_deadline(self):
         goal = self.call("create", query="Alice", horizon_days=1, budget=16)
         for _ in range(4):
@@ -232,6 +252,22 @@ class AutonomyTests(unittest.TestCase):
         self.assertEqual(goal["status"], "completed")
         self.assertEqual(goal["spent"], 3)
         self.assertEqual([s["query"] for s in goal["steps"][1:]], ["Alice", "Bob"])
+
+    def test_full_queue_reclaims_exhausted_feedback_after_deadline(self):
+        goal = self.call("create", query="Review", budget=1)
+        self.call("feedback", id=goal["id"], text="Check latest")
+        self.assertEqual(self.call("run", id=goal["id"])["status"], "exhausted")
+        with self.app.edit("goals") as state:
+            plans = state["autonomy"][self.app.scope(None)]
+            for i in range(63):
+                plans[str(i)] = dict(plans[goal["id"]], id=str(i))
+        self.app.config["permissions"] = {"feedback": False}
+        self.assertFalse(self.call("list")["goals"])
+        with patch("autonomy.time.time", return_value=goal["deadline"] + 1):
+            self.assertEqual(self.call("create", query="New review")["status"], "ready")
+            self.assertTrue(
+                all(not row["feedback"] for row in self.call("list")["goals"])
+            )
 
     def test_full_queue_reuses_expired_goal_without_prior_list(self):
         for _ in range(64):

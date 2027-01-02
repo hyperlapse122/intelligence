@@ -3,16 +3,24 @@
 The caller authenticates the person and restricts decision calls to human input.
 """
 
+import hashlib
 import re
 import time
+from functools import lru_cache
+from pathlib import Path
+from queue import Empty, Queue
+from threading import BoundedSemaphore, Thread
 from uuid import uuid4
 
 import continuity
 import directory
 import goals
+import life_policy
 import life_store
 import limits
+import sealed
 import workspace_policy
+from life import digest, native_projection_window, projection_remaining
 
 
 def _scope(app, team):
@@ -29,6 +37,13 @@ def _scope(app, team):
 def _personal(team):
     if team is not None:
         raise PermissionError("Personal scope required")
+
+
+def _intent(body):
+    key = body.get("request_id", uuid4().hex)
+    if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
+        raise ValueError("Invalid request ID")
+    return key
 
 
 def dispatch(app, body):
@@ -54,11 +69,6 @@ def dispatch(app, body):
     if action == "bootstrap":
         restrictions = directory.restrictions(app.config, team)
         settings = workspace_policy.settings(app, team)
-        teams = [
-            name
-            for name, profile in app.config.get("teams", {}).items()
-            if isinstance(profile, dict) and app.person in profile.get("members", [])
-        ]
         scope = app.config if team is None else app.config["teams"][team]
         sources = (
             sorted(
@@ -73,13 +83,14 @@ def dispatch(app, body):
         return {
             "person": app.person,
             "admin": app.admin,
+            "evidence_revision": _evidence_revision(app, team, settings["enabled"]),
             "directory_revision": directory.read(app.config)[1]
             if "directory_file" in app.config
             else None,
             "organization": directory.read(app.config)[0]["organization"]
             if "directory_file" in app.config
             else "",
-            "teams": sorted(teams),
+            "teams": life_policy.member_teams(app.config),
             "limits": limits.get(app.config),
             "zone": app.zone,
             "sources": sources,
@@ -135,13 +146,15 @@ def dispatch(app, body):
         return app.advanced({"action": "reason", "query": body["query"]}, team=team)
     if action == "remember":
         _personal(team)
+        key = _intent(body)
         return app.knowledge(
             {
                 "action": "remember",
-                "key": uuid4().hex,
+                "key": key,
                 "value": body["key"].strip() + "\n" + body["value"],
                 "expected": 0,
-            }
+            },
+            request_id=key,
         )
     if action == "occurrence":
         _personal(team)
@@ -153,16 +166,17 @@ def dispatch(app, body):
             or set(origin) != {"series", "index"}
         ):
             raise ValueError("Invalid occurrence")
-        operation = uuid4().hex
+        operation = _intent(body)
         change = {body["operation"]: origin}
         app.propose(operation, change)
         return {"id": operation, "change": change}
     if action == "life":
         _personal(team)
-        return app.report(weekly=body.get("weekly") is True)
+        with native_projection_window():
+            return app.report(weekly=body.get("weekly") is True, allow_partial=True)
     if action == "propose":
         _personal(team)
-        operation = uuid4().hex
+        operation = _intent(body)
         change = {
             "Create": {
                 "title": body["title"],
@@ -177,6 +191,8 @@ def dispatch(app, body):
     if action == "pending":
         _personal(team)
         pending = app.pending()
+        if body.get("with_revision") is True:
+            pending["approval_revision"] = digest(pending)
         origins = {
             key: change.get("Complete") or change.get("Cancel")
             for key, change in pending["local"].items()
@@ -197,14 +213,7 @@ def dispatch(app, body):
             raise ValueError("Explicit decision required")
         kind, operation, expected = body["kind"], body["id"], body["expected"]
         if kind == "local":
-            app.require("local")
-            with app.edit("decide") as state:
-                pending = app._host(state, "pending")
-                if operation not in pending or pending[operation] != expected:
-                    raise FileExistsError("Proposal changed")
-                if body["approve"]:
-                    return app._host(state, "approve", id=operation, change=expected)
-                return app._host(state, "reject", id=operation)
+            return app.decide(operation, expected, approve=body["approve"])
         method = {"external": app.decide_write, "extracted": app.decide_extracted}.get(
             kind
         )
@@ -254,7 +263,18 @@ def dispatch(app, body):
         operation = body["id"]
         if goals._team(app, goals._identifier(operation)) != team:
             raise PermissionError("Goal scope mismatch")
-        return (goals.run if action == "run" else goals.cancel)(app, operation)
+        if action == "cancel":
+            return goals.cancel(app, operation)
+        # Compute this while the same feed locks and state transaction
+        # that validated the published answer are still held.
+        enabled = workspace_policy.settings(app, team)["enabled"]
+        return goals.run(
+            app,
+            operation,
+            evidence_revision=lambda state: _evidence_revision(
+                app, team, enabled, state
+            ),
+        )
     if action == "audit":
         return {"items": app.audit_log(team=team, after=body.get("after", 0))}
     raise ValueError("Unknown workspace action")
@@ -281,6 +301,101 @@ def neighborhood(result, body):
     }
 
 
+@lru_cache(maxsize=128)
+def _feed_revision(path, key_env, fingerprint):
+    # Replacement invalidates the cache. A lease renewal alone must not
+    # discard one-shot answers. Include contents even if generation resets.
+    payload = sealed.read_feed({"key_env": key_env}, path)
+    revision = digest(
+        {k: v for k, v in payload.items() if k not in {"cursor", "expires"}}
+    )
+    return payload["expires"], revision
+
+
+# A stalled storage read cannot be interrupted from Python. Bound both the
+# caller's wait and outstanding reads, without holding a database connection.
+_revision_slots = BoundedSemaphore(4)
+
+
+def _bounded_revision(app, team, enabled, remaining):
+    if not _revision_slots.acquire(blocking=False):
+        return ""
+    try:
+        with life_store.edit(app.config) as current:
+            revisions = dict(current.get("scope_revisions", {}))
+        result = Queue(maxsize=1)
+
+        def read():
+            try:
+                result.put(
+                    _evidence_revision(
+                        app, team, enabled, {"scope_revisions": revisions}
+                    )
+                )
+            except Exception as exc:
+                result.put(exc)
+            finally:
+                _revision_slots.release()
+
+        Thread(target=read, daemon=True).start()
+    except BaseException:
+        _revision_slots.release()
+        raise
+    try:
+        value = result.get(timeout=min(2, remaining))
+    except Empty:
+        return ""
+    if isinstance(value, Exception):
+        raise value
+    scope = app.scope(team)
+    with life_store.edit(app.config) as current:
+        if current.get("scope_revisions", {}).get(scope, 0) != revisions.get(scope, 0):
+            return ""
+    return value
+
+
+def _evidence_revision(app, team, enabled, state=None):
+    """Invalidate live results independently of graph and offline grants."""
+    if "read" not in enabled:
+        return None
+    if state is None:
+        remaining = projection_remaining()
+        profile = app.config if team is None else app.config["teams"][team]
+        if profile.get("feeds"):
+            if remaining is not None:
+                return _bounded_revision(app, team, enabled, remaining)
+            # Repeated unknown versions must never compare equal in browser polls.
+            return _bounded_revision(app, team, enabled, 2) or uuid4().hex
+        with life_store.edit(app.config) as current:
+            return _evidence_revision(app, team, enabled, current)
+    profile = app.config if team is None else app.config["teams"][team]
+    stamp = state.get("scope_revisions", {}).get(app.scope(team), 0)
+    rules = directory.restrictions(app.config, team)
+    sources = {}
+    for name, feed in profile.get("feeds", {}).items():
+        rule = rules.get(name, {})
+        if rule.get("blocked") or not feed.get("knowledge", True):
+            continue
+        try:
+            path = Path(feed["path"])
+            stat = path.stat()
+            version = (
+                stat.st_dev,
+                stat.st_ino,
+                stat.st_size,
+                stat.st_mtime_ns,
+                stat.st_ctime_ns,
+            )
+            fingerprint = (version, hashlib.sha256(sealed.key(feed)).digest())
+            expires, revision = _feed_revision(path, feed["key_env"], fingerprint)
+            if expires > time.time():
+                sources[name] = [revision, rule.get("documents", [])]
+        except (KeyError, OSError, ValueError, TypeError):
+            # Missing, unreadable and expired feeds invalidate prior views.
+            continue
+    return digest([app.person, app.scope(team), stamp, sources])
+
+
 def activity(app, team):
     enabled = workspace_policy.settings(app, team)["enabled"]
     updates = {}
@@ -296,28 +411,20 @@ def activity(app, team):
             for key, goal in state.get("goals", {}).items():
                 if goal["team"] == team:
                     updates[key] = [goal["state"], goal["spent"]]
-        approvals = None
-        if team is None and "read" in enabled:
-            proposals = (
-                state["snapshot"]
-                .get(app.person, {})
-                .get("life", {})
-                .get("proposals", {})
-            )
-            approvals = sum(p["decision"] == "Pending" for p in proposals.values())
-            if "external" in enabled:
-                approvals += sum(
-                    v["status"] == "pending"
-                    for k, v in state["jobs"].items()
-                    if k.startswith("write:")
-                )
+    approvals = None
+    if team is None and "read" in enabled:
+        visible = app.pending(polling=True)
+        approvals = sum(len(visible[k]) for k in ("local", "external", "extracted"))
     return {
         "revision": directory.read(app.config)[1]
         if "directory_file" in app.config
         else None,
+        "evidence_revision": _evidence_revision(app, team, enabled),
         "goals": updates,
         "research": research,
         "approvals": approvals,
+        "pending_incomplete": approvals is not None and visible.get("incomplete", False),
+        "approval_revision": digest(visible) if approvals is not None else None,
         "notify": "notify" in enabled,
         "permissions": enabled,
     }
