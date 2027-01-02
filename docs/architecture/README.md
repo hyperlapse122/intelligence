@@ -221,22 +221,54 @@ extraction and planning use the rule-based fallback and say so. Chat shows sourc
 
 ## A second app
 
-1. Create `apps/<id>/app.toml` and its crates below `apps/<id>/crates/`. Cargo, pnpm and the CI matrix find it by path.
-   Only the two generated lockfiles change outside of the new folder. pnpm finds packages in `web/`, `desktop/` and
-   `packages/*`, and the check refuses a `package.json` anywhere else in an app.
-2. Use `platform-store` and `platform-identity` with its own database, hostnames, keys and first administrator.
-3. Register its public key and routes with the harness.
-4. Generate its own bindings when it has native clients.
+[`examples/probe`](../../examples/probe/README.md) is a whole app in its smallest form: one private note, one text run,
+one server-rendered page, and one round trip through Swift, Kotlin and WebAssembly. Start from a copy of it.
 
-Cargo refuses a member pattern that matches nothing. Two patterns therefore arrive with the first crate that they match:
-`examples/*/crates/*` with the probe (PR 09), and `apps/*/desktop/src-tauri` with the first desktop app (PR 27). Until
-then the check refuses a crate in these places and says so.
+1. Choose an id. It starts with a lowercase letter and has at most 16 lowercase letters, digits and hyphens. Copy the
+   tracked files, and put the id into every name, here with bash and GNU sed:
 
-No file of Orbit changes. `examples/probe` is this recipe in its smallest form: one private note, one text run with a
-mock model, one server-rendered page, and one round trip through Swift and Kotlin. CI builds it without `apps/orbit`, and
-Orbit without the probe. CI also runs two copies of the probe, and from PR 22 Orbit and the probe, with the same person
-and the same run id, and checks that each refuses the credentials and data of the other. The probe lands in PR 09,
-before Orbit uses the same layers, so that the layers do not grow around Orbit alone.
+   ```sh
+   id=notes
+   mkdir -p "apps/$id"
+   git archive HEAD:examples/probe | tar -x -C "apps/$id"
+   grep -rli probe "apps/$id" | xargs sed -i "s#examples/probe#apps/$id#g; s/probe/$id/g; s/Probe/${id^}/g"
+   ```
+
+   An id with a hyphen needs an underscore in Rust, Swift and Kotlin names. Paths still fit, because both folders have
+   the same depth.
+2. Keep the crates, clients and jobs that you need, and delete the others in `app.toml` too. Cargo, pnpm and the CI
+   matrix find the folder by path. pnpm looks in `web/`, `desktop/` and `packages/*`, and the check refuses a
+   `package.json` anywhere else in an app. `[crates]` lists what each crate uses of this repository, and CI compares it.
+3. Write the two lockfiles and check. Nothing else outside of the new folder changes.
+
+   ```sh
+   cargo metadata --format-version 1 > /dev/null
+   pnpm install --no-frozen-lockfile
+   git add "apps/$id" Cargo.lock pnpm-lock.yaml
+   python3 tools/repo-check check
+   ```
+4. Build it alone, as its CI jobs do:
+
+   ```sh
+   python3 tools/repo-check filter --rust "apps/$id" "/tmp/$id"
+   cd "/tmp/$id" && cargo test --locked --workspace --exclude 'platform-*'
+   ```
+5. Give each deployment its own database, hostnames, `DATA_KEY` and first administrator. Create the tables with the
+   output of `schema postgres` or `schema d1` of the server. At Access use one application for the page and another one
+   for devices. The README of the example lists every setting.
+6. [Register the app](../../harness/protocol/README.md#let-an-app-in) with the harness of the deployment: its public key
+   and the model routes that it may use.
+
+The table of an app belongs to a `Task` and a `Feature` of `platform-identity`. Every read and every commit goes through
+the `Access` of one person and one space, and `Access::vault` seals the content. The harness builds its own space from
+the app id and the person, so two apps never share a run.
+
+`apps/*/desktop/src-tauri` is not a member pattern of Cargo yet, because Cargo refuses a pattern that matches nothing. It
+arrives with the first desktop app (PR 27). Until then the check refuses a crate there and says so.
+
+CI builds the probe without `apps/orbit`, and Orbit without the probe. Its job `probe` runs two copies with the same
+person and the same run id, on PostgreSQL with Entra ID and on D1 with Access, and checks that each refuses the
+credentials and data of the other. From PR 22 Orbit and the probe do the same.
 
 ## Recorders and smart glasses later
 
