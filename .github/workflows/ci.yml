@@ -19,8 +19,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          # The ledger check compares with the base commit, which is the first parent.
-          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -30,7 +28,6 @@ jobs:
       - run: python3 tools/repo-check check
       - run: python3 -B -m unittest discover -s tools/repo-check
       - run: python3 -B -m unittest discover -s scripts -p "test_check_*.py"
-      - run: python3 scripts/check_ledger.py --base HEAD^
 
   discover:
     runs-on: ubuntu-24.04
@@ -90,7 +87,15 @@ jobs:
       - name: Run the job
         env:
           RUN: ${{ matrix.run }}
-        run: bash -euo pipefail -c "$RUN"
+        run: |
+          mkdir "$RUNNER_TEMP/reports"
+          bash -euo pipefail -c "$RUN"
+      # The ledger job reads what a job has put there. A job without tests leaves it empty.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ matrix.name }}
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: ignore
 
   harness:
     runs-on: ubuntu-24.04
@@ -113,17 +118,29 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - run: cargo test --workspace --all-features --locked
+      - run: mkdir "$RUNNER_TEMP/reports"
+      - shell: bash # with pipefail, so that tee cannot hide a failed test
+        run: cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/reports/harness.txt"
+      - shell: bash
+        run: cargo test --workspace --all-features --locked 2>&1 | tee "$RUNNER_TEMP/reports/harness-all-features.txt"
       - run: cargo test --locked -p intelligence-database --all-features --example d1-migration
       - run: cargo test --locked -p intelligence-integrations -- --ignored
       - run: rustup target add wasm32-unknown-unknown
-      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence-worker -- -D warnings
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p intelligence-worker -p harness-client -p harness-protocol -- -D warnings
       - run: cargo run --locked -p intelligence-database --example d1-migration --features sqlite,d1 -- "$RUNNER_TEMP/d1-migrations"
       - run: cargo build --locked --target wasm32-unknown-unknown -p intelligence-worker
-      - run: cargo build --locked -p intelligence-native
-      - run: bash tests/test-native.sh
-      - run: bash tests/test-distributed.sh
+      - run: cargo build --locked -p intelligence-native -p intelligence-jobs
+      - run: >-
+          bash tests/test-native.sh --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/reports/native.xml"
+      - run: >-
+          bash tests/test-distributed.sh --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/reports/distributed.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-harness
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: error
 
   worker:
     runs-on: ubuntu-24.04
@@ -150,7 +167,14 @@ jobs:
       - working-directory: harness/cloud
         run: pnpm run build
       - working-directory: harness/cloud
-        run: pnpm run test:spaces
+        run: >-
+          pnpm run db:generate && node --test --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/worker.xml" test-spaces.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-worker
+          path: ${{ runner.temp }}/worker.xml
+          if-no-files-found: error
 
   native-image:
     runs-on: ubuntu-24.04
@@ -162,3 +186,24 @@ jobs:
           persist-credentials: false
       - *isolate
       - run: docker build -f harness/deploy/Dockerfile .
+
+  # Every test that a closed row names must have passed in a report of these jobs.
+  ledger:
+    needs: [app, harness, worker]
+    # A skipped job counts as passed. After a failed job this one runs and misses its report.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # The ledger check compares with the base commit, which is the first parent.
+          fetch-depth: 2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reports-*
+          path: ${{ runner.temp }}/reports
+      - shell: bash
+        run: |
+          mapfile -d "" reports < <(find "$RUNNER_TEMP/reports" -type f -print0)
+          python3 scripts/check_ledger.py --base HEAD^ "${reports[@]}"
