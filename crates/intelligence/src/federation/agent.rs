@@ -9,6 +9,7 @@ pub use suggest::*;
 use super::{Brain, Data, Error, Hit, Host, Scope, Sources, Teams, valid_id};
 use crate::MemorySource;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,8 +26,7 @@ pub struct Citation {
 impl Citation {
     fn fingerprint(&self) -> String {
         let encoded = serde_json::to_vec(self).expect("string and integer fields");
-        let hash = ring::digest::digest(&ring::digest::SHA256, &encoded);
-        hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+        format!("{:x}", Sha256::digest(&encoded))
     }
 }
 
@@ -436,18 +436,14 @@ impl Agent<'_> {
                     weight: doc.weight,
                 };
                 if let Some((offset, limit)) = window {
-                    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+                    let mut hash = Sha256::new();
                     for doc in &docs {
                         let encoded = serde_json::to_vec(doc).map_err(|_| Error::Invalid)?;
-                        hash.update(&(encoded.len() as u64).to_be_bytes());
+                        hash.update((encoded.len() as u64).to_be_bytes());
                         hash.update(&encoded);
                     }
                     Response::CorpusPage {
-                        stamp: hash
-                            .finish()
-                            .as_ref()
-                            .try_into()
-                            .map_err(|_| Error::Invalid)?,
+                        stamp: hash.finalize().into(),
                         total: docs.len(),
                         proof_weights,
                         documents: docs.iter().skip(offset).take(limit).map(owned).collect(),

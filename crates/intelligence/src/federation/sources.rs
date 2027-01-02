@@ -1,6 +1,9 @@
 use super::{Access, Brain, Error, Grants, Hit, Scope};
 use crate::{Batch, Item, valid_id};
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use aes_gcm::{
+    Aes256Gcm,
+    aead::{AeadInOut, KeyInit},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -122,12 +125,12 @@ impl Sources {
         if envelope.len() < 32 || envelope.len() as u64 > max || !envelope.starts_with(b"IBF1") {
             return Err(Error::Invalid);
         }
-        let nonce =
-            Nonce::try_assume_unique_for_key(&envelope[4..16]).map_err(|_| Error::Invalid)?;
-        let cipher =
-            LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).map_err(|_| Error::Invalid)?);
-        let plain = cipher
-            .open_in_place(nonce, Aad::from(b"IBF1feed:v1"), &mut envelope[16..])
+        let (header, body) = envelope.split_at_mut(16);
+        let (plain, tag) = body.split_at_mut(body.len() - 16);
+        let nonce = header[4..].try_into().map_err(|_| Error::Invalid)?;
+        let tag = (&*tag).try_into().map_err(|_| Error::Invalid)?;
+        Aes256Gcm::new(key.into())
+            .decrypt_inout_detached(nonce, b"IBF1feed:v1", (&mut *plain).into(), tag)
             .map_err(|_| Error::Unauthorized)?;
         let feed: Feed = serde_json::from_slice(plain).map_err(|_| Error::Invalid)?;
         if feed.owner != owner || feed.source != source {
