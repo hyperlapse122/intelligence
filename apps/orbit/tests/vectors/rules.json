@@ -355,6 +355,48 @@
       "output": {"error": "fraction"}
     },
     {
+      "name": "time/fraction-of-a-year",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027.0-01-02T09:30"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-a-month",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01.000-02T09:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-an-hour",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09.0:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-a-minute",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30.0Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/fraction-of-an-offset",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+09.0:00"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/empty-fraction",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30:00.Z"},
+      "output": {"error": "invalid"}
+    },
+    {
       "name": "time/skipped",
       "call": "timestamp",
       "input": {"text": "2027-03-14T02:30:00", "zone": "America/New_York"},
@@ -415,9 +457,51 @@
       "output": {"error": "invalid"}
     },
     {
+      "name": "time/offset-with-59-minutes",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:59"},
+      "output": {"ok": 1798860660}
+    },
+    {
+      "name": "time/offset-with-60-minutes",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:60"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/offset-with-59-seconds",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:00:59"},
+      "output": {"ok": 1798864141}
+    },
+    {
+      "name": "time/offset-with-60-seconds",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-01-02T09:30+05:00:60"},
+      "output": {"error": "invalid"}
+    },
+    {
       "name": "time/no-such-day",
       "call": "timestamp",
       "input": {"text": "2027-02-29T09:30:00Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/month-with-a-sign",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "2027-+1-02T09:30Z"},
+      "output": {"error": "invalid"}
+    },
+    {
+      "name": "time/month-with-one-digit",
+      "rows": ["CAL-001"],
+      "call": "timestamp",
+      "input": {"text": "02027-1-02T09:30Z"},
       "output": {"error": "invalid"}
     },
     {
@@ -696,6 +780,58 @@
       "output": {"error": "event"}
     },
     {
+      "name": "goal/largest-event-with-a-quote",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2713], ["\"", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/event-too-large-with-a-quote",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2713], ["\"a", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
+      "name": "goal/largest-event-with-an-emoji",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2711], ["😀aa", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"ok": null}
+    },
+    {
+      "name": "goal/event-too-large-with-an-emoji",
+      "rows": ["SWI-030", "AND-032"],
+      "call": "check_goal",
+      "input": {
+        "title": "주간 계획",
+        "query": "회의를 정리해 주세요",
+        "max_events": 3,
+        "events": [{"target": "work", "title": {"$text": [["가", 2711], ["😀aaa", 1]]}, "start": 1000, "end": 4600}],
+        "targets": {"work": "cal-1", "업무": "cal-1", "home": "cal-2"}
+      },
+      "output": {"error": "event"}
+    },
+    {
       "name": "address/host",
       "rows": ["SWI-007", "AND-036"],
       "call": "command_url",
@@ -729,6 +865,13 @@
       "call": "command_url",
       "input": "https://[::1]:8443",
       "output": {"ok": "https://[::1]:8443/v1/commands"}
+    },
+    {
+      "name": "address/ipv6-without-a-port",
+      "rows": ["SWI-007", "AND-036"],
+      "call": "command_url",
+      "input": "https://[::1]",
+      "output": {"ok": "https://[::1]/v1/commands"}
     },
     {
       "name": "address/http",
@@ -1006,13 +1149,27 @@
       "output": ["whole", "part"]
     },
     {
-      "name": "rank/source-name-does-not-match",
+      "name": "rank/words-in-the-body",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "a", "source": "notes", "title": "메모", "text": "예산안", "updated": 0, "vector": []},
+          {"id": "b", "source": "notes", "title": "메모", "text": "예산", "updated": 0, "vector": []},
+          {"id": "c", "source": "notes", "title": "메모", "text": "예산안 예산안 예산안", "updated": 0, "vector": []},
+          {"id": "d", "source": "notes", "title": "메모", "text": "예산 예산안", "updated": 0, "vector": []}
+        ]
+      },
+      "output": ["c", "d", "b", "a"]
+    },
+    {
+      "name": "rank/source-name-matches",
       "call": "rank",
       "input": {
         "query": "notes",
         "documents": [{"id": "a", "source": "notes", "title": "예산", "text": "메모", "updated": 0, "vector": []}]
       },
-      "output": []
+      "output": ["a"]
     },
     {
       "name": "rank/vectors-of-different-sizes",
@@ -1025,6 +1182,20 @@
         ]
       },
       "output": ["text"]
+    },
+    {
+      "name": "rank/the-length-of-a-vector-does-not-count",
+      "call": "rank",
+      "input": {
+        "query": "예산",
+        "documents": [
+          {"id": "text", "source": "notes", "title": "예산", "text": "", "updated": 0, "vector": [1, 0]},
+          {"id": "long", "source": "notes", "title": "메모", "text": "", "updated": 0, "vector": [10, 10]},
+          {"id": "near", "source": "notes", "title": "메모", "text": "", "updated": 0, "vector": [1, 0.5]},
+          {"id": "zero", "source": "notes", "title": "메모", "text": "", "updated": 0, "vector": [0, 0]}
+        ]
+      },
+      "output": ["text", "near", "long"]
     },
     {
       "name": "rank/nothing-to-look-for",

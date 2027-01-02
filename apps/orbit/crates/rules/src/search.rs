@@ -77,7 +77,8 @@ pub fn terms(query: &str) -> Vec<String> {
     out
 }
 
-/// How often one term occurs in one document: as a whole word, or inside a longer one.
+/// How often one term occurs in one document: as a whole word, or inside a longer one. The name
+/// of the source counts as a part of the body.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Hits {
     pub title_exact: u32,
@@ -106,10 +107,16 @@ pub fn order<I: Ord>(a: (u32, i64, &I), b: (u32, i64, &I)) -> Ordering {
     (Reverse(a.0), Reverse(a.1), a.2).cmp(&(Reverse(b.0), Reverse(b.1), b.2))
 }
 
-fn hits(title: &str, body: &str, terms: &[String]) -> Vec<Hits> {
+fn hits(document: &Document, terms: &[String]) -> Vec<Hits> {
     let mut out = vec![Hits::default(); terms.len()];
-    for (in_title, text) in [(true, title), (false, body)] {
-        for word in words(text) {
+    let Document {
+        title,
+        source,
+        text,
+        ..
+    } = document;
+    for (in_title, text) in [(true, title), (false, source), (false, text)] {
+        for word in words(&normalize(text)) {
             for (hit, term) in out.iter_mut().zip(terms) {
                 if word.contains(term.as_str()) {
                     *match (in_title, word == term) {
@@ -137,11 +144,7 @@ pub fn rank<'a>(query: &str, documents: impl Iterator<Item = &'a Document>) -> V
     // Vectors of different models have different sizes and cannot be compared.
     let mut directions: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
     for document in documents {
-        let hits = hits(
-            &normalize(&document.title),
-            &normalize(&document.text),
-            &terms,
-        );
+        let hits = hits(document, &terms);
         if hits.iter().any(|hit| hit.any()) {
             let size = document.vector.len();
             let sum = directions.entry(size).or_insert_with(|| vec![0.0; size]);
@@ -176,12 +179,8 @@ pub fn rank<'a>(query: &str, documents: impl Iterator<Item = &'a Document>) -> V
         .collect()
 }
 
+/// Not a number when one of them has no length.
 fn cosine(a: &[f64], b: &[f64]) -> f64 {
     let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
-    let length = (dot(a, a) * dot(b, b)).sqrt();
-    if length > 0.0 {
-        dot(a, b) / length
-    } else {
-        0.0
-    }
+    dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
 }

@@ -25,14 +25,13 @@ pub enum TimeError {
 /// Unix seconds of `2027-01-02T09:30[:00[.000]][Z|+09:00]`. A time without an offset is local to
 /// `zone`.
 pub fn timestamp(text: &str, zone: Option<&str>) -> Result<i64, TimeError> {
-    let text = without_zero_fraction(text)?;
     let (date, time) = text.split_at_checked(10).ok_or(TimeError::Invalid)?;
     let time = time.strip_prefix(['T', ' ']).ok_or(TimeError::Invalid)?;
     let (clock, offset) = match time.find(['Z', '+', '-']) {
         Some(at) => (&time[..at], Some(parse_offset(&time[at..])?)),
         None => (time, None),
     };
-    let local = parse_local(date, clock)?;
+    let local = parse_local(date, whole_seconds(clock)?)?;
     if let Some(offset) = offset {
         return seconds(offset, local);
     }
@@ -50,26 +49,18 @@ pub fn timestamp(text: &str, zone: Option<&str>) -> Result<i64, TimeError> {
 }
 
 /// Providers send more digits than a time type keeps, so the digits are checked as text.
-fn without_zero_fraction(text: &str) -> Result<String, TimeError> {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(['.', ',']) {
-        let digits = rest[at + 1..]
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
-        let fraction = &rest[at + 1..at + 1 + digits];
-        if digits == 0 {
-            return Err(TimeError::Invalid);
-        }
-        if fraction.bytes().any(|b| b != b'0') {
-            return Err(TimeError::Fraction);
-        }
-        out.push_str(&rest[..at]);
-        rest = &rest[at + 1 + digits..];
+fn whole_seconds(clock: &str) -> Result<&str, TimeError> {
+    let Some((clock, fraction)) = clock.split_once(['.', ',']) else {
+        return Ok(clock);
+    };
+    let is_number = !fraction.is_empty() && fraction.bytes().all(|b| b.is_ascii_digit());
+    if clock.len() != "00:00:00".len() || !is_number {
+        return Err(TimeError::Invalid);
     }
-    out.push_str(rest);
-    Ok(out)
+    if fraction.bytes().any(|b| b != b'0') {
+        return Err(TimeError::Fraction);
+    }
+    Ok(clock)
 }
 
 fn parse_local(date: &str, clock: &str) -> Result<DateTime, TimeError> {
