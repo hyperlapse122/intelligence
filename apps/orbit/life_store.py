@@ -6,10 +6,24 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 
 import psycopg
 from sealed import key, seal, unseal
+
+
+_request_guard = ContextVar("life_request_guard", default=None)
+
+
+@contextmanager
+def request_guard(check):
+    """Bind a request to its current grant without locking across I/O."""
+    token = _request_guard.set(check)
+    try:
+        yield
+    finally:
+        _request_guard.reset(token)
 
 
 def _initialize(db):
@@ -60,28 +74,34 @@ def _audit_aad(person, scope, sequence):
     ).encode()
 
 
-def _read_audit(db, person, secret, scope):
+def _read_audit(cursor, person, secret, scope, after, limit, include=None):
     tag = _scope_tag(secret, person, scope)
-    rows = db.execute(
+    cursor.execute(
         "SELECT sequence, entry FROM intelligence_life_audit "
         "WHERE person = %s AND scope_tag = %s ORDER BY sequence",
         (person, tag),
-    ).fetchall()
+    )
     previous = ""
     entries = []
-    for expected, (sequence, cipher) in enumerate(rows, 1):
+    for expected, (sequence, cipher) in enumerate(cursor, 1):
         if sequence != expected:
             raise ValueError("Audit integrity check failed")
         record = json.loads(unseal(cipher, secret, _audit_aad(person, scope, sequence)))
         if not isinstance(record, dict) or record.get("previous") != previous:
             raise ValueError("Audit integrity check failed")
-        entries.append(
-            {name: record[name] for name in ("sequence", "at", "feature", "outcome")}
-        )
+        entry = {
+            name: record[name] for name in ("sequence", "at", "feature", "outcome")
+        }
+        if (
+            sequence > after
+            and len(entries) < limit
+            and (include is None or include(entry["feature"]))
+        ):
+            entries.append(entry)
         if record.get("sequence") != sequence:
             raise ValueError("Audit integrity check failed")
         previous = hashlib.sha256(cipher).hexdigest()
-    return tag, entries, previous
+    return entries
 
 
 @contextmanager
@@ -107,6 +127,10 @@ def edit(config, *, audit=None):
             )
             if not isinstance(state, dict):
                 raise TypeError("Invalid personal state")
+            # Serialize the grant check with revocation and the mutation.
+            guard = _request_guard.get()
+            if guard is not None:
+                guard(state)
             yield state
             raw = json.dumps(state, ensure_ascii=False, allow_nan=False).encode()
             if raw != original:
@@ -155,11 +179,14 @@ def edit(config, *, audit=None):
                 )
 
 
-def audit_log(config, *, scope, after=0, limit=100):
+def audit_log(config, *, scope, after=0, limit=100, include=None):
     if type(after) is not int or after < 0 or type(limit) is not int or limit < 1:
         raise ValueError("Invalid audit pagination")
     person, secret, dsn = _context(config)
     with psycopg.connect(dsn, autocommit=True) as db:
         _initialize(db)
-        _, entries, _ = _read_audit(db, person, secret, scope)
-    return [entry for entry in entries if entry["sequence"] > after][:limit]
+        # Verify the entire chain, including records outside the requested
+        # page, without buffering the entire result set in the client.
+        with db.transaction(), db.cursor(name="audit_history") as cursor:
+            cursor.itersize = 128
+            return _read_audit(cursor, person, secret, scope, after, limit, include)

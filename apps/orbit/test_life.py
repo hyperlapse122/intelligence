@@ -59,6 +59,150 @@ class PersonalTests(unittest.TestCase):
         self.auth = "Bearer " + "x" * 32
         self.app = Personal(self.config, self.auth)
 
+    def test_reports_release_account_before_reading_feeds(self):
+        from life_delivery import tick
+
+        original = self.app._host
+        checked = []
+
+        def observe(state, op, **kwargs):
+            if op == "report":
+                free = self.db.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
+                    ("life:" + self.app.config["person"],),
+                ).fetchone()[0]
+                self.assertTrue(free)
+                checked.append(op)
+            return original(state, op, **kwargs)
+
+        person = secrets.token_hex(8)
+        self.app.config.update(person=person, schedule={"due": True}, notification={"owner": "person:" + person})
+        with patch.object(self.app, "_host", side_effect=observe):
+            self.app.report()
+            tick(self.app, datetime(2027, 1, 2, 14, tzinfo=ZoneInfo("Asia/Seoul")))
+        self.assertEqual(checked, ["report", "report"])
+
+    def test_expired_feed_does_not_block_local_due_reminders(self):
+        self._check_degraded_delivery(timeout=False)
+
+    def test_feed_timeout_does_not_block_local_due_reminders(self):
+        self._check_degraded_delivery(timeout=True)
+
+    def _check_degraded_delivery(self, timeout):
+        import json
+        import subprocess
+
+        from life_delivery import tick
+        from sync import expire_checkpoint
+
+        now = int(time.time())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        feeds = {}
+        for name in ("notes", "mail"):
+            feed = {"path": str(folder / name), "key_env": "OPS_KEY"}
+            feeds[name] = feed
+            data = {
+                "source": name,
+                "identity": name,
+                "owner": "person:ada",
+                "generation": 1,
+                "expires": now + 300,
+                "items": {},
+                "readers": {},
+            }
+            Path(feed["path"]).write_bytes(encode_feed(feed, data))
+        self.app.config.update(
+            feeds=feeds,
+            schedule={"due": True},
+            notification={
+                "owner": "person:ada",
+                "url": "https://notify.invalid/",
+                "token_env": "TEST_ORBIT_NOTIFY",
+            },
+        )
+        change = {
+            "Create": {
+                "title": "Local",
+                "start": now,
+                "repeat": "Once",
+                "zone": "Asia/Seoul",
+            }
+        }
+        self.app.propose("local", change)
+        self.app.decide("local", self.app.pending()["local"]["local"], approve=True)
+        if timeout:
+            original = subprocess.run
+
+            def stall_notes(args, **kwargs):
+                if "notes" in json.loads(kwargs["input"])["feeds"]:
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+                return original(args, **kwargs)
+
+            self.enterContext(patch("life.subprocess.run", side_effect=stall_notes))
+        else:
+            expire_checkpoint(feeds["notes"], folder / "notes")
+        with self.assertRaises(ValueError):
+            self.app.report()
+        with (
+            patch.dict(os.environ, TEST_ORBIT_NOTIFY="test"),
+            patch("life_delivery.deliver") as deliver,
+        ):
+            local = datetime.fromtimestamp(now, ZoneInfo("Asia/Seoul"))
+            result = tick(self.app, local)
+            self.assertIn("due_feeds", result["errors"])
+            from workspace_api import dispatch
+
+            for weekly in (False, True):
+                report = dispatch(self.app, {"action": "life", "team": None, "weekly": weekly})
+                self.assertTrue(report["incomplete"])
+                items = report["agenda"] + report["overdue"]
+                self.assertEqual([r["title"] for r in items].count("Local"), 1)
+            self.assertEqual(len(result["sent"]), 1)
+            del feeds["notes"]
+            self.assertEqual(tick(self.app, local), {"sent": [], "errors": {}})
+            deliver.assert_called_once()
+
+    def test_due_retry_crosses_local_midnight(self):
+        from life_delivery import tick
+
+        zone = ZoneInfo("Asia/Seoul")
+        start = int(datetime(2027, 1, 1, 23, 40, tzinfo=zone).timestamp())
+        with patch("life.time.time", return_value=start - 3600):
+            for key, duration in [("ended", 600), ("spanning", 3600)]:
+                change = {
+                    "Create": {
+                        "title": key,
+                        "start": start,
+                        "end": start + duration,
+                        "repeat": "Once",
+                        "zone": zone.key,
+                    }
+                }
+                self.app.propose(key, change)
+                self.app.decide(key, change, approve=True)
+        self.app.config.update(
+            schedule={"due": True},
+            notification={
+                "owner": "person:ada",
+                "url": "https://notify.invalid/",
+                "token_env": "TEST_ORBIT_NOTIFY",
+            },
+        )
+        for age, failure, attempts in [
+            (900, ConnectionRefusedError(), 2),
+            (2100, ConnectionRefusedError(), 2),
+            (2200, None, 2),
+            (2300, None, 0),
+        ]:
+            with (
+                patch("life.time.time", return_value=start + age),
+                patch.dict(os.environ, TEST_ORBIT_NOTIFY="test"),
+                patch("life_delivery.deliver", side_effect=failure) as send,
+            ):
+                result = tick(self.app, datetime.fromtimestamp(start + age, zone))
+                self.assertEqual(send.call_count, attempts)
+                self.assertEqual(len(result["errors"]), attempts if failure else 0)
+
     def test_encrypted_host_restore_permissions_and_delivery(self):
         now = 1800000000
         self.enterContext(patch("life.time.time", return_value=now))
@@ -86,14 +230,367 @@ class PersonalTests(unittest.TestCase):
             denied.report()
         self.config.update(
             schedule={"daily": "00:00", "due": True},
-            notification={"owner": "person:ada"},
+            notification={
+                "owner": "person:ada",
+                "url": "https://notify.invalid/",
+                "token_env": "TEST_ORBIT_NOTIFY",
+            },
         )
-        with patch("life_delivery.deliver") as post:
+        with (
+            patch.dict(os.environ, TEST_ORBIT_NOTIFY="test"),
+            patch("life_delivery.deliver") as post,
+        ):
             app = Personal(self.config, self.auth)
             self.assertFalse(app.tick()["errors"])
             self.assertFalse(app.tick()["sent"])
             self.assertEqual(post.call_count, 2)
         self.assertTrue(all(v["status"] == "sent" for v in app.history().values()))
+
+    def test_changed_caldav_revision_requires_fresh_approval(self):
+        from urllib.error import HTTPError
+
+        from test_life_writes import Response
+
+        self.app.config["targets"]["home"] = {
+            "provider": "icloud",
+            "owner": "person:ada",
+            "host": "p12-caldav.icloud.com",
+            "calendar_id": "123/cal",
+            "username_env": "PROBE_USER",
+            "password_env": "PROBE_PASS",
+        }
+        action = {
+            "kind": "event",
+            "verb": "update",
+            "remote_id": "old.ics",
+            "etag": '"v1"',
+            "title": "Updated event",
+            "start": 1800000000,
+            "end": 1800003600,
+        }
+        old_review = self.app.propose_write("probe", "home", action)
+        self.assertEqual(
+            self.app.decide_write("probe", old_review, approve=True), "ready"
+        )
+
+        with (
+            patch.dict(os.environ, PROBE_USER="fixture", PROBE_PASS="fixture"),
+            patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=HTTPError(
+                    "https://example.invalid", 412, "Changed", {}, None
+                ),
+            ) as provider,
+        ):
+            self.assertIn("write:probe", self.app.tick()["errors"])
+            self.app.tick()
+            provider.assert_called_once()
+            history = self.app.history()["write:probe"]
+            self.assertEqual(
+                history, {"status": "not_sent", "receipt": {"reason": "stale_revision"}}
+            )
+            review = self.app.propose_write("fresh", "home", dict(action, etag='"v2"'))
+            self.assertEqual(
+                self.app.decide_write("fresh", review, approve=True), "ready"
+            )
+            provider.side_effect = None
+            provider.return_value = Response(b"", {"ETag": '"v3"'})
+            self.app.tick()
+            self.assertEqual(self.app.history()["write:fresh"]["status"], "not_sent")
+
+    def test_bad_caldav_get_never_started_write(self):
+        from http.client import BadStatusLine
+
+        from test_life_writes import Response
+
+        self.app.config["targets"]["home"] = {
+            "provider": "icloud",
+            "owner": "person:ada",
+            "host": "p12-caldav.icloud.com",
+            "calendar_id": "123/cal",
+            "username_env": "PROBE_USER",
+            "password_env": "PROBE_PASS",
+        }
+        action = {
+            "kind": "event",
+            "verb": "update",
+            "remote_id": "old.ics",
+            "etag": '"v1"',
+            "title": "Updated event",
+            "start": 1800000000,
+            "end": 1800003600,
+        }
+        review = self.app.propose_write("probe", "home", action)
+        self.app.decide_write("probe", review, approve=True)
+        key = "write:probe"
+        with (
+            patch.dict(os.environ, {"PROBE_USER": "user", "PROBE_PASS": "pass"}),
+            patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=[
+                    BadStatusLine("read"),
+                    Response(
+                        b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Old\r\n"
+                        b"DTSTART:20270101T120000Z\r\nDTEND:20270101T130000Z\r\n"
+                        b"END:VEVENT\r\nEND:VCALENDAR\r\n",
+                        {"ETag": '"v1"'},
+                    ),
+                    BadStatusLine("write"),
+                ],
+            ) as send,
+        ):
+            self.assertIn(key, self.app.tick()["errors"])
+            self.assertEqual(self.app.history()[key]["status"], "ready")
+            self.assertIn(key, self.app.tick()["errors"])
+            self.assertEqual(self.app.history()[key]["status"], "unknown")
+            self.app.tick()
+            self.assertEqual(
+                [call.args[0].get_method() for call in send.call_args_list],
+                ["GET", "GET", "PUT"],
+            )
+            self.assertEqual(send.call_args.args[0].get_header("If-match"), '"v1"')
+
+    def test_approved_write_recovers_from_missing_local_token(self):
+        app = self.app
+        event = {
+            "kind": "event",
+            "verb": "create",
+            "start": 1800000000,
+            "end": 1800003600,
+            "title": "test",
+        }
+        review = app.propose_write("retry-local", "home", event)
+        app.decide_write("retry-local", review, approve=True)
+        key = "write:retry-local"
+        with (
+            patch.dict(os.environ),
+            patch("life_writes.urllib.request.build_opener") as build,
+        ):
+            os.environ.pop("GOOGLE_TOKEN", None)
+            self.assertIn(key, app.tick()["errors"])
+            self.assertEqual(app.history()[key]["status"], "ready")
+            build.assert_not_called()
+            os.environ["GOOGLE_TOKEN"] = "test"
+            response = build.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b'{"id":"event1","etag":"v1"}'
+            response.headers = {}
+            self.assertIn(key, app.tick()["sent"])
+            self.assertEqual(app.history()[key]["status"], "sent")
+            self.assertFalse(app.tick()["sent"])
+            build.return_value.open.assert_called_once()
+
+    def test_missing_notification_token_does_not_claim_delivery(self):
+        self.app.config.update(
+            schedule={"daily": "00:00"},
+            notification={
+                "owner": "person:ada",
+                "url": "https://notify.invalid/",
+                "token_env": "TEST_ORBIT_NOTIFY",
+            },
+        )
+        with patch.dict(os.environ), patch("life_delivery.build_opener") as build:
+            os.environ.pop("TEST_ORBIT_NOTIFY", None)
+            send = build.return_value.open
+            send.return_value.__enter__.return_value.status = 200
+            key = next(iter(self.app.tick()["errors"]))
+            self.assertNotIn(key, self.app.history())
+            send.assert_not_called()
+            os.environ["TEST_ORBIT_NOTIFY"] = "test"
+            dest = self.app.config["notification"]
+            for suffix in (":oops/", ":65536/", ":0/", "/bad path"):
+                dest["url"] = "https://notify.invalid" + suffix
+                self.assertIn(key, self.app.tick()["errors"])
+                self.assertNotIn(key, self.app.history())
+                send.assert_not_called()
+            dest["url"] = "https://notify.invalid/"
+            self.assertEqual(self.app.tick()["sent"], [key])
+            self.assertEqual(self.app.history()[key]["status"], "sent")
+            self.assertFalse(self.app.tick()["sent"])
+            send.assert_called_once()
+
+    def test_notification_retries_only_known_non_delivery(self):
+        from urllib.error import URLError
+
+        self.app.config.update(
+            schedule={"daily": "00:00"},
+            notification={
+                "owner": "person:ada",
+                "url": "https://notify.invalid/",
+                "token_env": "TEST_ORBIT_NOTIFY",
+            },
+        )
+        with (
+            patch.dict(os.environ, TEST_ORBIT_NOTIFY="test"),
+            patch(
+                "life_delivery.deliver",
+                side_effect=[URLError(ConnectionRefusedError()), TimeoutError(), None],
+            ) as send,
+        ):
+            key = next(iter(self.app.tick()["errors"]))
+            self.assertEqual(self.app.history()[key]["status"], "not_sent")
+            self.assertIn(key, self.app.tick()["errors"])
+            self.assertEqual(self.app.history()[key]["status"], "unknown")
+            self.assertFalse(self.app.tick()["sent"])
+            self.assertEqual(send.call_count, 2)
+            self.app.reconcile(key, delivered=False)
+            self.assertIn(key, self.app.tick()["sent"])
+            self.assertFalse(self.app.tick()["sent"])
+            self.assertEqual(send.call_count, 3)
+            self.assertEqual(
+                len(
+                    {
+                        call.args[0].get_header("Idempotency-key")
+                        for call in send.call_args_list
+                    }
+                ),
+                1,
+            )
+
+    def test_reconfigured_target_is_checked_before_workflow_reads(self):
+        write = {
+            "name": "home",
+            "action": {
+                "kind": "event",
+                "verb": "create",
+                "title": "Meeting",
+                "start": 1800000000,
+                "end": 1800003600,
+            },
+        }
+        goals.submit(
+            self.app, "event", "Atlas", steps=["reason"], budget=2, write=write
+        )
+        target = dict(self.config["targets"]["home"], list_id="tasks")
+        del target["calendar_id"]
+        with (
+            patch.dict(self.app.config, targets={"home": target}),
+            patch.object(self.app, "advanced") as reason,
+        ):
+            with self.assertRaises(PermissionError):
+                goals.run(self.app, "event")
+            reason.assert_not_called()
+        self.assertEqual(goals.status(self.app, "event")["spent"], 0)
+        self.assertEqual(goals.run(self.app, "event")["state"], "completed")
+
+    def test_audit_page_streams_across_batches_and_checks_the_tail(self):
+        for i in range(132):
+            with self.app.edit(f"feature-{i}"):
+                pass
+        page = self.app.audit_log(after=127, limit=2)
+        self.assertEqual([row["sequence"] for row in page], [128, 129])
+        self.assertEqual(self.app.audit_log(after=132), [])
+        import psycopg
+
+        with psycopg.connect(os.environ["OPS_DB"]) as db:
+            deleted = db.execute(
+                "DELETE FROM intelligence_life_audit WHERE sequence = 131"
+            )
+            self.assertEqual(deleted.rowcount, 1)
+        with self.assertRaisesRegex(ValueError, "Audit integrity"):
+            self.app.audit_log(after=127, limit=2)
+
+    def test_unavailable_approval_does_not_spend_workflow_budget(self):
+        event = {"title": "Meeting", "start": 1800000000, "end": 1800003600}
+        write = {"name": "home", "action": dict(event, kind="event", verb="create")}
+        change = {"Create": dict(event, repeat="Once", zone="Asia/Seoul")}
+        for key, intent in (
+            ("external", {"write": write}),
+            ("local", {"change": change}),
+            ("removed", {"writes": [write]}),
+        ):
+            with self.subTest(key=key):
+                goals.submit(self.app, key, key, steps=["reason"], budget=2, **intent)
+                denied = (
+                    {"targets": {}}
+                    if key == "removed"
+                    else {"permissions": {key: False}}
+                )
+                with (
+                    patch.dict(self.app.config, denied),
+                    self.assertRaises(PermissionError),
+                ):
+                    goals.run(self.app, key)
+                self.assertEqual(goals.status(self.app, key)["spent"], 0)
+                self.assertEqual(goals.run(self.app, key)["state"], "completed")
+
+    def test_reproposal_after_list_change_requires_current_target(self):
+        action = dict(
+            kind="event",
+            verb="create",
+            title="Meeting",
+            start=1800000000,
+            end=1800003600,
+        )
+        write = {"name": "home", "action": action}
+        goals.submit(self.app, "first", "Atlas", writes=[write])
+        first = goals.run(self.app, "first")["proposal_id"]
+        self.app.config["targets"]["home"]["list_id"] = "my-tasks"
+        goals.submit(self.app, "retry", "Atlas", writes=[write])
+        proposal = goals.run(self.app, "retry")["proposal_id"]
+        pending = self.app.pending()["external"]
+        self.assertNotEqual(first, proposal)
+        self.assertNotIn(first, pending)
+        self.assertEqual(
+            self.app.decide_write(proposal, pending[proposal], approve=True), "ready"
+        )
+
+    def test_caldav_paths_identify_one_event_destination(self):
+        canonical = dict(
+            provider="icloud",
+            owner="person:ada",
+            host="p01-caldav.icloud.com",
+            calendar_id="123/cal",
+            username_env="FAKE_ICLOUD_USER",
+            password_env="FAKE_ICLOUD_PASSWORD",
+        )
+        decorated = dict(canonical, calendar_id="/123/cal/")
+        self.app.config["targets"] = {"home": canonical, "work": decorated}
+        action = dict(
+            kind="event",
+            verb="create",
+            title="Meeting",
+            start=1800000000,
+            end=1800003600,
+        )
+        with self.assertRaisesRegex(ValueError, "Duplicate event"):
+            goals.submit(
+                self.app,
+                "alias",
+                "Atlas",
+                writes=[{"name": name, "action": action} for name in ("home", "work")],
+            )
+        self.assertEqual(decorated["calendar_id"], "/123/cal/")
+
+    def test_fresh_goal_after_evidence_revocation(self):
+        write = {
+            "name": "home",
+            "action": {
+                "kind": "event",
+                "verb": "create",
+                "title": "Atlas review",
+                "start": 1800000000,
+                "end": 1800003600,
+            },
+        }
+        app = self.app
+        memory = {"action": "remember", "key": "atlas", "expected": 0}
+        app.knowledge(memory | {"value": "Atlas | owner | Ada"})
+        goals.submit(app, "first", "Who owns Atlas?", write=write, steps=["reason"])
+        first = goals.run(app, "first")
+        first_id = first["proposal_id"]
+        self.assertIn(first_id, app.pending()["external"])
+        app.knowledge(memory | {"value": "Atlas | owner | Mina", "expected": 1})
+        self.assertNotIn(first_id, app.pending()["external"])
+        fresh = goals.submit(
+            app, "second", "Who owns Atlas?", write=write, steps=["reason"]
+        )
+        second = goals.run(app, "second")
+        pending = list(app.pending()["external"])
+        self.assertEqual(second["proposal_id"], fresh["proposal_id"])
+        self.assertEqual(pending, [fresh["proposal_id"]])
+        with app.edit("test") as state:
+            self.assertEqual(state["jobs"]["write:" + first_id]["status"], "rejected")
 
     def test_new_goal_requires_approval_after_confirmed_non_delivery(self):
         item = {
@@ -125,6 +622,31 @@ class PersonalTests(unittest.TestCase):
         self.assertEqual(list(app.pending()["external"]), [fresh])
         with self.assertRaises(ValueError):
             app.dispatch(fresh)
+
+    def test_legacy_fractional_approvals_are_not_dispatched(self):
+        event = {
+            "kind": "event",
+            "verb": "create",
+            "start": 100,
+            "end": 101,
+            "title": "Legacy",
+        }
+        app = self.app
+        app.propose_write("old", "home", event)
+        with app.edit("test") as state:
+            job = state["jobs"]["write:old"]
+            review = job["review"]
+            review["action"].update(start=100.125, end=100.875)
+        with self.assertRaises(ValueError):
+            app.decide_write("old", review, approve=True)
+        with app.edit("test") as state:
+            state["jobs"]["write:old"]["status"] = "ready"
+        with patch("life_writes.send") as send:
+            self.assertEqual(app.tick()["errors"]["write:old"], "SubsecondTimestamp")
+            self.assertNotIn("write:old", app.tick()["errors"])
+            send.assert_not_called()
+        with app.edit("test") as state:
+            self.assertEqual(state["jobs"]["write:old"]["status"], "not_sent")
 
     def test_external_review_replay_and_ambiguous_failure(self):
         event = {
@@ -197,10 +719,23 @@ class PersonalTests(unittest.TestCase):
 
         publish(["ada"], 1)
         [key] = app.extract()
+        import workspace_api
+
         expected = app.pending()["extracted"][key]
+        with patch.dict(app.config, permissions={"local": False}):
+            self.assertEqual(app.pending()["extracted"], {})
+        poll = workspace_api.activity(app, None)
+        self.assertEqual(poll["approvals"], 1)
+        view = workspace_api.dispatch(
+            app, {"action": "pending", "team": None, "with_revision": True}
+        )
+        self.assertEqual(poll["approval_revision"], view["approval_revision"])
         self.assertEqual(app.pending()["local"], {})
         publish([], 2)
         self.assertEqual(app.pending()["extracted"], {})
+        revoked = workspace_api.activity(app, None)
+        self.assertEqual(revoked["approvals"], 0)
+        self.assertNotEqual(poll["approval_revision"], revoked["approval_revision"])
         with self.assertRaises(PermissionError):
             app.decide_extracted(key, expected, approve=True)
         publish(["ada"], 3)
@@ -713,6 +1248,115 @@ class PersonalTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             dispatch(app, cursor)
 
+    def test_feed_replacement_serializes_with_goal_publication(self):
+        import fcntl
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        import sync
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = root / "feed"
+        feed = {"path": str(path), "key_env": "OPS_KEY"}
+        item = {
+            "id": "m",
+            "title": "Atlas",
+            "text": "Atlas | leads | Alice",
+            "citation": "m",
+        }
+        data = {
+            "source": "notes",
+            "identity": "inbox",
+            "owner": "person:ada",
+            "generation": 1,
+            "expires": int(time.time()) + 300,
+            "items": {"m": item},
+            "readers": {"m": ["ada"]},
+        }
+        sync.write(path, encode_feed(feed, data))
+        app = Personal(dict(self.config, feeds={"notes": feed}), self.auth)
+        write = {
+            "name": "home",
+            "action": {
+                "kind": "event",
+                "verb": "create",
+                "title": "Atlas follow-up",
+                "start": 1800000000,
+                "end": 1800003600,
+            },
+        }
+        approved = dict(write, action=dict(write["action"], title="Before revocation"))
+        goals.submit(app, "before-revoke", "Atlas", write=approved)
+        ready = goals.run(app, "before-revoke")["proposal_id"]
+        app.decide_write(ready, app.pending()["external"][ready], approve=True)
+        goals.submit(app, "feed-race", "Atlas", write=write)
+        revoked = encode_feed(feed, dict(data, generation=2, readers={"m": []}))
+        blocked = Event()
+        flock = fcntl.flock
+        validate = app.validate_goal
+
+        def observe_lock(fd, operation):
+            if operation == fcntl.LOCK_EX:
+                try:
+                    flock(fd, operation | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    blocked.set()
+                else:
+                    raise AssertionError("Feed replacement overtook publication")
+            flock(fd, operation)
+
+        with ThreadPoolExecutor(1) as pool:
+
+            def replace_after_validation(*args, **kwargs):
+                references = validate(*args, **kwargs)
+                nonlocal writer
+                writer = pool.submit(sync.write, path, revoked)
+                self.assertTrue(blocked.wait(5))
+                return references
+
+            writer = None
+            with (
+                patch("sealed.fcntl.flock", observe_lock),
+                patch.object(app, "validate_goal", replace_after_validation),
+            ):
+                result = goals.run(app, "feed-race", _scheduled=True)
+            writer.result(timeout=5)
+        self.assertTrue(result["proposal_staged"])
+        self.assertEqual(path.read_bytes(), revoked)
+        with patch("life_writes.send") as send:
+            with self.assertRaises(PermissionError):
+                app.dispatch(ready)
+            send.assert_not_called()
+        operation = result["proposal_id"]
+        self.assertNotIn(operation, app.pending()["external"])
+        with app.edit("test") as state:
+            review = state["jobs"]["write:" + operation]["review"]
+        with self.assertRaises(PermissionError):
+            app.decide_write(operation, review, approve=True)
+        with self.assertRaises(PermissionError):
+            goals.result(app, "feed-race")
+
+        # Reverse the ordering. If revocation wins, no result or proposal
+        # from the old evidence may be published.
+        sync.write(path, encode_feed(feed, dict(data, generation=3)))
+        write["action"]["title"] = "Second meeting"
+        queued = goals.submit(app, "feed-revoked", "Atlas", write=write)
+        encode = goals._encoded
+
+        def revoke_before_publication(value):
+            if isinstance(value, dict) and "reason" in value:
+                sync.write(
+                    path, encode_feed(feed, dict(data, generation=4, readers={"m": []}))
+                )
+            return encode(value)
+
+        with (
+            patch.object(goals, "_encoded", revoke_before_publication),
+            self.assertRaises(PermissionError),
+        ):
+            goals.run(app, "feed-revoked", _scheduled=True)
+        self.assertNotIn(queued["proposal_id"], app.pending()["external"])
+
     def test_concurrent_edit_invalidates_goal_before_publication(self):
         memory = {"action": "remember", "key": "atlas"}
         self.app.knowledge(memory | {"value": "Atlas | leads | Alice", "expected": 0})
@@ -827,7 +1471,12 @@ class PersonalTests(unittest.TestCase):
         queued = goals.submit(app, "batch", "Atlas", writes=writes)
         with self.assertRaises(ValueError):
             goals.submit(app, "batch", "Atlas", writes=writes[::-1])
-        self.assertEqual(goals.run(self.app, "batch")["error"], "step_failed")
+        with self.assertRaises(PermissionError):
+            goals.run(self.app, "batch")
+        self.assertEqual(goals.status(app, "batch")["spent"], 0)
+        # The second target disappears after preflight, during staging.
+        with patch.object(app, "stage_goal", self.app.stage_goal):
+            self.assertEqual(goals.run(app, "batch")["error"], "step_failed")
         self.assertFalse(app.pending()["external"])
         first, second = queued["proposal_ids"]
         done = goals.run(app, "batch")
@@ -898,10 +1547,114 @@ class PersonalTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             goals.result(self.app, "trip")
 
+    def test_review_integral_floats_after_json_roundtrip(self):
+        event = {
+            "kind": "event",
+            "verb": "create",
+            "title": "Meeting",
+            "start": 100.0,
+            "end": 200.0,
+        }
+        for approve in (True, False):
+            operation = "yes" if approve else "no"
+            saved = self.app.propose_write(operation, "home", event)
+            expected = dict(saved, action=dict(event, start=100, end=200))
+            with self.assertRaises(ValueError):
+                self.app.decide_write(
+                    operation, dict(expected, name="other"), approve=approve
+                )
+            status = self.app.decide_write(operation, expected, approve=approve)
+            self.assertEqual(status, "ready" if approve else "rejected")
+
+    def _shared_goal(self, approve_first):
+        event = {
+            "name": "home",
+            "action": {
+                "kind": "event",
+                "verb": "create",
+                "title": "Review",
+                "start": 1800000000,
+                "end": 1800003600,
+            },
+        }
+
+        def remember(name, version):
+            self.app.knowledge(
+                {
+                    "action": "remember",
+                    "key": name.lower(),
+                    "value": f"{name} | owner | {version}",
+                    "expected": version,
+                }
+            )
+
+        ids = []
+        for name in ("Atlas", "Beacon"):
+            remember(name, 0)
+            goals.submit(
+                self.app, name, f"Who owns {name}?", write=event, steps=["reason"]
+            )
+            ids.append(goals.run(self.app, name)["proposal_id"])
+            if approve_first and name == "Atlas":
+                self.app.decide_write(
+                    ids[0], self.app.pending()["external"][ids[0]], approve=True
+                )
+        self.assertEqual(ids[0], ids[1])
+        remember("Atlas", 1)
+        return ids, remember
+
+    def test_approved_goal_keeps_independent_evidence(self):
+        ids, _ = self._shared_goal(True)
+        with patch("life_writes.send", return_value={"id": "fixture"}) as provider:
+            for operation in ids:
+                self.assertEqual(self.app.dispatch(operation), {"id": "fixture"})
+            provider.assert_called_once()
+
+    def test_approved_goal_requires_one_complete_proof(self):
+        ids, remember = self._shared_goal(True)
+        remember("Beacon", 1)
+        with patch("life_writes.send") as provider:
+            with self.assertRaises(PermissionError):
+                self.app.dispatch(ids[0])
+            provider.assert_not_called()
+
+    def test_pending_goal_keeps_independent_evidence(self):
+        ids, remember = self._shared_goal(False)
+        review = self.app.pending()["external"][ids[0]]
+        remember("Beacon", 1)
+        self.assertFalse(self.app.pending()["external"])
+        with self.assertRaises(PermissionError):
+            self.app.decide_write(ids[0], review, approve=True)
+
+    def test_calendar_receipt_upgrades_and_numeric_equivalence(self):
+        text = "Atlas / 일정 추가: home 2027-04-05T09:00+09:00 2027-04-05T10:00+09:00 Meeting"
+        old = text.replace("09:00+", "09:00:00.0000001+")
+        first = goals.submit(self.app, "existing", text)
+        with self.assertRaises(ValueError):
+            goals.submit(self.app, "existing", old)
+        with self.app.edit("test") as state:
+            entry = state["goals"]["existing"]
+            del entry["whole_seconds"]
+            write = entry["write"]
+        self.assertEqual(goals.submit(self.app, "existing", old)["id"], first["id"])
+        with self.assertRaises(ValueError):
+            goals.submit(self.app, "existing", old + " changed")
+        one = goals.run(self.app, "existing")
+        for field in ("start", "end"):
+            write["action"][field] = float(write["action"][field])
+        goals.submit(self.app, "second", "Atlas", write=write)
+        two = goals.run(self.app, "second")
+        self.assertEqual(one["proposal_id"], two["proposal_id"])
+        self.assertEqual(len(self.app.pending()["external"]), 1)
+
     def test_korean_calendar_instruction_requires_explicit_personal_scope(self):
         import goals
 
         instruction = "조사: Atlas / 일정 추가: home 2027-04-05T09:00+09:00 2027-04-05T10:00+09:00 프로젝트 회의"
+        with self.assertRaises(ValueError):
+            goals.submit(
+                self.app, "fraction", instruction.replace("09:00+", "09:00:00.0000001+")
+            )
         with self.assertRaises(ValueError):
             goals.submit(self.app, "team-write", instruction, team="lab")
         with self.assertRaises(ValueError):

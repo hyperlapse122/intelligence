@@ -3,10 +3,12 @@
 import base64
 import datetime as dt
 import hashlib
+import http.client
 import json
-import math
 import os
 import re
+import socket
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -82,7 +84,7 @@ def validate(target, action):
             if value is not None and (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
-                or not math.isfinite(value)
+                or (isinstance(value, float) and not value.is_integer())
             ):
                 raise ValueError("invalid timestamp")
             if value is not None:
@@ -172,7 +174,39 @@ def _update_ical(data, action):
         raise ValueError("unsupported or invalid iCalendar resource") from exc
 
 
-def send(target, action, operation_id):
+class WriteNotStarted(ValueError):
+    """No mutating provider request was attempted."""
+
+
+class StaleCalendarWrite(ValueError):
+    """The approved revision no longer matches. Obtain a new approval."""
+
+
+def _open(opener, request):
+    try:
+        return opener.open(request, timeout=30)
+    except urllib.error.HTTPError as exc:
+        if request.has_header("If-match") and exc.code in {404, 410, 412}:
+            exc.close()
+            raise StaleCalendarWrite("Calendar revision no longer available") from exc
+        raise
+    except urllib.error.URLError as exc:
+        # Redirects are disabled. DNS failure and a refused connection
+        # precede delivery. Resets and timeouts remain indeterminate.
+        if isinstance(exc.reason, (socket.gaierror, ConnectionRefusedError)):
+            raise WriteNotStarted("Calendar provider connection unavailable") from exc
+        raise
+
+
+def event_destination(target):
+    """List selection affects task writes only. Keep account and provider scope."""
+    destination = {key: value for key, value in target.items() if key != "list_id"}
+    if target.get("provider") == "icloud":
+        destination["calendar_id"] = _collection_path(target["calendar_id"])
+    return destination
+
+
+def _prepare(target, action, operation_id):
     validate(target, action)
     _text(operation_id, "operation ID")
     provider, kind, verb = target["provider"], action["kind"], action["verb"]
@@ -224,15 +258,13 @@ def send(target, action, operation_id):
             headers["If-Match"] = action["etag"]
             if verb in ("update", "complete"):
                 request = urllib.request.Request(url, headers=headers, method="GET")
-                with urllib.request.build_opener(_NoRedirect).open(
-                    request, timeout=30
+                with _open(
+                    urllib.request.build_opener(_NoRedirect), request
                 ) as response:
+                    if response.headers.get("ETag") != action["etag"]:
+                        raise StaleCalendarWrite("Calendar revision changed")
                     data = response.read(1024 * 1024 + 1)
-                    if (
-                        not 200 <= response.status < 300
-                        or len(data) > 1024 * 1024
-                        or response.headers.get("ETag") != action["etag"]
-                    ):
+                    if not 200 <= response.status < 300 or len(data) > 1024 * 1024:
                         raise ValueError("invalid or changed iCloud resource")
                 body = _update_ical(data, action)
                 headers["Content-Type"] = "text/calendar; charset=utf-8"
@@ -305,7 +337,27 @@ def send(target, action, operation_id):
             body = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    with urllib.request.build_opener(_NoRedirect).open(request, timeout=30) as response:
+    return request, remote
+
+
+def send(target, action, operation_id):
+    try:
+        request, remote = _prepare(target, action, operation_id)
+        opener = urllib.request.build_opener(_NoRedirect)
+    except StaleCalendarWrite:
+        raise
+    except (
+        http.client.HTTPException,
+        KeyError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        OverflowError,
+    ) as exc:
+        raise WriteNotStarted("Calendar request preparation failed") from exc
+    provider, kind, verb = target["provider"], action["kind"], action["verb"]
+    with _open(opener, request) as response:
         data = response.read(1024 * 1024 + 1)
         if len(data) > 1024 * 1024 or not 200 <= response.status < 300:
             raise ValueError("invalid write response")

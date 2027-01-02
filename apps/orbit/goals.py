@@ -4,13 +4,20 @@ import hashlib
 import json
 import re
 import time
+from contextlib import ExitStack
 from datetime import datetime
+from pathlib import Path
 from uuid import uuid4
 
+import advanced
+import calendar_window
+import directory
 import life_ai
+import life_policy
 import life_store
 import life_writes
 import limits
+from sealed import feed_lock
 
 _DEFAULT_LIFETIME = 24 * 60 * 60
 _LEASE_SECONDS = 300
@@ -104,10 +111,23 @@ def _validate_targets(app, writes):
         name, action = write["name"], write["action"]
         target = app._target(name)
         life_writes.validate(target, action)
-        identity = _encoded([target, action])
+        identity = _encoded([life_writes.event_destination(target), action])
         if identity in seen:
             raise ValueError("Duplicate event")
         seen.add(identity)
+
+
+def _feed_directories(app, team):
+    scope = app.config if team is None else app.config.get("teams", {}).get(team, {})
+    restrictions = directory.restrictions(app.config, team)
+    return sorted(
+        {
+            Path(feed["path"]).parent.resolve()
+            for name, feed in scope.get("feeds", {}).items()
+            if feed.get("knowledge", True)
+            and not restrictions.get(name, {}).get("blocked")
+        }
+    )
 
 
 def _edit(app, team):
@@ -178,6 +198,22 @@ def _proposal_ids(goal):
     return [goal["proposal_id"]] if goal["proposal_id"] else []
 
 
+def available_steps(app, team):
+    enabled = life_policy.enabled(app.config, team)
+    allowed = [
+        name for name in _FIELDS if advanced.REQUIRED.get(name, {name}) <= enabled
+    ]
+    if "reason" not in allowed:
+        raise PermissionError("Reasoning is unavailable")
+    return allowed
+
+
+def _check_steps(app, team, steps):
+    allowed = available_steps(app, team)
+    if any(step != "propose" and step not in allowed for step in steps or ()):
+        raise PermissionError("Workflow step disabled")
+
+
 def submit(
     app,
     goal_id,
@@ -209,6 +245,7 @@ def submit(
     marker = " / 일정 추가: "
     if steps is not None and marker in query:
         raise ValueError("Use the reviewed calendar fields")
+    legacy_time = False
     inline_calendar = marker in query
     if inline_calendar:
         if (
@@ -223,11 +260,16 @@ def submit(
         if not query.strip():
             raise ValueError("Missing research query")
         name, start, end, event_title = instruction.split(maxsplit=3)
-        times = [datetime.fromisoformat(value) for value in (start, end)]
-        if (
-            any(t.tzinfo is None or t.microsecond for t in times)
-            or times[1] <= times[0]
-        ):
+        times = [calendar_window.timestamp(value) for value in (start, end)]
+        if None in times:
+            # Reconstruct only the historical fingerprint. Pre-upgrade
+            # receipts did not retain digits discarded by fromisoformat.
+            legacy_time = True
+            parsed = [datetime.fromisoformat(value) for value in (start, end)]
+            if any(t.tzinfo is None or t.microsecond for t in parsed):
+                raise ValueError("Expected whole seconds with explicit UTC offsets")
+            times = [int(t.timestamp()) for t in parsed]
+        if times[1] <= times[0]:
             raise ValueError(
                 "Expected an increasing interval with explicit UTC offsets"
             )
@@ -236,8 +278,8 @@ def submit(
             "action": {
                 "kind": "event",
                 "verb": "create",
-                "start": int(times[0].timestamp()),
-                "end": int(times[1].timestamp()),
+                "start": times[0],
+                "end": times[1],
                 "title": event_title,
             },
         }
@@ -313,6 +355,8 @@ def submit(
         goal = goals.get(goal_id)
         now = time.time()
         prune_results(state, now, policy)
+        if legacy_time and (goal is None or goal.get("whole_seconds")):
+            raise ValueError("Expected whole seconds with explicit UTC offsets")
         if goal is not None:
             if default_budget and goal.get("default_budget"):
                 terms[4] = goal["budget"]
@@ -339,6 +383,7 @@ def submit(
                 raise ValueError("Goal ID already has different inputs")
             _refresh(goal, now)
         else:
+            _check_steps(app, team, steps)
             # Existing receipts already matched the accepted intent. Apply
             # today's admission limits only when creating a new goal.
             if (
@@ -378,7 +423,11 @@ def submit(
                 proposal_id = proposal_ids[0]
             goal = goals[goal_id] = {
                 "fingerprint": fingerprint,
-                **({"title_version": 2} if write is not None else {}),
+                **(
+                    {"title_version": 2, "whole_seconds": True}
+                    if write is not None
+                    else {}
+                ),
                 "default_budget": default_budget,
                 "kind": kind,
                 "query": query,
@@ -485,6 +534,8 @@ def _plan(app, goal_id, job, token):
                 )
                 or defaults
             )
+    allowed = available_steps(app, team)
+    chosen = [step for step in chosen if step in allowed]
     if proposal_cost:
         chosen = [*chosen, "propose"]
 
@@ -563,7 +614,7 @@ def result(app, goal_id, team=None):
     return {"results": saved["results"]}
 
 
-def run(app, goal_id, *, _scheduled=False):
+def run(app, goal_id, *, _scheduled=False, evidence_revision=None):
     """Attempt a goal now. Fresh read results are returned only upon completion."""
     team = _team(app, _identifier(goal_id))
     app.guard("goals", team)
@@ -578,6 +629,16 @@ def run(app, goal_id, *, _scheduled=False):
         _refresh(goal, now)
         if goal["state"] != "pending":
             return _view(goal_id, goal)
+        _check_steps(app, team, goal["steps"])
+        # A pending proposal must still be routable before paid reads start.
+        # Publication checks again in case access changes during the run.
+        if goal.get("change") is not None:
+            app.guard("local", team)
+        writes = goal.get("writes") or ([goal["write"]] if goal.get("write") else [])
+        try:
+            _validate_targets(app, writes)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PermissionError("Destination unavailable") from exc
         goal.update(
             state="running", lease={"token": token, "until": now + _LEASE_SECONDS}
         )
@@ -619,7 +680,9 @@ def run(app, goal_id, *, _scheduled=False):
     except _StepFailed:
         error = "step_failed"
     finally:
-        with _edit(app, team) as state:
+        # Release shared feed locks only after the database commit. Sync
+        # writers lock the same directories just for the atomic rename.
+        with ExitStack() as feeds, _edit(app, team) as state:
             goal = state["goals"][goal_id]
             now = time.time()
             owns = _owns(goal, token, now)
@@ -628,7 +691,9 @@ def run(app, goal_id, *, _scheduled=False):
                 # and any approval. Never hold this lock during model work.
                 try:
                     app.guard("goals", team)
-                    app.validate_goal(team, results, state=state)
+                    for parent in _feed_directories(app, team):
+                        feeds.enter_context(feed_lock(parent))
+                    job["goal_sources"] = app.validate_goal(team, results, state=state)
                 except PermissionError:
                     completed, denied, error = False, True, "permission_denied"
                 except (KeyError, ValueError, TypeError, RuntimeError, OSError):
@@ -676,6 +741,8 @@ def run(app, goal_id, *, _scheduled=False):
             response = _view(goal_id, goal)
             if owns and completed:
                 response["results"] = results
+                if evidence_revision is not None:
+                    response["evidence_revision"] = evidence_revision(state)
     if denied:
         raise PermissionError("Goal publication denied")
     return response

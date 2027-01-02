@@ -44,6 +44,8 @@ enum Command {
     Pending,
     Report {
         weekly: bool,
+        #[serde(default)]
+        agenda_only: bool,
     },
     Documents,
     Occurrence {
@@ -141,8 +143,13 @@ fn execute(req: Request) -> Result<Value, Error> {
             }
             Value::Array(docs)
         }
-        Command::Report { weekly } => {
-            let r = if weekly {
+        Command::Report {
+            weekly,
+            agenda_only,
+        } => {
+            let r = if weekly && agenda_only {
+                session.weekly_agenda(&sources, req.now, &req.zone)?
+            } else if weekly {
                 session.weekly_review(&sources, req.now, &req.zone)?
             } else {
                 session.daily_briefing(&sources, req.now, &req.zone)?

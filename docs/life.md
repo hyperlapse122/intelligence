@@ -72,6 +72,20 @@ Use the current clock. These views do not reconstruct historical state.
 Call them from a host timer for scheduled delivery. Reading a report never
 runs a task or sends a message.
 
+A refused connection or DNS lookup failure leaves a notification marked
+`not_sent`. The next timer tick retries it with the same idempotency key
+while its daily, weekly or reminder window is open. Timeouts and resets
+remain `unknown` because the destination may have accepted the message.
+Check the destination before using `Personal.reconcile`. Confirmed
+non-delivery makes a notification eligible for the next tick. An external
+calendar write still requires a new approval after confirmed non-delivery.
+
+If a source feed expires or cannot be read, the scheduler reports a
+`due_feeds` error and checks local reminders and each readable feed separately.
+It deduplicates reminders across projections, including the previous day when
+the one-hour delivery window crosses midnight. Full reports still require all
+configured sources to be available.
+
 ## External calendars
 
 [Reload the encrypted feeds](../apps/orbit/README.md) and current grants

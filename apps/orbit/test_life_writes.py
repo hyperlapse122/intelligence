@@ -36,6 +36,14 @@ class Writes(unittest.TestCase):
         request = send.call_args.args[0]
         return request, receipt
 
+    def test_reject_subsecond_events_before_approval(self):
+        target = {"provider": "google", "calendar_id": "primary", "token_env": "TOKEN"}
+        event = {"kind": "event", "verb": "create", "title": "Review"}
+        for start, end in [(0.125, 0.875), (0.125, 1), (0, 1.5)]:
+            with self.assertRaises(ValueError):
+                writes.validate(target, dict(event, start=start, end=end))
+        writes.validate(target, dict(event, start=0.0, end=1.0))
+
     def test_google_event_create(self):
         req, receipt = self.request(
             {"provider": "google", "calendar_id": "primary", "token_env": "TOKEN"},

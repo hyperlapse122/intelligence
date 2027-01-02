@@ -4,15 +4,18 @@ import http.client
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import psycopg
-
+import life_policy
 import life_store
+import psycopg
 from life import Personal, digest
 
 FAILURES = (
@@ -34,25 +37,35 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def deliver(config, delivery_id, payload):
+def _request(config, delivery_id, payload):
     url = config["url"]
     parts = urlsplit(url)
     if (
         parts.scheme != "https"
         or not parts.hostname
+        or parts.port == 0
+        or not url.isascii()
+        or not url.isprintable()
+        or " " in url
         or parts.username is not None
         or parts.fragment
     ):
         raise ValueError("Expected a private HTTPS notification endpoint")
-    req = Request(
+    token = os.environ[config["token_env"]]
+    if not token.strip() or not token.isascii() or not token.isprintable():
+        raise ValueError("Invalid notification token")
+    return Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode(),
         headers={
             "Content-Type": "application/json",
             "Idempotency-Key": delivery_id,
-            "Authorization": "Bearer " + os.environ[config["token_env"]],
+            "Authorization": "Bearer " + token,
         },
     )
+
+
+def deliver(req):
     with build_opener(NoRedirect()).open(req, timeout=20) as response:
         if not 200 <= response.status < 300:
             raise ValueError("Notification not accepted")
@@ -64,10 +77,24 @@ def _send(app, key, payload):
     if dest["owner"] != "person:" + app.person:
         raise PermissionError("Wrong notification owner")
     with life_store.edit(app.config) as state:
-        if key in state["jobs"]:
+        if key in state["jobs"] and state["jobs"][key]["status"] != "not_sent":
             return False
+        # Local configuration errors cannot have reached the recipient.
+        req = _request(dest, digest([app.person, key]), payload)
+        state["receipts"].pop(key, None)
         state["jobs"][key] = {"status": "unknown"}
-    deliver(dest, digest([app.person, key]), payload)
+    try:
+        deliver(req)
+    except OSError as exc:
+        # A timeout or reset may follow acceptance. Only retry a failed
+        # connection setup, or a delivery reconciled as never received.
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+            with life_store.edit(app.config) as state:
+                job = state["jobs"][key]
+                if job["status"] == "unknown":
+                    job["status"] = "not_sent"
+        raise
     with life_store.edit(app.config) as state:
         if state["jobs"][key]["status"] != "unknown":
             raise ValueError("Already reconciled")
@@ -76,7 +103,7 @@ def _send(app, key, payload):
 
 
 def tick(app, local):
-    app.require("schedule")
+    personal = app.enabled
     schedule = app.config.get("schedule", {})
     errors = {}
     sent = []
@@ -88,20 +115,44 @@ def tick(app, local):
         except FAILURES as error:
             errors[name] = type(error).__name__
 
-    with life_store.edit(app.config) as state:
-        ready = [
-            k.removeprefix("write:")
-            for k, v in state["jobs"].items()
-            if k.startswith("write:") and v["status"] == "ready"
-        ]
-        existing = set(state["jobs"])
-    if "goals" in app.enabled:
+    # Each runner checks schedule and goals again against the stored scope.
+    run_workflows = {"schedule", "goals"} <= personal
+    if not run_workflows:
+        for team in life_policy.member_teams(app.config):
+            try:
+                if {"schedule", "goals"} <= life_policy.enabled(app.config, team):
+                    run_workflows = True
+                    break
+            except PermissionError:
+                continue
+    if run_workflows:
+        import autonomy
         import goals
 
         attempt("goals", lambda: goals.tick(app))
-        import autonomy
-
         attempt("autonomy", lambda: autonomy.tick(app))
+    if "schedule" not in personal:
+        if not run_workflows:
+            raise PermissionError("Feature disabled")
+        return {"sent": sent, "errors": errors}
+
+    with life_store.edit(app.config) as state:
+        ready = []
+        for key, job in state["jobs"].items():
+            if not key.startswith("write:") or job["status"] != "ready":
+                continue
+            # Pre-upgrade approvals may have fractions that the provider
+            # cannot serialize. No network attempt has started in ready.
+            action = job["review"]["action"]
+            if "external" in app.enabled and any(
+                isinstance(value, float) and not value.is_integer()
+                for value in (action.get("start"), action.get("end"))
+            ):
+                job["status"] = "not_sent"
+                errors[key] = "SubsecondTimestamp"
+                continue
+            ready.append(key.removeprefix("write:"))
+        existing = {k for k, v in state["jobs"].items() if v["status"] != "not_sent"}
     if "external" in app.enabled:
         for operation in ready:
             attempt("write:" + operation, lambda op=operation: app.dispatch(op))
@@ -149,12 +200,30 @@ def tick(app, local):
         if schedule.get("due"):
 
             def reminders():
-                with life_store.edit(app.config) as state:
-                    report = app._host(state, "report", weekly=False)
-                for row in report["overdue"] + report["agenda"]:
-                    if not 0 <= int(local.timestamp()) - row["start"] < 3600:
-                        continue
-                    key = "due:" + digest([row["origin"], row["start"]])
+                now = int(local.timestamp())
+                earliest = now - 3599
+
+                with app.read_projection(agenda=True) as state:
+                    due = {}
+                    times = [now]
+                    if (
+                        datetime.fromtimestamp(earliest, local.tzinfo).date()
+                        != local.date()
+                    ):
+                        times.append(earliest)
+                    for at in times:
+                        for report, failure in app.agenda_reports(
+                            state if at == now else dict(state), as_of=at
+                        ):
+                            if failure:
+                                errors["due_feeds"] = failure
+                            for row in report["agenda"] + (
+                                report["overdue"] if at == now else []
+                            ):
+                                if earliest <= row["start"] <= now:
+                                    key = "due:" + digest([row["origin"], row["start"]])
+                                    due[key] = row
+                for key, row in due.items():
                     if key not in existing:
                         attempt(
                             key,

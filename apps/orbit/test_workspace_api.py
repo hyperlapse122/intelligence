@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import workspace_api
+from life import Personal
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -45,6 +46,7 @@ class WorkspaceTests(unittest.TestCase):
             yield {}
 
         self.app.edit.side_effect = edit
+        self.app.decide = Personal.decide.__get__(self.app)
         self.app._host.return_value = {"p": {"Create": {"title": "old"}}}
         body = {
             "action": "decide",
