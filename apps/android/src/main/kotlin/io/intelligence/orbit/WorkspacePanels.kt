@@ -19,7 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-private fun LoadOnline(m: OrbitModel, load: () -> Unit) {
+internal fun LoadOnline(m: OrbitModel, load: () -> Unit) {
     var attempted by remember(m.connected) { mutableStateOf(false) }
     LaunchedEffect(m.connected, m.busy) {
         if (m.connected && !m.busy && !attempted) {
@@ -220,8 +220,10 @@ internal fun ActivityCenter(
     }
 }
 
-private fun goalState(state: String) = when (state) {
+internal fun goalState(state: String) = when (state) {
     "completed" -> "완료"
+    "ready" -> "실행 가능"
+    "paused" -> "일시 중지"
     "pending" -> "대기 중"
     "running" -> "실행 중"
     "expired" -> "만료"

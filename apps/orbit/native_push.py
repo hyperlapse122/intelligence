@@ -5,9 +5,10 @@ import time
 from pathlib import Path
 
 import httpx
-import life_store
 from joserfc import jwt
 from joserfc.jwk import ECKey
+
+import life_store
 from life import digest
 
 
@@ -16,6 +17,17 @@ def _notification_stamp(state, person):
     return digest(
         [
             state.get("handoff", {}),
+            state.get("knowledge_revision", 0),
+            state.get("personal_records", {}),
+            state.get("personal_plans", {}),
+            {
+                scope: {
+                    key: [plan["revision"], plan["spent"], plan["status"]]
+                    for key, plan in plans.items()
+                }
+                for scope, plans in state.get("autonomy", {}).items()
+                if plans
+            },
             {
                 k: [g["state"], g["spent"], "result" in g]
                 for k, g in state.get("goals", {}).items()

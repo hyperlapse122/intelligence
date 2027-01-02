@@ -38,13 +38,19 @@ struct PairView: View {
 enum Page: String, CaseIterable {
     case agenda = "일정", goals = "목표", pending = "승인 요청", draft = "공유 초안", search = "검색"
     case chat = "대화", graph = "관계 탐색", activity = "활동", admin = "조직 관리", capture = "자료 가져오기"
-    var live: Bool { [.chat,.graph,.activity,.admin,.capture].contains(self) }
+    case research = "지속 조사", personal = "개인 기록", teamReport = "팀 인사이트"
+    var live: Bool { [.research,.personal,.teamReport,.chat,.graph,.activity,.admin,.capture].contains(self) }
     @MainActor func allowed(_ store: Store) -> Bool {
+        if self == .personal { return store.team == nil }
+        if self == .teamReport { return store.team != nil }
         if self == .admin { return store.team == nil && store.online && store.snapshot?["admin"] as? Bool == true }
         return store.team == nil || ![.agenda,.pending,.capture].contains(self)
     }
     var symbol: String {
         switch self {
+        case .research: "text.magnifyingglass"
+        case .personal: "book.closed"
+        case .teamReport: "person.3.sequence"
         case .chat: "bubble.left.and.bubble.right"
         case .graph: "point.3.connected.trianglepath.dotted"
         case .activity: "waveform.path.ecg"

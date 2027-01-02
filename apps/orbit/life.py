@@ -182,6 +182,12 @@ class Personal:
             and output.get("document_exclusions") is not True
         ):
             raise PermissionError("Host lacks document restrictions")
+        if (
+            op == "knowledge"
+            and args["request"]["action"] in {"remember", "forget"}
+            and "error" not in output["result"]
+        ):
+            state["knowledge_revision"] = state.get("knowledge_revision", 0) + 1
         state["snapshot"] = output["snapshot"]
         return output["result"]
 

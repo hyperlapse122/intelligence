@@ -39,3 +39,14 @@ An HTTP 200 records FCM acceptance for that device and workspace version.
 A typed FCM `UNREGISTERED` response removes the matching registration.
 Other failures leave delivery pending until the next scheduler tick.
 Overlapping ticks or an interrupted write can cause duplicate delivery.
+
+## Offline delivery check
+
+With the disposable PostgreSQL and Life host test environment configured,
+run `python -B -m unittest discover -s apps/orbit -p test_refresh_delivery.py`.
+The test pairs a client, registers a synthetic token, and sends the HTTP
+request through a loopback receiver. It checks subsequent authenticated
+delta fetches, changes to research and personal records, and suppression
+of duplicate notifications. The Android unit test reads the same
+`orbit-refresh.json` data through the handler used by Firebase messaging.
+This does not contact Firebase or check delivery by Google Play services.

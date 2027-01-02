@@ -294,8 +294,15 @@ def neighborhood(result, body):
 def activity(app, team):
     enabled = workspace_policy.settings(app, team)["enabled"]
     updates = {}
+    research = {}
     with life_store.edit(app.config) as state:
         if "goals" in enabled:
+            research = {
+                key: [plan["revision"], plan["spent"], plan["status"]]
+                for key, plan in state.get("autonomy", {})
+                .get(app.scope(team), {})
+                .items()
+            }
             for key, goal in state.get("goals", {}).items():
                 if goal["team"] == team:
                     updates[key] = [goal["state"], goal["spent"]]
@@ -319,6 +326,7 @@ def activity(app, team):
         if "directory_file" in app.config
         else None,
         "goals": updates,
+        "research": research,
         "approvals": approvals,
         "notify": "notify" in enabled,
         "permissions": enabled,

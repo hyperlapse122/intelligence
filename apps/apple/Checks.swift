@@ -3,6 +3,19 @@ import CryptoKit
 
 @main struct Checks {
     @MainActor static func main() async throws {
+        let uuid = UUID(uuidString:"12345678-1234-4321-ABCD-1234567890AB")!
+        let day = "2027-01-02"
+        let weight = HealthRecords.weight(uuid,day:day,kilograms:65.5)!
+        precondition(weight["id"] as? String == "hk_12345678-1234-4321-abcd-1234567890ab")
+        precondition(weight["kind"] as? String == "health" && weight["unit"] as? String == "kg")
+        precondition(HealthRecords.weight(uuid,day:day,kilograms:66)?["id"] as? String == weight["id"] as? String)
+        precondition(HealthRecords.weight(uuid,day:day,kilograms:.nan) == nil)
+        let exercise = HealthRecords.workout(UUID(),day:day,duration:1800)!
+        precondition(exercise["minutes"] as? Int == 30 && exercise["kind"] as? String == "exercise")
+        precondition(HealthRecords.workout(uuid,day:day,duration:0) == nil)
+        precondition(HealthRecords.workout(uuid,day:day,duration:86460) == nil)
+        precondition(JSONSerialization.isValidJSONObject(["op":"import_health","records":[weight,exercise]] as Object))
+        print("PASS synthetic HealthKit record IDs, units, workout limits and JSON")
         for value in ["http://example.org","https://u:p@example.org","https://example.org/?q","https://example.org/#x","https://example.org/other"] {
             precondition((try? Session.endpoint(value)) == nil)
         }
