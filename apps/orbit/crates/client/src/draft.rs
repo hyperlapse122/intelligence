@@ -4,9 +4,11 @@
 //!
 //! Every change goes through [`Unsent::replace_draft`]. It compares the texts and merges before and
 //! after, and puts what would be gone into the list of past merges. So a transition cannot forget
-//! to keep something.
+//! to keep something. A text leaves without being listed only when the server accepted it, the
+//! person typed over it in an editor that showed it, or the person discarded it. Equal texts say
+//! nothing about that: an answer or a change that was taken back can look the same as typing.
 
-use crate::state::{PastMerge, Unsent};
+use crate::state::{MergeId, PastMerge, Unsent};
 use orbit_rules::{
     merge::{self, Conflict, Merge, MergeError, Merged, Notice},
     text::{MAX_DRAFT, fits},
@@ -38,7 +40,8 @@ pub enum Basis {
     /// Only this device knows the base, so the server gets the finished text.
     Screen,
     /// A comparison could silently bring back what another person removed, or a third text was
-    /// open. The person chooses between the two complete versions.
+    /// open. The person chooses between the two complete versions, whatever happens to the save
+    /// before them.
     Unclear,
 }
 
@@ -47,6 +50,9 @@ pub enum Basis {
 pub struct DraftEdit {
     #[serde(flatten)]
     pub change: Change,
+    /// The person typed this over the result of the outgoing save, or an answer listed that result.
+    /// So the result does not have to be listed when the save ends.
+    pub replaces_outgoing: bool,
     pub merge: MergeState,
 }
 
@@ -79,13 +85,9 @@ pub struct Outgoing {
 }
 
 impl Change {
-    fn past(&self, mine: &str, notices: &[Notice]) -> PastMerge {
-        PastMerge {
-            id: self.request_id.clone(),
-            mine: mine.to_owned(),
-            theirs: self.onto.text.clone(),
-            notices: notices.to_vec(),
-        }
+    /// The person went back to a draft that the server has.
+    fn is_on_server(&self) -> bool {
+        self.basis == Basis::Server && self.text == self.base.text
     }
 }
 
@@ -108,7 +110,11 @@ impl DraftEdit {
                 _ => MergeState::Conflicted(Conflict::whole(&base.text, text, &onto.text)),
             }
         };
-        Self { change, merge }
+        Self {
+            change,
+            replaces_outgoing: false,
+            merge,
+        }
     }
 
     /// The text for the editor.
@@ -130,8 +136,11 @@ impl DraftEdit {
 
     /// Whether the editor shows a text that contains `onto`.
     fn is_on_top(&self) -> bool {
+        let Change {
+            base, basis, onto, ..
+        } = &self.change;
         matches!(self.merge, MergeState::Merged(_))
-            || self.change.base.text == self.change.onto.text
+            || (*basis != Basis::Unclear && base.text == onto.text)
     }
 }
 
@@ -185,22 +194,23 @@ impl Unsent {
             .map_or_else(|| head.clone(), Outgoing::head)
     }
 
-    /// Replaces both texts. `known` is the text that the server accepted or that the person just
-    /// replaced with their own hands.
+    /// Replaces both texts in the event with the id `event`. `known` is a text that may go without
+    /// being listed: the server accepted it, or this event typed over it or listed it.
     fn replace_draft(
         &mut self,
         outgoing: Option<Outgoing>,
         draft: Option<DraftEdit>,
         known: Option<&str>,
+        event: &RequestId,
     ) {
         let outgoing = std::mem::replace(&mut self.outgoing, outgoing);
         let draft = std::mem::replace(&mut self.draft, draft);
-        self.list_what_is_gone(outgoing, draft, known);
+        self.list_what_is_gone(outgoing, draft, known, event);
         // Nothing is left to send when the text below already says the same.
         let is_settled = |draft: &mut DraftEdit| draft.content() == draft.change.onto.text;
         if let Some(draft) = self.draft.take_if(is_settled) {
             let known = draft.change.onto.text.clone();
-            self.list_what_is_gone(None, Some(draft), Some(&known));
+            self.list_what_is_gone(None, Some(draft), Some(&known), event);
         }
     }
 
@@ -209,12 +219,18 @@ impl Unsent {
         outgoing: Option<Outgoing>,
         draft: Option<DraftEdit>,
         known: Option<&str>,
+        event: &RequestId,
     ) {
-        // The person saw this text and changed it.
-        let replaced = draft.as_ref().map(|draft| draft.change.base.text.as_str());
-        let is_gone =
-            |text: &str| known != Some(text) && replaced != Some(text) && !self.holds(text);
+        let replaces = draft.as_ref().is_some_and(|draft| draft.replaces_outgoing);
+        let replaced = outgoing.as_ref().filter(|_| replaces);
+        let replaced = replaced.map(|save| save.result.text.clone());
+        let is_gone = |text: &str| {
+            known != Some(text) && replaced.as_deref() != Some(text) && !self.holds(text)
+        };
         let sent = self.outgoing.as_ref().map(|save| &save.change.request_id);
+        let past = |change: &Change, mine: &str, notices: &[Notice]| {
+            (mine.to_owned(), change.onto.text.clone(), notices.to_vec())
+        };
         let mut gone = Vec::new();
         if let Some(Outgoing {
             change,
@@ -226,10 +242,10 @@ impl Unsent {
             let is_decision = resolution.is_some();
             let is_merge = !result.notices.is_empty() && !self.shows_merge_with(&change.onto);
             if is_decision || is_merge || is_gone(&change.text) {
-                gone.push(change.past(&change.text, &result.notices));
+                gone.push(past(&change, &change.text, &result.notices));
             }
             if is_decision && is_gone(&result.text) {
-                gone.push(change.past(&result.text, &[]));
+                gone.push(past(&change, &result.text, &[]));
             }
         }
         if let Some(draft) = draft.as_ref()
@@ -237,11 +253,27 @@ impl Unsent {
         {
             let notices = draft.notices();
             let is_merge = !notices.is_empty() && !self.shows_merge_with(&draft.change.onto);
-            if is_merge || is_gone(&draft.change.text) {
-                gone.push(draft.change.past(&draft.change.text, notices));
+            if is_merge || (!draft.change.is_on_server() && is_gone(&draft.change.text)) {
+                gone.push(past(&draft.change, &draft.change.text, notices));
             }
         }
-        self.merges.extend(gone);
+        for (mine, theirs, notices) in gone {
+            self.list(mine, theirs, notices, event);
+        }
+    }
+
+    fn list(&mut self, mine: String, theirs: String, notices: Vec<Notice>, event: &RequestId) {
+        let earlier = self.merges.iter().filter(|past| past.id.event == *event);
+        let id = MergeId {
+            event: event.clone(),
+            number: earlier.count(),
+        };
+        self.merges.push(PastMerge {
+            id,
+            mine,
+            theirs,
+            notices,
+        });
     }
 
     fn holds(&self, text: &str) -> bool {
@@ -287,8 +319,12 @@ impl Unsent {
         }
         let known = shown.text.clone();
         let onto = self.target(head);
-        let edit = |base, basis, text| {
-            DraftEdit::new(Change {
+        let save = self.outgoing.as_ref();
+        let replaces_outgoing = save.is_some_and(|save| save.result.text == known)
+            || (self.draft.as_ref()).is_some_and(|draft| draft.replaces_outgoing);
+        let edit = |base, basis, text| DraftEdit {
+            replaces_outgoing,
+            ..DraftEdit::new(Change {
                 base,
                 basis,
                 text,
@@ -325,7 +361,7 @@ impl Unsent {
                 if let MergeState::Merged(Merged { text, .. }) = &joined.merge {
                     let (base, basis) = self.next_base(draft);
                     let next = edit(base, basis, text.clone());
-                    self.replace_draft(self.outgoing.clone(), Some(joined), Some(&known));
+                    self.replace_draft(self.outgoing.clone(), Some(joined), Some(&known), &id);
                     next
                 } else {
                     // Three texts are open. The earlier one goes to the list.
@@ -333,7 +369,7 @@ impl Unsent {
                 }
             }
         };
-        self.replace_draft(self.outgoing.clone(), Some(next), Some(&known));
+        self.replace_draft(self.outgoing.clone(), Some(next), Some(&known), &id);
         let is_invalid = |save: &Outgoing| save.refused == Some(ErrorCode::Invalid);
         if self.draft.is_some() && self.outgoing.as_ref().is_some_and(is_invalid) {
             self.reopen_draft(head, id);
@@ -354,10 +390,10 @@ impl Unsent {
         {
             let next = DraftEdit::new(Change {
                 onto: head.clone(),
-                request_id: id,
+                request_id: id.clone(),
                 ..draft.change.clone()
             });
-            self.replace_draft(None, Some(next), None);
+            self.replace_draft(None, Some(next), None, &id);
         }
     }
 
@@ -386,7 +422,7 @@ impl Unsent {
                 request_id: if head.revision == save.change.onto.revision {
                     save.change.request_id.clone()
                 } else {
-                    id
+                    id.clone()
                 },
                 ..save.change.clone()
             },
@@ -396,11 +432,11 @@ impl Unsent {
             Some(draft) => Change {
                 basis: Basis::Unclear,
                 onto: head.clone(),
-                request_id: id,
+                request_id: id.clone(),
                 ..draft.change.clone()
             },
         };
-        self.replace_draft(None, Some(DraftEdit::new(next)), None);
+        self.replace_draft(None, Some(DraftEdit::new(next)), None, &id);
     }
 
     /// Answers the question with the id `question` about `head`. Returns `false` when that question
@@ -426,21 +462,21 @@ impl Unsent {
         }
         let result = merge::resolve(Some(conflict), text, &onto.text, &resolution)?;
         if self.outgoing.is_some() {
-            // The other text is this device's own and is on its way. So the answer is a change of
-            // it, and both texts go to the list.
-            let next = DraftEdit::new(Change {
-                base: onto.clone(),
-                basis: Basis::Screen,
-                text: result.text.clone(),
-                onto: onto.clone(),
-                request_id: id,
-            });
-            let answered = DraftEdit {
-                change: draft.change.clone(),
-                merge: MergeState::Merged(result),
+            // The other text is this device's own and is on its way, so the answer is a change of it.
+            // The server gets the answer alone, and the list keeps both versions.
+            let (mine, theirs) = (text.clone(), onto.text.clone());
+            let next = DraftEdit {
+                replaces_outgoing: true,
+                ..DraftEdit::new(Change {
+                    base: onto.clone(),
+                    basis: Basis::Screen,
+                    text: result.text,
+                    onto: onto.clone(),
+                    request_id: id.clone(),
+                })
             };
-            self.replace_draft(self.outgoing.clone(), Some(answered), None);
-            self.replace_draft(self.outgoing.clone(), Some(next), None);
+            self.list(mine.clone(), theirs, result.notices, &id);
+            self.replace_draft(self.outgoing.clone(), Some(next), Some(&mine), &id);
             return Ok(true);
         }
         let resolution = match resolution {
@@ -458,7 +494,7 @@ impl Unsent {
         };
         let save = Outgoing {
             change: Change {
-                request_id: id,
+                request_id: id.clone(),
                 ..draft.change.clone()
             },
             resolution: Some(resolution),
@@ -466,7 +502,7 @@ impl Unsent {
             unanswered: 0,
             refused: None,
         };
-        self.replace_draft(Some(save), None, None);
+        self.replace_draft(Some(save), None, None, &id);
         Ok(true)
     }
 
@@ -489,7 +525,8 @@ impl Unsent {
                 unanswered: 0,
                 refused: None,
             };
-            self.replace_draft(Some(save), None, None);
+            let id = save.change.request_id.clone();
+            self.replace_draft(Some(save), None, None, &id);
         }
         let save = self.outgoing.as_mut()?;
         if save.refused == Some(ErrorCode::Invalid) {
@@ -507,7 +544,7 @@ impl Unsent {
     }
 
     /// The server accepted the save that was sent and made `head`. The newest draft is `newest`.
-    pub(crate) fn draft_saved(&mut self, head: DraftHead, newest: &DraftHead) {
+    pub(crate) fn draft_saved(&mut self, head: DraftHead, newest: &DraftHead, id: &RequestId) {
         if self.sent_draft().is_none() {
             return;
         }
@@ -530,7 +567,7 @@ impl Unsent {
                 request_id: draft.change.request_id.clone(),
             })
         });
-        self.replace_draft(None, next, Some(&head.text));
+        self.replace_draft(None, next, Some(&head.text), id);
     }
 
     /// The server definitely refused the save that was sent. `newest` is the newest known draft.
@@ -561,7 +598,7 @@ impl Unsent {
     }
 
     /// The person has seen the merges up to `last`.
-    pub(crate) fn forget_merges(&mut self, last: &RequestId) {
+    pub(crate) fn forget_merges(&mut self, last: &MergeId) {
         if let Some(at) = self.merges.iter().position(|merge| merge.id == *last) {
             self.merges.drain(..=at);
         }

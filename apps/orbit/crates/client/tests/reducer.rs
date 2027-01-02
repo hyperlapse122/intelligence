@@ -1,12 +1,13 @@
 //! What holds for every order of events. The single cases are in `apps/orbit/tests/vectors`.
 //!
-//! A person types in two editors, another person changes the same draft on a small server, and the
-//! network loses, repeats and delays messages. Every piece of text has its own number, so none can
-//! vanish unseen.
+//! A person types in three editors that go stale on their own, another person changes the same draft
+//! on a small server, and the network loses, repeats and delays messages. Every text that the person
+//! wrote, decided or put aside has to be somewhere until the person is done with it. Every line that
+//! somebody types has its own number, so that no line can leave or come back unasked.
 
 use orbit_client::{
-    Client, Effect, Env, EraseTarget, Event, Failure, Held, MergeState, RefusedEvent, Replica,
-    Reply, Saved, SavedSpace, StoredPart, Unsent, reduce,
+    Basis, Client, Effect, Env, EraseTarget, Event, Failure, Held, MergeState, RefusedEvent,
+    Replica, Reply, Saved, SavedSpace, StoredPart, Unsent, reduce,
 };
 use orbit_rules::merge::{Conflict, Merge, Segment, merge, resolve};
 use orbit_types::{
@@ -17,13 +18,15 @@ use proptest::{
     collection::vec,
     prelude::*,
     sample::{Index, select},
-    test_runner::TestCaseError,
+    test_runner::{RngSeed, TestCaseError},
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const START: &str = "장소 본관\n시간 세 시\n준비물 노트북\n참석자 다섯 명";
+
+const EDITORS: usize = 3;
 
 /// One change of a text. The number that it writes is new every time.
 #[derive(Debug, Clone)]
@@ -46,14 +49,17 @@ enum Choice {
 #[derive(Debug, Clone)]
 enum Do {
     Sync,
-    /// One of two editors shows what the client has now, also an open question.
-    Look(bool),
+    /// One of the editors shows what the client has now, also an open question.
+    Look(usize),
     /// The person changes the text in one of the editors, which can be an old one.
-    Type(bool, Typing),
+    Type(usize, Typing),
+    /// The person goes back to a text that one of the editors showed before.
+    Undo(usize, Index),
     /// The person answers the question that one of the editors shows.
-    Resolve(bool, Choice),
+    Resolve(usize, Choice),
     Discard,
-    SeeMerges,
+    /// The person has seen the list up to one of its entries.
+    SeeMerges(Index),
     OtherTypes(Typing),
     /// The other person removes the line with the newest number.
     OtherRemoves,
@@ -101,6 +107,10 @@ fn choice() -> impl Strategy<Value = Choice> {
     ]
 }
 
+fn editor() -> impl Strategy<Value = usize> {
+    0..EDITORS
+}
+
 fn step() -> impl Strategy<Value = Do> {
     let codes = vec![
         ErrorCode::Invalid,
@@ -112,11 +122,12 @@ fn step() -> impl Strategy<Value = Do> {
     ];
     prop_oneof![
         8 => Just(Do::Sync),
-        4 => any::<bool>().prop_map(Do::Look),
-        8 => (any::<bool>(), typing()).prop_map(|(editor, change)| Do::Type(editor, change)),
-        5 => (any::<bool>(), choice()).prop_map(|(editor, choice)| Do::Resolve(editor, choice)),
+        5 => editor().prop_map(Do::Look),
+        10 => (editor(), typing()).prop_map(|(editor, change)| Do::Type(editor, change)),
+        2 => (editor(), any::<Index>()).prop_map(|(editor, at)| Do::Undo(editor, at)),
+        6 => (editor(), choice()).prop_map(|(editor, choice)| Do::Resolve(editor, choice)),
         1 => Just(Do::Discard),
-        1 => Just(Do::SeeMerges),
+        1 => any::<Index>().prop_map(Do::SeeMerges),
         4 => typing().prop_map(Do::OtherTypes),
         2 => Just(Do::OtherRemoves),
         3 => Just(Do::Queue),
@@ -124,7 +135,7 @@ fn step() -> impl Strategy<Value = Do> {
         1 => any::<Index>().prop_map(Do::DiscardGoal),
         24 => Just(Do::Answer),
         3 => any::<bool>().prop_map(Do::Lose),
-        3 => select(codes).prop_map(Do::Refuse),
+        4 => select(codes).prop_map(Do::Refuse),
         2 => any::<Index>().prop_map(Do::Replay),
         2 => Just(Do::Ask),
         2 => Just(Do::AskArrives),
@@ -197,9 +208,17 @@ struct Question {
 /// What the device holds of the draft.
 #[derive(Debug, Default)]
 struct Draft {
-    /// What the person wrote and decided, and what came of it, while the server does not have it.
+    /// What the person wrote and decided, while the server does not have it.
     texts: Vec<String>,
+    /// What the client made of it for the editor.
+    results: Vec<String>,
+    /// Both versions of every entry in the list.
+    listed: Vec<String>,
     question: Option<Question>,
+    /// What the person wrote, when only the person may choose between the complete versions.
+    unclear: Option<String>,
+    /// The save that is on its way.
+    outgoing: Option<RequestId>,
     /// The other side of every merge with changes to tell about.
     merged_with: Vec<String>,
     /// The server refused this result as invalid.
@@ -212,10 +231,17 @@ fn look_at(unsent: &Unsent) -> Draft {
     let mut out = Draft::default();
     let merges = unsent.merges.iter().map(|past| past.theirs.clone());
     out.merged_with.extend(merges);
+    let listed = unsent.merges.iter();
+    let listed = listed.flat_map(|past| [past.mine.clone(), past.theirs.clone()]);
+    out.listed.extend(listed);
     if let Some(save) = &unsent.outgoing {
         out.is_sending = true;
-        out.texts
-            .extend([save.change.text.clone(), save.result.text.clone()]);
+        out.outgoing = Some(save.change.request_id.clone());
+        out.texts.push(save.change.text.clone());
+        if save.resolution.is_some() {
+            out.texts.push(save.result.text.clone());
+        }
+        out.results.push(save.result.text.clone());
         if !save.result.notices.is_empty() {
             out.merged_with.push(save.change.onto.text.clone());
         }
@@ -223,8 +249,10 @@ fn look_at(unsent: &Unsent) -> Draft {
         out.invalid = is_invalid.then(|| save.result.text.clone());
     }
     if let Some(draft) = &unsent.draft {
-        out.texts
-            .extend([draft.change.text.clone(), draft.content().to_owned()]);
+        out.texts.push(draft.change.text.clone());
+        out.results.push(draft.content().to_owned());
+        let is_unclear = draft.change.basis == Basis::Unclear;
+        out.unclear = is_unclear.then(|| draft.change.text.clone());
         match &draft.merge {
             MergeState::Merged(merged) if !merged.notices.is_empty() => {
                 out.merged_with.push(draft.change.onto.text.clone());
@@ -264,8 +292,8 @@ struct Server {
     goals: BTreeMap<RequestId, String>,
     evidence: usize,
     period: u32,
-    /// Every text that came with a save it accepted.
-    received: Numbers,
+    /// The text of the person that came with each save it accepted.
+    received: BTreeSet<String>,
     has_goals: bool,
     can_read: bool,
     has_team: bool,
@@ -355,7 +383,7 @@ impl Server {
                 result.expect("the server can repeat the choice").text
             }
         };
-        self.received.extend(numbers(&save.text));
+        self.received.insert(save.text.clone());
         let head = self.push(text);
         if self.remembers_saves {
             self.saves.insert(save.request_id.clone(), head.clone());
@@ -389,16 +417,16 @@ struct World {
     rights: Rights,
     open: Option<(u64, u64, Command)>,
     earlier: Vec<Event>,
-    editors: [Option<DraftHead>; 2],
-    questions: [Option<Question>; 2],
-    /// Written numbers that nobody removed on purpose.
-    alive: Numbers,
-    /// Numbers in a version that a decision put aside. The server gets that version with the
-    /// decision, or the person finds it in the list.
-    put_aside: Numbers,
-    /// Those of `put_aside` that an answer about the own save put there. That answer is no decision
-    /// for the server, so the list alone tells the person about them.
-    only_listed: Numbers,
+    editors: [Option<DraftHead>; EDITORS],
+    questions: [Option<Question>; EDITORS],
+    /// What each editor showed before.
+    earlier_texts: [Vec<String>; EDITORS],
+    /// What the person wrote or decided and did not type over since. The server has it, or it is on
+    /// the device.
+    written: BTreeSet<String>,
+    /// Both versions of every answered question, apart from the one that was chosen. Typing does not
+    /// end them.
+    put_aside: BTreeSet<String>,
     /// The other side of every merge that the person was not told about yet.
     untold: BTreeSet<String>,
     /// A decision that is not sent yet: the head that it is about and the version of the person.
@@ -409,9 +437,8 @@ struct World {
     invalid_goals: BTreeSet<RequestId>,
     /// Numbers that the other person removed and nobody brought back on purpose.
     removed_by_other: Numbers,
-    /// Numbers in an edit that the server did not have when the other person removed them. The
-    /// person has to hear about that.
-    unheard: Numbers,
+    /// Numbers that the person took away at any time.
+    taken_away: Numbers,
     /// The goal that a request id stands for, and whether the server definitely refused it.
     goal_ids: BTreeMap<RequestId, (String, bool)>,
 }
@@ -426,7 +453,7 @@ impl World {
             goals: BTreeMap::new(),
             evidence: 0,
             period: 60,
-            received: Numbers::new(),
+            received: BTreeSet::new(),
             can_read: true,
             has_goals: true,
             has_team: true,
@@ -446,18 +473,18 @@ impl World {
             rights: Rights::default(),
             open: None,
             earlier: Vec::new(),
-            editors: [None, None],
-            questions: [None, None],
-            alive: Numbers::new(),
-            put_aside: Numbers::new(),
-            only_listed: Numbers::new(),
+            editors: Default::default(),
+            questions: Default::default(),
+            earlier_texts: Default::default(),
+            written: BTreeSet::new(),
+            put_aside: BTreeSet::new(),
             untold: BTreeSet::new(),
             decision: None,
             last_save: None,
             is_invalid: false,
             invalid_goals: BTreeSet::new(),
             removed_by_other: Numbers::new(),
-            unheard: Numbers::new(),
+            taken_away: Numbers::new(),
             goal_ids: BTreeMap::new(),
         }
     }
@@ -477,17 +504,23 @@ impl World {
         }
     }
 
-    /// The numbers that somebody can still find on the device, the list included.
-    fn kept(&self) -> Numbers {
-        let mut found = Numbers::new();
-        let on_disk = self.disk.get(&self.space).map(|saved| &saved.unsent);
+    /// The texts that somebody can still find, on the device or in the history of the server.
+    fn places(&self) -> BTreeSet<String> {
         let in_memory = self.replica().map(|replica| &replica.unsent);
-        for held in on_disk.into_iter().chain(in_memory) {
-            if let Held::Open(unsent) = held {
-                found.extend(numbers(&serde_json::to_string(unsent).unwrap()));
-            }
-        }
-        found
+        let on_disk = self.disk.get(&self.space).map(|saved| &saved.unsent);
+        // Sealed edits are only on the disk.
+        let held = [in_memory, on_disk].into_iter().flatten();
+        let mut held = held.filter_map(|held| match held {
+            Held::Open(unsent) => Some(look_at(unsent)),
+            Held::Sealed { .. } => None,
+        });
+        let held = held.next().unwrap_or_default();
+        let on_server = self.server.history.iter().map(|head| head.text.clone());
+        on_server
+            .chain(self.server.received.iter().cloned())
+            .chain(held.texts)
+            .chain(held.listed)
+            .collect()
     }
 
     fn send(&mut self, event: Event) -> Result<Vec<Effect>, TestCaseError> {
@@ -496,21 +529,19 @@ impl World {
             now: self.now,
             id: id(self.step),
         };
+        let before = self.draft();
         let is_edit = matches!(event, Event::EditDraft { .. });
+        let is_end = matches!(
+            event,
+            Event::ResolveDraft { .. } | Event::DiscardDraft { .. }
+        );
         let (client, effects) = reduce(std::mem::take(&mut self.client), event, &env);
         self.client = client;
         for effect in &effects {
             self.carry_out(effect)?;
         }
-        if self.draft().texts.is_empty() && is_edit {
-            // Nothing of the person is left that a merge could touch.
-            self.unheard.clear();
-        } else if self.draft().texts.is_empty() {
-            // The person took the whole edit back. What others change now is no merge.
-            let rows = self.replica().and_then(|replica| replica.rows.as_ref());
-            let known = rows.map(|rows| numbers(&rows.draft.text));
-            self.unheard
-                .retain(|number| !known.as_ref().is_some_and(|known| known.contains(number)));
+        if let Some(mine) = before.unclear.filter(|_| !is_end) {
+            self.check_question(&mine, is_edit, before.outgoing)?;
         }
         self.check(&effects)?;
         self.hear();
@@ -612,12 +643,13 @@ impl World {
                         *saved = SavedSpace::default();
                     }
                     if let Held::Open(unsent) = unsent {
-                        let mut told = numbers(&serde_json::to_string(&unsent.merges).unwrap());
+                        let held = look_at(&unsent);
+                        let mut told: BTreeSet<String> = held.listed.into_iter().collect();
                         if *lost_edits > 0 {
-                            told.extend(numbers(&serde_json::to_string(&unsent).unwrap()));
+                            told.extend(held.texts);
                         }
-                        self.forget(|number| told.contains(number));
-                        self.put_aside.retain(|number| !told.contains(number));
+                        self.written.retain(|text| !told.contains(text));
+                        self.put_aside.retain(|text| !told.contains(text));
                         if *lost_edits > 0 {
                             self.decision = None;
                             self.is_invalid = false;
@@ -639,20 +671,10 @@ impl World {
     }
 
     fn check(&self, effects: &[Effect]) -> Result<(), TestCaseError> {
-        let kept = self.kept();
-        let mut found = numbers(&self.server.head().text);
-        found.extend(&kept);
-        let gone: Vec<_> = self.alive.difference(&found).collect();
+        let found = self.places();
+        let all = self.written.iter().chain(&self.put_aside);
+        let gone: Vec<_> = all.filter(|text| !found.contains(*text)).collect();
         prop_assert!(gone.is_empty(), "text vanished: {gone:?} {effects:?}");
-        let unheard: Vec<_> = self.unheard.difference(&found).collect();
-        prop_assert!(unheard.is_empty(), "nobody was told about {unheard:?}");
-        let received =
-            |number: &&usize| !kept.contains(number) && !self.server.received.contains(number);
-        let gone: Vec<_> = self.put_aside.iter().filter(received).collect();
-        prop_assert!(
-            gone.is_empty(),
-            "the other version vanished: {gone:?} {effects:?}"
-        );
 
         let replica = self.replica();
         let readable = replica.and_then(|replica| replica.readable(self.now));
@@ -705,18 +727,23 @@ impl World {
         Ok(())
     }
 
-    fn forget(&mut self, is_known: impl Fn(&usize) -> bool) {
-        self.alive.retain(|number| !is_known(number));
-        self.unheard.retain(|number| !is_known(number));
-    }
-
-    /// The person or the other person knowingly replaced `before` with `after`.
-    fn replaced(&mut self, before: &str, after: &str) -> Numbers {
-        let after = numbers(after);
-        let gone: Numbers = numbers(before).difference(&after).copied().collect();
-        self.forget(|number| gone.contains(number));
-        self.put_aside.retain(|number| !gone.contains(number));
-        gone
+    /// Only the person ends a question about complete versions, or the end of a right. `mine` is
+    /// their version, and `save` was on its way while the question was open.
+    fn check_question(
+        &self,
+        mine: &str,
+        is_edit: bool,
+        save: Option<RequestId>,
+    ) -> Result<(), TestCaseError> {
+        let after = self.draft();
+        if after.unclear.is_none() && self.can_change() {
+            let is_new = after.outgoing.is_some() && after.outgoing != save;
+            prop_assert!(!is_new, "sent without an answer: {after:?}");
+            // Otherwise both versions say the same now.
+            let is_same = self.shown().as_deref() == Some(mine);
+            prop_assert!(is_edit || is_same, "the question is gone: {after:?}");
+        }
+        Ok(())
     }
 
     fn reply(&mut self, reply: Reply) -> Result<(), TestCaseError> {
@@ -849,58 +876,56 @@ impl World {
                 let space = Some(space);
                 self.send(Event::Sync { space })?;
             }
-            Do::Look(editor) => self.look(usize::from(editor)),
-            Do::Type(editor, change) => self.type_text(usize::from(editor), &change)?,
-            Do::Resolve(editor, choice) => self.resolve(usize::from(editor), &choice)?,
+            Do::Look(editor) => self.look(editor),
+            Do::Type(editor, change) => self.type_text(editor, &change)?,
+            Do::Undo(editor, at) => {
+                let earlier = &self.earlier_texts[editor];
+                if let (Some(shown), false) = (self.editors[editor].clone(), earlier.is_empty()) {
+                    let text = earlier[at.index(earlier.len())].clone();
+                    self.write(editor, &shown, text)?;
+                }
+            }
+            Do::Resolve(editor, choice) => self.resolve(editor, &choice)?,
             Do::Discard => {
-                let listed = self.found_in_list();
-                let head = numbers(&self.server.head().text);
-                let gone = self.unsaved();
-                self.put_aside
-                    .retain(|number| listed.contains(number) || !gone.contains(number));
-                self.forget(|number| {
-                    gone.contains(number) && !listed.contains(number) && !head.contains(number)
-                });
-                self.editors = [None, None];
-                self.questions = [None, None];
-                let can_discard = self.can_change();
-                if can_discard {
+                self.editors = Default::default();
+                self.questions = Default::default();
+                if self.can_change() {
+                    let listed = self.draft().listed;
+                    self.written.retain(|text| listed.contains(text));
+                    self.put_aside.retain(|text| listed.contains(text));
                     self.decision = None;
+                    // The same text is a new one from now on.
+                    self.last_save = None;
                     self.is_invalid = false;
                     self.untold.clear();
                     self.send(Event::DiscardDraft { space })?;
                     self.hear();
                 }
             }
-            Do::SeeMerges => {
-                let listed = self.found_in_list();
+            Do::SeeMerges(at) => {
                 let Some(Held::Open(unsent)) = self.replica().map(|r| &r.unsent) else {
                     return Ok(());
                 };
-                let Some(last) = unsent.merges.last().map(|merge| merge.id.clone()) else {
+                let unsent = unsent.clone();
+                if unsent.merges.is_empty() || !self.can_change() {
                     return Ok(());
+                }
+                let (seen, rest) = unsent.merges.split_at(at.index(unsent.merges.len()) + 1);
+                let is_seen = |text: &String| {
+                    seen.iter()
+                        .any(|past| [&past.mine, &past.theirs].contains(&text))
                 };
-                if !self.can_change() {
-                    return Ok(());
-                }
-                let mut rest = self.unsaved();
-                if rest.is_empty() {
-                    rest = numbers(&self.server.head().text);
-                    // A save that was discarded too late can still become the head.
-                    let open = self.open.as_ref().map(|(_, _, command)| &command.action);
-                    if let Some(Action::SaveDraft(save)) = open {
-                        let saved = numbers(&serde_json::to_string(save).unwrap());
-                        rest.retain(|number| saved.contains(number));
-                    }
-                }
-                let is_seen = |number: &usize| listed.contains(number) && !rest.contains(number);
-                self.forget(is_seen);
-                let only_listed = std::mem::take(&mut self.only_listed);
-                self.put_aside.retain(|number| {
-                    !is_seen(number) && !(only_listed.contains(number) && listed.contains(number))
-                });
+                let current = look_at(&unsent).texts;
+                self.put_aside.retain(|text| !is_seen(text));
+                self.written
+                    .retain(|text| !is_seen(text) || current.contains(text));
                 self.untold.clear();
+                let last = seen.last().unwrap().id.clone();
                 self.send(Event::MergeSeen { space, last })?;
+                let Some(Held::Open(unsent)) = self.replica().map(|r| &r.unsent) else {
+                    unreachable!("the edits were open");
+                };
+                prop_assert_eq!(&unsent.merges[..], rest, "the wrong merges are left");
                 self.hear();
             }
             Do::OtherTypes(change) => {
@@ -1024,8 +1049,8 @@ impl World {
                 self.asked = None;
                 self.answer_on_screen = false;
                 self.found_on_screen = false;
-                self.editors = [None, None];
-                self.questions = [None, None];
+                self.editors = Default::default();
+                self.questions = Default::default();
                 self.sign_in()?;
             }
             Do::SignOut => {
@@ -1038,18 +1063,25 @@ impl World {
     }
 
     fn other_saves(&mut self, text: String) {
-        let before = self.server.head().text.clone();
-        let removed = self.replaced(&before, &text);
-        let last = self.last_save.as_ref().map(|last| &last.id);
-        let is_accepted = last.is_some_and(|id| self.server.accepted.contains(id));
-        if let Some(text) = self.shown_edit().filter(|_| !is_accepted) {
-            self.unheard.extend(removed.intersection(&numbers(&text)));
-        }
-        self.removed_by_other.extend(removed);
-        self.alive
-            .extend(numbers(&text).difference(&numbers(&before)));
+        let (before, after) = (numbers(&self.server.head().text), numbers(&text));
+        let removed = before.difference(&after);
+        // A line that the person wrote back into a draft that is not sent is their own line again.
+        let own = self.written_back();
+        self.removed_by_other
+            .extend(removed.filter(|number| !own.contains(number)));
         self.server.push(text);
         self.step += 1;
+    }
+
+    /// The numbers that the draft has and the text below it does not.
+    fn written_back(&self) -> Numbers {
+        let Some(Held::Open(unsent)) = self.disk.get(&self.space).map(|saved| &saved.unsent) else {
+            return Numbers::new();
+        };
+        let change = unsent.draft.as_ref().map(|draft| &draft.change);
+        change.map_or_else(Numbers::new, |change| {
+            &numbers(&change.text) - &numbers(&change.base.text)
+        })
     }
 
     fn sign_in(&mut self) -> Result<(), TestCaseError> {
@@ -1082,6 +1114,10 @@ impl World {
             |number: &&usize| !before.contains(number) && self.removed_by_other.contains(number);
         let returned: Vec<_> = after.iter().filter(is_back).collect();
         prop_assert!(returned.is_empty(), "came back unasked: {returned:?}");
+        let is_missing =
+            |number: &&usize| !after.contains(number) && !self.taken_away.contains(number);
+        let missing: Vec<_> = before.iter().filter(is_missing).collect();
+        prop_assert!(missing.is_empty(), "nobody removed {missing:?}");
         if let Action::SubmitGoal(goal) = &command.action {
             let twice = accepted
                 .iter()
@@ -1138,11 +1174,13 @@ impl World {
             self.editors[editor] = None;
             return Ok(());
         }
-        let new: Numbers = numbers(&text)
-            .difference(&numbers(&shown.text))
-            .copied()
-            .collect();
-        self.replaced(&shown.text, &text);
+        if shown.text == text {
+            return Ok(());
+        }
+        self.took_away(&shown.text, &text);
+        self.written.remove(&shown.text);
+        // Otherwise the person typed what the client has already made of other texts.
+        let is_new = !self.draft().results.contains(&text);
         let before = self.shown();
         self.send(Event::EditDraft {
             space: self.space.clone(),
@@ -1150,17 +1188,24 @@ impl World {
             text: text.clone(),
         })?;
         self.changed(&before);
-        self.alive.extend(new);
+        if is_new {
+            self.written.insert(text.clone());
+        }
         self.check(&[])?;
+        self.earlier_texts[editor].push(shown.text.clone());
         let revision = shown.revision.clone();
         self.editors[editor] = Some(DraftHead { revision, text });
         self.questions[editor] = None;
         Ok(())
     }
 
-    /// What the editor shows while the server does not have it.
-    fn shown_edit(&self) -> Option<String> {
-        self.shown().filter(|_| !self.draft().texts.is_empty())
+    /// The person knowingly replaced `before` with `after`.
+    fn took_away(&mut self, before: &str, after: &str) {
+        let (before, after) = (numbers(before), numbers(after));
+        self.taken_away.extend(before.difference(&after));
+        for number in after.difference(&before) {
+            self.removed_by_other.remove(number);
+        }
     }
 
     fn shown(&self) -> Option<String> {
@@ -1221,20 +1266,16 @@ impl World {
         let result = resolve(Some(&question.conflict), &mine, &head.text, &resolution);
         let result = result.expect("the question can be answered").text;
         if is_open {
-            let dropped: Numbers = numbers(&format!("{mine}{}", head.text))
-                .difference(&numbers(&result))
-                .copied()
-                .collect();
-            self.forget(|number| dropped.contains(number));
-            let own: Numbers = dropped.intersection(&numbers(&mine)).copied().collect();
-            self.only_listed.retain(|number| !own.contains(number));
-            if is_sending {
-                self.only_listed.extend(&own);
-            }
-            self.put_aside.extend(own);
+            self.took_away(&format!("{mine}{}", head.text), &result);
             let chosen = numbers(&result);
             self.removed_by_other
                 .retain(|number| !chosen.contains(number));
+            for version in [&mine, &head.text] {
+                self.written.remove(version);
+                if *version != result {
+                    self.put_aside.insert(version.clone());
+                }
+            }
             if !is_sending {
                 self.decision = Some((head.revision.clone(), mine));
             }
@@ -1252,18 +1293,12 @@ impl World {
         prop_assert_eq!(is_refused, !is_open, "an answer to another question");
         if is_open {
             self.changed(&shown);
-            self.alive.extend(numbers(&result));
+            self.written.insert(result.clone());
             self.check(&effects)?;
             prop_assert_eq!(self.shown(), Some(result));
             self.look(editor);
         }
         Ok(())
-    }
-
-    /// The numbers in the texts that the server does not have yet.
-    fn unsaved(&self) -> Numbers {
-        let texts = self.draft().texts.into_iter();
-        texts.flat_map(|text| numbers(&text)).collect()
     }
 
     /// With a healthy server everything that is not invalid arrives.
@@ -1286,8 +1321,8 @@ impl World {
                 "a round without end: {:?}",
                 self.client
             );
-            self.act(Do::Look(false))?;
-            self.act(Do::Resolve(false, Choice::Mine))?;
+            self.act(Do::Look(0))?;
+            self.act(Do::Resolve(0, Choice::Mine))?;
         }
         let replica = self.replica().expect("no replica");
         prop_assert!(replica.round.is_none() && !replica.is_evidence_open);
@@ -1305,13 +1340,6 @@ impl World {
             prop_assert_eq!(&replica.draft(self.now).unwrap(), self.server.head());
         }
         Ok(())
-    }
-
-    fn found_in_list(&self) -> Numbers {
-        match self.replica().map(|replica| &replica.unsent) {
-            Some(Held::Open(unsent)) => numbers(&serde_json::to_string(&unsent.merges).unwrap()),
-            _ => Numbers::new(),
-        }
     }
 
     fn goal(&self, at: Index) -> Option<(RequestId, String)> {
@@ -1335,17 +1363,21 @@ impl World {
     }
 }
 
-fn cases() -> u32 {
-    let cases = std::env::var("PROPTEST_CASES").ok();
-    cases.and_then(|cases| cases.parse().ok()).unwrap_or(300)
+/// The same cases every time. `PROPTEST_CASES` asks for a longer run, which gets new ones.
+fn config() -> ProptestConfig {
+    let mut config = ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    if std::env::var("PROPTEST_CASES").is_err() {
+        config.cases = 300;
+        config.rng_seed = RngSeed::Fixed(10);
+    }
+    config
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: cases(),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(config())]
 
     #[test]
     fn nothing_is_lost_shown_too_long_or_sent_twice(
@@ -1357,7 +1389,7 @@ proptest! {
         let space = if in_team { Space::Team(team) } else { Space::Personal };
         let mut world = World::new(space, remembers_saves);
         world.sign_in()?;
-        for action in [Do::Sync, Do::Answer, Do::Answer, Do::Look(false)] {
+        for action in [Do::Sync, Do::Answer, Do::Answer, Do::Look(0)] {
             world.act(action)?;
         }
         for (action, pause) in steps {
@@ -1374,18 +1406,17 @@ mod scenes {
 
     type Outcome = Result<(), TestCaseError>;
 
-    /// A synchronized draft of three lines, open in both editors.
+    /// A synchronized draft of three lines, open in every editor.
     fn start() -> Result<World, TestCaseError> {
         let mut world = World::new(Space::Personal, true);
         world.server.push("A\nB\nC".to_owned());
         world.sign_in()?;
         world.sync()?;
-        world.look(0);
-        world.look(1);
+        (0..EDITORS).for_each(|editor| world.look(editor));
         Ok(world)
     }
 
-    /// The person and somebody else changed the first line. Both editors show the question.
+    /// The person and somebody else changed the first line. Two editors show the question.
     fn asked() -> Result<World, TestCaseError> {
         let mut world = start()?;
         world.type_over(0, "local [1]\nB\nC")?;
@@ -1423,6 +1454,28 @@ mod scenes {
 
         fn head(&self) -> &str {
             &self.server.head().text
+        }
+
+        fn unsent(&self) -> &Unsent {
+            match &self.replica().unwrap().unsent {
+                Held::Open(unsent) => unsent,
+                Held::Sealed { .. } => unreachable!(),
+            }
+        }
+
+        /// The person has seen the whole list.
+        fn see_all(&mut self) -> Outcome {
+            let Some(last) = self.unsent().merges.last().map(|past| past.id.clone()) else {
+                return Ok(());
+            };
+            let space = self.space.clone();
+            let current = self.draft().texts;
+            self.written.retain(|text| current.contains(text));
+            self.put_aside.clear();
+            self.untold.clear();
+            self.send(Event::MergeSeen { space, last })?;
+            prop_assert!(self.unsent().merges.is_empty());
+            Ok(())
         }
     }
 
@@ -1466,10 +1519,10 @@ mod scenes {
         let mut world = asked()?;
         world.answer_question(0, Resolution::Theirs)?;
         world.type_over(0, "remote [2]\nB\nC! [3]")?;
-        world.act(Do::SeeMerges)?;
+        world.see_all()?;
         world.sync()?;
         prop_assert!(
-            world.server.received.contains(&1),
+            world.server.received.contains("local [1]\nB\nC"),
             "the other version is lost"
         );
         prop_assert_eq!(world.head(), "remote [2]\nB\nC! [3]");
@@ -1538,5 +1591,120 @@ mod scenes {
             prop_assert!(!world.found_on_screen);
         }
         Ok(())
+    }
+
+    /// A save is on its way, and an editor that is older than it gets another text.
+    fn asked_while_saving() -> Result<World, TestCaseError> {
+        let mut world = start()?;
+        world.type_over(0, "first [1]\nB\nC")?;
+        world.act(Do::Sync)?;
+        world.act(Do::Answer)?;
+        world.type_over(1, "second [2]\nB\nC")?;
+        world.look(1);
+        Ok(world)
+    }
+
+    #[test]
+    fn an_answer_keeps_the_own_save_that_it_puts_aside() -> Outcome {
+        for code in [ErrorCode::Conflict, ErrorCode::Invalid] {
+            let mut world = asked_while_saving()?;
+            world.answer_question(1, Resolution::Mine)?;
+            world.act(Do::Refuse(code))?;
+            // The answer listed it, so the refusal does not do it again.
+            let first = "first [1]\nB\nC";
+            let count = world
+                .draft()
+                .listed
+                .iter()
+                .filter(|text| *text == first)
+                .count();
+            prop_assert_eq!(count, 1);
+            world.finish()?;
+            world.settle()?;
+            prop_assert_eq!(world.head(), "second [2]\nB\nC");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_save_that_ends_answers_no_question() -> Outcome {
+        for is_accepted in [true, false] {
+            let mut world = start()?;
+            world.type_over(0, "first [1]\nB\nC")?;
+            world.act(Do::Sync)?;
+            world.act(Do::Answer)?;
+            world.look(0);
+            world.look(1);
+            world.type_over(0, "second [2]\nB\nC")?;
+            world.type_over(1, "third [3]\nB\nC")?;
+            prop_assert!(world.draft().unclear.is_some());
+            if !is_accepted {
+                world.other_saves("A\nB\nC\nD [4]".to_owned());
+            }
+            world.finish()?;
+            world.sync()?;
+            prop_assert!(!world.head().contains("third"));
+            world.look(2);
+            world.answer_question(2, Resolution::Theirs)?;
+            world.settle()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn going_back_to_an_older_text_keeps_it() -> Outcome {
+        let mut world = start()?;
+        world.type_over(0, "first [1]\nB\nC")?;
+        world.look(1);
+        world.type_over(0, "A\nB\nC")?;
+        world.type_over(1, "first [1]!\nB\nC")?;
+        world.type_over(1, "first [1]\nB\nC")?;
+        prop_assert!(world.draft().listed.contains(&"first [1]\nB\nC".to_owned()));
+        world.settle()
+    }
+
+    #[test]
+    fn typing_while_a_save_is_refused_lists_no_partial_text() -> Outcome {
+        for code in [ErrorCode::Conflict, ErrorCode::Invalid] {
+            let mut world = start()?;
+            world.type_over(0, "lo\nB\nC")?;
+            world.act(Do::Sync)?;
+            world.act(Do::Answer)?;
+            world.type_over(0, "loc\nB\nC")?;
+            world.type_over(0, "loca\nB\nC")?;
+            world.act(Do::Refuse(code))?;
+            world.finish()?;
+            world.sync()?;
+            prop_assert_eq!(world.head(), "loca\nB\nC");
+            prop_assert!(world.draft().listed.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_that_is_taken_back_lists_no_draft_of_the_server() -> Outcome {
+        let mut world = start()?;
+        world.type_over(0, "A!\nB\nC")?;
+        world.other_saves("A\nB\nC\nD [1]".to_owned());
+        world.act(Do::Sync)?;
+        world.act(Do::Answer)?;
+        world.act(Do::Refuse(ErrorCode::Denied))?;
+        world.type_over(0, "A\nB\nC")?;
+        prop_assert!(world.draft().listed.is_empty());
+        world.settle()
+    }
+
+    /// An old editor overtakes a decision, and the next delta lists both the version that the
+    /// decision put aside and the one it chose.
+    #[test]
+    fn two_entries_of_one_event_are_both_seen() -> Outcome {
+        let mut world = asked()?;
+        world.answer_question(0, Resolution::Text("handwritten [3]\nB\nC".to_owned()))?;
+        world.type_over(2, "lobby [4]\nB\nC")?;
+        world.other_saves("roof [5]\nB\nC".to_owned());
+        world.act(Do::Sync)?;
+        world.act(Do::Answer)?;
+        prop_assert_eq!(world.unsent().merges.len(), 2);
+        world.see_all()
     }
 }

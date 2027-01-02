@@ -2281,7 +2281,10 @@
                 "part": {
                   "unsent": {
                     "edits": 0,
-                    "unsent": {"draft": null, "merges": [{"id": "00000000000000000000000000000050"}]}
+                    "unsent": {
+                      "draft": null,
+                      "merges": [{"id": {"event": "00000000000000000000000000000050", "number": 0}}]
+                    }
                   }
                 }
               }
@@ -2329,7 +2332,12 @@
               "epoch": 1,
               "unsent": {
                 "merges": [
-                  {"id": "00000000000000000000000000000050", "mine": "가!\n나\n다", "theirs": "가!\n나\n다?", "notices": []}
+                  {
+                    "id": {"event": "00000000000000000000000000000050", "number": 0},
+                    "mine": "가!\n나\n다",
+                    "theirs": "가!\n나\n다?",
+                    "notices": []
+                  }
                 ]
               }
             }
@@ -2337,7 +2345,11 @@
           "effects": [{"sync_ended": {"space": "personal", "retry": false}}],
           "state": {
             "account": {
-              "spaces": {"personal": {"unsent": {"open": {"merges": [{"id": "00000000000000000000000000000050"}]}}}}
+              "spaces": {
+                "personal": {
+                  "unsent": {"open": {"merges": [{"id": {"event": "00000000000000000000000000000050", "number": 0}}]}}
+                }
+              }
             }
           }
         }

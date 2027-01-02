@@ -79,7 +79,7 @@ pub enum Event {
     /// The person has seen the list of past merges up to the one with the id `last`.
     MergeSeen {
         space: Space,
-        last: RequestId,
+        last: MergeId,
     },
     QueueGoal {
         space: Space,

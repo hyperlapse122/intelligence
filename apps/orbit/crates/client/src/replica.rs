@@ -637,9 +637,9 @@ impl Replica {
             rows.draft = head.clone();
             self.store_rows(false, context);
         }
-        self.update_unsent(context, |newest, unsent, _| {
+        self.update_unsent(context, |newest, unsent, id| {
             let newest = newest.unwrap_or(&head).clone();
-            unsent.draft_saved(head, &newest);
+            unsent.draft_saved(head, &newest, &id);
         });
     }
 

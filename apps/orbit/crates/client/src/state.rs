@@ -63,11 +63,19 @@ pub struct Rows {
     pub agenda_incomplete: bool,
 }
 
-/// A merge or a decision that the editor has left behind. Saving `mine` or `theirs` again
+/// Names one entry of the list of past merges. One event can list several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeId {
+    /// The random id of the event that listed it.
+    pub event: RequestId,
+    pub number: usize,
+}
+
+/// A text, a merge or a decision that the editor has left behind. Saving `mine` or `theirs` again
 /// restores that version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PastMerge {
-    pub id: RequestId,
+    pub id: MergeId,
     pub mine: String,
     pub theirs: String,
     pub notices: Vec<Notice>,
