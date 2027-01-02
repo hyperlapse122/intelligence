@@ -242,7 +242,7 @@ internal fun personalRequest(kind: String, id: String, values: Map<String, Strin
         }
     }
     return if (kind == "plan") data.put("op", "plan")
-        else obj("op" to "save", "record" to data.put("kind", kind).put("id", id))
+        else obj("op" to "save", "expected" to Obj.NULL, "record" to data.put("kind", kind).put("id", id))
 }
 
 private fun describe(row: Obj): String {
