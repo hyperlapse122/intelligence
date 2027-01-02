@@ -1,0 +1,20 @@
+[package]
+name = "orbit-rules"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+orbit-types = { path = "../types" }
+serde.workspace = true
+serde_json.workspace = true
+# The bundled zone data gives every platform the same answer.
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
+similar = { version = "3.3", default-features = false, features = ["std"] }
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.14"
+
+[dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
