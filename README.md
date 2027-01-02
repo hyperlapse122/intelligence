@@ -41,9 +41,13 @@ command. The default scope is your home directory. Codex reads
 `.claude/skills` symlink.
 
 The project includes `intelligence-checks` for local verification,
-Apollo's `rust-best-practices` for the Rust workspace, Cloudflare's `cf-cli`
-and `workers-best-practices` for apps/cloud, `swift-concurrency` for Apple
-clients and Google's `testing-setup` for Android tests.
+`rust-best-practices` for the Rust workspace, `swift-concurrency` for Apple
+clients and `testing-setup` for Android tests. Orbit uses `python-type-safety`
+and `uv-package-manager`. The .NET wrapper uses `csharp-refactoring`,
+`dotnet-breaking-changes` and `msbuild` for its public API and SDK targets.
+
+The `cloudflare/skills` entry uses `name = "*"` to install every skill at
+the pinned commit. Review additions and removals before changing its `ref`.
 
 - To update the checks, edit [the source](skills/intelligence-checks/SKILL.md)
   and rerun setup in each existing worktree.

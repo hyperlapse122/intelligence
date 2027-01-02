@@ -11,12 +11,7 @@ source = "apollographql/skills"
 ref = "7bb6475737811c4e20d6cee177d582b091ad44e0"
 
 [[skills]]
-name = "cf-cli"
-source = "cloudflare/skills"
-ref = "632f781b4a1f889050af7dbf70e83375135ba1ad"
-
-[[skills]]
-name = "workers-best-practices"
+name = "*"
 source = "cloudflare/skills"
 ref = "632f781b4a1f889050af7dbf70e83375135ba1ad"
 
@@ -30,3 +25,33 @@ name = "testing-setup"
 source = "android/skills"
 path = "testing/testing-setup"
 ref = "c3391a1fd07434c7d4e4b34838cbca26e5f569d0"
+
+[[skills]]
+name = "python-type-safety"
+source = "wshobson/agents"
+path = "plugins/python-development/skills/python-type-safety"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "uv-package-manager"
+source = "wshobson/agents"
+path = "plugins/python-development/skills/uv-package-manager"
+ref = "6bd882757248cbe78282d8625b61fec169bf3045"
+
+[[skills]]
+name = "csharp-refactoring"
+source = "dotnet/skills"
+path = "plugins/dotnet/skills/csharp-refactoring"
+ref = "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412"
+
+[[skills]]
+name = "msbuild"
+source = "dotnet/skills"
+path = "plugins/dotnet/skills/msbuild"
+ref = "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412"
+
+[[skills]]
+name = "dotnet-breaking-changes"
+source = "dotnet/skills"
+path = "plugins/dotnet/skills/dotnet-breaking-changes"
+ref = "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412"
