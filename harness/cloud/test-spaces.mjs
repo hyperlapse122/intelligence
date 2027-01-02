@@ -71,7 +71,7 @@ const providers = mockProviders({
     assert.deepEqual([authorization,key,version],[undefined,undefined,provider==="anthropic"?"2026-10-21":undefined]);
     assert.deepEqual(Object.entries(headers).filter(([name])=>name.startsWith("cf-aig-")).sort(),[
       ["cf-aig-authorization","Bearer gateway-token-4d1f"],["cf-aig-byok-alias","default"],
-      ["cf-aig-collect-log","false"],["cf-aig-no-wholesale","true"],["cf-aig-skip-cache","true"]]);
+      ["cf-aig-collect-log","false"],["cf-aig-max-attempts","1"],["cf-aig-no-wholesale","true"],["cf-aig-skip-cache","true"]]);
   },
   reply: (goal,messages,body) => ({content:body.stream?"hello":"ok"}),
 });

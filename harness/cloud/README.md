@@ -46,8 +46,8 @@ alias. The gateway needs these settings:
 - Turn on authentication.
 - Turn on "Require provider credentials". Each request also sends `cf-aig-no-wholesale`, so
   Cloudflare never pays for a call with the credits of the account when a key is missing.
-- Turn off "Retry Requests", because a repeated call can be paid twice. No request header turns
-  retries off.
+- Turn off "Retry Requests", because a repeated call can be paid twice. Each request also sends
+  `cf-aig-max-attempts: 1`, but nobody has tried yet whether a real gateway then never retries.
 
 To search memory by meaning, set `INTELLIGENCE_EMBEDDING_MODEL` to an OpenRouter embedding model
 that can return 768 dimensions, such as `openai/text-embedding-3-small`. You can set, change or

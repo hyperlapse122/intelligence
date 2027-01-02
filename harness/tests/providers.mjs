@@ -225,7 +225,11 @@ export function providerTests(host) {
     });
 
     check('a reply of ' + provider + ' that may have been paid for is never followed by a fallback', async () => {
-      const uncertain = [['lost', null], ['timeout', { status: 504, body: '{}' }], ['gateway', { status: 524 }]];
+      // AI Gateway got no answer from the provider.
+      const silent = [{ code: 2005, message: 'Failed to get response from provider' }];
+      const uncertain = [['lost', null], ['timeout', { status: 504, body: '{}' }], ['gateway', { status: 524 }],
+        ['silent', { status: 400, body: JSON.stringify({ success: false, error: silent }) }],
+        ['silent too', { status: 400, body: JSON.stringify({ success: false, errors: silent }) }]];
       for (const [name, reply] of uncertain) {
         const { run, calls } = await drive(provider, name + ' ' + provider, reply);
         assert.equal(run.status, 'Unknown', name);

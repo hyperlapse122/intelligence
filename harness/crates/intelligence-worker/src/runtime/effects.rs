@@ -187,6 +187,8 @@ fn gateway(env: &Env, provider: Provider, path: &str) -> Result<(String, Headers
     headers.set("cf-aig-byok-alias", "default")?;
     // Without a stored key the gateway would pay for the call with the credits of the account.
     headers.set("cf-aig-no-wholesale", "true")?;
+    // A repeated call can be paid twice.
+    headers.set("cf-aig-max-attempts", "1")?;
     headers.set("cf-aig-skip-cache", "true")?;
     headers.set("cf-aig-collect-log", "false")?;
     let name = match provider {

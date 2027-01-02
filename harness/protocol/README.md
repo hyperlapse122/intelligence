@@ -107,7 +107,7 @@ Memory and artifacts that a run wrote belong to the space. They are not sealed a
 ## Lost model calls
 
 A step saves that it has started before it sends anything. Until it ends, the status is `Running` and every other action
-gets 409. When the host stops, the connection to the model breaks, or the provider reports a timeout or an error inside
-its answer, nobody knows whether the model ran to its end. The run then shows the status `Unknown`, at the latest five minutes after the start, and counts one request in
+gets 409. When the host stops, the connection to the model breaks, or the provider or the gateway reports a timeout, a missing
+answer or an error inside an answer, nobody knows whether the model ran to its end. The run then shows the status `Unknown`, at the latest five minutes after the start, and counts one request in
 `unmetered_requests`. The harness never repeats such a call by itself. The app decides: `retry` sends it again and may
 pay twice, `cancel` or a delete gives it up. An answer that still arrives before the decision is saved.

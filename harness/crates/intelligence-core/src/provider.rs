@@ -16,6 +16,9 @@ pub enum Provider {
 /// Bytes of a reply that a host reads. The longest text fits with escapes and reasoning.
 pub const REPLY_LIMIT: usize = 1024 * 1024;
 
+/// The code of AI Gateway for a request that it passed on without getting an answer.
+const NO_ANSWER: u32 = 2005;
+
 /// What came of a model call. A provider also charges for calls without an answer, so what it
 /// reported as used stands apart from how the call ended.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -221,6 +224,11 @@ impl Provider {
             ),
         };
         let kind = known.iter().find(|known| *kind == **known);
+        let gateway = [&body["error"], &body["errors"]];
+        let mut codes = gateway.into_iter().filter_map(Value::as_array).flatten();
+        if codes.any(|error| error["code"] == NO_ANSWER) {
+            return End::Uncertain;
+        }
         match (status, kind) {
             // The model may have answered although this came back.
             (408 | 504 | 524, _) | (_, Some(&("timeout_error" | "timeout"))) => End::Uncertain,

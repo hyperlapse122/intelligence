@@ -278,6 +278,14 @@ fn only_an_error_status_says_that_no_model_ran() {
         for status in [408, 504, 524] {
             assert_eq!(end(provider.reply("m", status, b"")), uncertain);
         }
+        // AI Gateway passed the request on and got no answer.
+        for list in ["error", "errors"] {
+            let body = |code: u32| json!({"success":false,list:[{"code":code}]}).to_string();
+            let silent = provider.reply("m", 400, body(2005).as_bytes());
+            assert_eq!(end(silent), uncertain);
+            let other = provider.reply("m", 400, body(2044).as_bytes());
+            assert_eq!(end(other), json!({"Failed":"Upstream returned HTTP 400"}));
+        }
         for body in [&b""[..], b"<html>", br#"{"content":[{"type":"te"#] {
             assert_eq!(end(provider.reply("m", 200, body)), uncertain);
             for status in [400, 401, 429, 500, 502, 503, 529] {

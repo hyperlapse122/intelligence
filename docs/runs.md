@@ -114,10 +114,13 @@ have answered and charged for it:
 - HTTP 408, 504 and 524, and a timeout that the provider names under another status
 - an error inside an answer or a stream that began with HTTP 200
 - an answer that is lost or cut off
+- error 2005 of AI Gateway, which got no answer from the provider
 
 Any other error status fails the run. Its message holds the status and a kind of error that
 the provider documents, and no other text of the provider. A refused or truncated answer
-also fails the run, and its tokens count. Delegates have no tools by default.
+also fails the run, and its tokens count. A refusal that Anthropic does not bill counts at
+its full price too, because the unbilled categories may change and the budget must not fall
+short. Delegates have no tools by default.
 
 `usage` lists each call. `cache_read_tokens` and `cache_write_tokens` are the parts of
 `prompt_tokens` that a provider bills at their own rates.
