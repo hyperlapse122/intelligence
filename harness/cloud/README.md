@@ -51,11 +51,12 @@ alias. The gateway needs these settings:
 
 To search memory by meaning, set `INTELLIGENCE_EMBEDDING_MODEL` to an OpenRouter embedding model
 that can return 768 dimensions, such as `openai/text-embedding-3-small`. You can set, change or
-remove it at any time. Without it the Worker searches memory by words and does not use Vectorize. Set the Worker secret `AI_GATEWAY_TOKEN` and
-[register each app](../protocol/README.md#let-an-app-in). Set `BROWSER_ORIGINS` to a comma-separated list of HTTPS
-origins you authorize. An empty value disables browsing. Browser Run uses the
-Worker binding and applies a same-origin request filter. Memory changes can take
-time to appear in Vectorize search.
+remove it at any time. Without it the Worker searches memory by words and uses Vectorize only to
+delete the old vector of an entry that changes. Set the Worker secret `AI_GATEWAY_TOKEN` and
+[register each app](../protocol/README.md#let-an-app-in). Set `BROWSER_ORIGINS` to a comma-separated
+list of HTTPS origins you authorize. An empty value disables browsing. Browser Run uses the Worker
+binding and applies a same-origin request filter. Memory changes take some seconds to appear in
+Vectorize, and until then a search finds them by their words.
 
 Use `pnpm run build` to package the Worker. To validate the package without
 uploading it, run `pnpm exec cf deploy --prebuilt --dry-run` from this directory.

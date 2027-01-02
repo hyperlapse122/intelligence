@@ -76,11 +76,17 @@ const providers = mockProviders({
   reply: (goal,messages,body) => ({content:body.stream?"hello":"ok"}),
 });
 // Vectorize in this process, so that it outlives a restart of the Worker.
-const index = {vectors:new Map(),upserts:[],
+const index = {vectors:new Map(),upserts:[],deleted:[],waiting:[],most:50,
+  // Vectorize answers first and shows a change some seconds later.
+  settle() { for (const change of index.waiting.splice(0)) change(); },
   upsert([vector]) {
     assert.deepEqual([vector.values.length,vector.metadata],[768,undefined]);
-    index.vectors.set(vector.id,vector);
+    index.waiting.push(()=>index.vectors.set(vector.id,vector));
     return index.upserts.push(vector)>1;  // The acknowledgement of the first one gets lost.
+  },
+  deleteByIds(ids) {
+    index.waiting.push(()=>ids.forEach(id=>index.vectors.delete(id)));
+    return index.deleted.push(...ids)>1;
   },
   query({vector,namespace,topK}) {
     const size=v=>Math.hypot(...v);
@@ -88,7 +94,7 @@ const index = {vectors:new Map(),upserts:[],
       ({id,score:values.reduce((sum,value,i)=>sum+value*vector[i],0)/size(values)/size(vector)}));
     near.sort((a,b)=>b.score-a.score);
     // An entry of another space and a repeated one must not reach a result.
-    return {matches:[{id:"memory-999",score:0.99,metadata:{text:"foreign"}},...near.slice(0,topK),...near.slice(0,1)]};
+    return {matches:[{id:"memory-999",score:0.99,metadata:{text:"foreign"}},...near.slice(0,Math.min(topK,index.most)),...near.slice(0,1)]};
   },
 };
 async function serve(request,response) {
@@ -140,6 +146,7 @@ const host = {
     await host.restart();
   },
   found: ({matches}) => matches.map(({metadata})=>metadata.key),
+  repair: () => host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"}),
   stream: async (who,id) => (await consume(who,"/stream/"+id)).text(),
   async expire() {
     const {outcome} = await host.harness.scheduled({scheduledTime:new Date(),cron:"*/5 * * * *"});
@@ -283,7 +290,7 @@ test("memory without an embedding model is found by its words", async () => {
   const {count,matches}=JSON.parse(found.run.messages.at(-1).content);
   assert.equal(count,1);
   assert.deepEqual([matches[0].score,matches[0].metadata],[1,{key:"plain",text:"A red Orchid"}]);
-  const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
+  const repair=await host.repair();
   assert.equal(repair.outcome,"ok");
   assert.equal(embeddings(),before);
 });

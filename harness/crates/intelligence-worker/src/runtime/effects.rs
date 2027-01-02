@@ -6,7 +6,7 @@ use intelligence_core::{
     trace::{HEADER, TraceId, TraceResult},
 };
 use intelligence_database::{
-    d1::{Embedder, Store},
+    d1::{Embedder, Found, PLACES, Store},
     orm::DbErr,
 };
 use sha2::{Digest, Sha256};
@@ -26,6 +26,8 @@ use worker::{
 const MAX_TOOL_TEXT: usize = 16 * 1024;
 /// What the Vectorize index was created with.
 const DIMENSIONS: u32 = 768;
+/// How many vectors a query asks for. Some are out of date, and a search drops them.
+const HITS: u32 = 50;
 const MAX_REPAIRED_SPACES: u64 = 100;
 
 pub async fn execute(
@@ -67,9 +69,12 @@ async fn tool(env: &Env, db: &Store, name: &str, input: &Value, trace: &TraceId)
             let key = key(input)?;
             let value = text(input, "value")?;
             let Some(model) = embedding_model(env)? else {
-                db.remember(key, value)
+                let id = db
+                    .remember(key, value)
                     .await
                     .map_err(super::storage_error)?;
+                // A vector of the earlier text would take a place in the index. A search drops it anyway.
+                let _ = forget(env, &id).await;
                 return Ok("Saved memory".into());
             };
             let embedder = embedder(&model);
@@ -242,6 +247,12 @@ async fn upsert(
     Ok(())
 }
 
+async fn forget(env: &Env, id: &str) -> Result<()> {
+    let ids = serialize(&json!([format!("memory-{id}")]))?;
+    call(&binding(env, "SEARCH")?, "deleteByIds", &[ids]).await?;
+    Ok(())
+}
+
 async fn embed(
     env: &Env,
     embedder: Embedder<'_>,
@@ -307,17 +318,19 @@ async fn repair(env: &Env, db: &Store, embedder: Embedder<'_>, trace: &TraceId) 
 async fn search(env: &Env, db: &Store, query: &str, trace: &TraceId) -> Result<String> {
     let model = embedding_model(env)?;
     let embedder = model.as_deref().map(embedder);
-    let near = match embedder {
+    let mut near = match embedder {
         Some(embedder) => {
-            repair(env, db, embedder, trace).await?;
+            // The entry keeps waiting, and its words find it until then.
+            let _ = repair(env, db, embedder, trace).await;
             let vector = embed(env, embedder, query, trace).await?;
             nearest(env, db, embedder, &vector).await?
         }
         None => Vec::new(),
     };
-    let words = db.matching(embedder, query).await;
+    let words = db.matching(query, &near).await;
     let words = words.map_err(super::storage_error)?;
-    let entries = |rows: Vec<(String, f64, String, String)>| {
+    near.truncate(PLACES);
+    let entries = |rows: Vec<Found>| {
         rows.into_iter()
             .map(|(id, score, key, value)| {
                 json!({"id":id,"score":score,"metadata":{"key":key,"text":memory::excerpt(&value)}})
@@ -333,16 +346,15 @@ async fn nearest(
     db: &Store,
     embedder: Embedder<'_>,
     vector: &[f32],
-) -> Result<Vec<(String, f64, String, String)>> {
+) -> Result<Vec<Found>> {
     let index = binding(env, "SEARCH")?;
-    let options = json!({"namespace":namespace(db, embedder),"topK":5,"returnMetadata":"none"});
+    let options = json!({"namespace":namespace(db, embedder),"topK":HITS,"returnMetadata":"none"});
     let query = [Float32Array::from(vector).into(), serialize(&options)?];
     let matches: Value = serde_wasm_bindgen::from_value(call(&index, "query", &query).await?)?;
     let hits = matches["matches"]
         .as_array()
         .ok_or("Missing vector matches")?
         .iter()
-        .take(5)
         .filter_map(|hit| Some((hit["id"].as_str()?.to_owned(), hit["score"].as_f64()?)))
         .collect::<Vec<_>>();
     db.ranked_memory(embedder, &hits)

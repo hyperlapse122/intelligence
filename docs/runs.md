@@ -173,11 +173,13 @@ the parent's budget. Changing either grant blocks checkpoint resumption.
 
 ## Memory search
 
-Both hosts search memory in the same way. Each vector is stored with its model and width, and
-a search compares only vectors of the current ones. Entries without such a vector are found
-by their words, so memory stays searchable when you turn embeddings on or off or change the
-model. The Worker embeds waiting entries again, one in each search and one per space on its
-repair schedule. The native service embeds an entry when it is written.
+Both hosts search memory in the same way. Each vector is stored with its model and width, and a
+search compares only vectors of the current ones. Entries that it does not find this way are
+found by their words, so memory stays searchable when you turn embeddings on or off or change
+the model. The Worker embeds waiting entries again, one in each search and one per space on its
+repair schedule. An entry that the model refuses waits and holds back no other. Vectorize shows
+a new vector some seconds late, and words find the entry until then. The native service embeds
+an entry when it is written.
 
 A result has up to five entries by meaning and five by words, in turns. A value above
 2 KiB is cut, and an entry that no longer fits into the tool output is left out.

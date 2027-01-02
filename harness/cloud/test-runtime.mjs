@@ -97,6 +97,7 @@ export function runtimeTests(host) {
     assert.equal(repair.outcome,"ok");
     assert.equal((await host.db.prepare("SELECT embedding_model FROM memory WHERE tenant='removed_home'").first()).embedding_model,null);
     assert.equal((await host.db.prepare("SELECT embedding_model FROM memory WHERE tenant='alpha_home' AND key='memo'").first()).embedding_model,"embedder");
+    host.index.settle();
     const ranked=await post("/runs/memory/step",undefined,written.version);
     assert.equal(ranked.run.status,"Ready");
     const results=JSON.parse(ranked.run.messages.at(-1).content);

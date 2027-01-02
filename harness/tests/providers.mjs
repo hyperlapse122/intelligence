@@ -59,7 +59,7 @@ export function mockProviders({ held, credentials, reply }) {
     (provider === 'anthropic' ? anthropic : openrouter)(body, message, usage);
   const mock = {
     calls,
-    /** The vector of a request for one, when a test needs more than equal vectors. */
+    /** The vector of a request for one, or `{ status }`, when a test needs more than equal vectors. */
     embed: undefined,
     /**
      * What the next calls for this goal get: a message, `{ status, body }`, or `null` for a lost
@@ -86,6 +86,7 @@ export function mockProviders({ held, credentials, reply }) {
       }
       if (path.at(-1) === 'embeddings') {
         const embedding = await mock.embed?.(body) ?? Array(body.dimensions ?? 2).fill(0.25);
+        if (embedding.status) return response.writeHead(embedding.status).end('{}');
         return response.end(JSON.stringify({ data: [{ embedding }] }));
       }
       assert.equal(path.join('/'), provider === 'anthropic' ? 'v1/messages' : 'chat/completions');

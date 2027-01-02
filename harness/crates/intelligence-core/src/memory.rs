@@ -16,9 +16,8 @@ pub fn excerpt(text: &str) -> String {
     format!("{start}{more}")
 }
 
-/// Joins the nearest entries with entries that were found by their words, because they have no
-/// vector of the current model. No score compares the two, so they take turns. An entry that does
-/// not fit makes room for the next.
+/// Joins the nearest entries with other entries that were found by their words. No score compares
+/// the two, so they take turns. An entry that does not fit makes room for the next.
 pub fn join(nearest: Vec<Value>, matching: Vec<Value>) -> Vec<Value> {
     let (mut nearest, mut matching) = (nearest.into_iter(), matching.into_iter());
     let turns = std::iter::from_fn(|| match (nearest.next(), matching.next()) {

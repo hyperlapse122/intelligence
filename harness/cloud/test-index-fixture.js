@@ -32,6 +32,7 @@ const index = model => {
   };
   return {
     upsert: vectors => ask("upsert", vectors),
+    deleteByIds: ids => ask("deleteByIds", ids),
     query: (vector, options) => ask("query", {vector:[...vector], ...options}),
   };
 };

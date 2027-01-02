@@ -6,7 +6,7 @@ use crate::entities::cloud::memory;
 pub use proxy::connect;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait,
+    QueryOrder, QuerySelect,
     sea_query::{Expr, ExprTrait, OnConflict, Query, SimpleExpr},
 };
 
@@ -29,6 +29,16 @@ impl Embedder<'_> {
             [sea_orm::Value::from(self.model), self.width.into()],
         )
     }
+}
+
+/// Entries that a search takes from the index, and as many again that it finds by their words.
+pub const PLACES: usize = 5;
+
+/// The id of a vector, a score, and the key and value of its entry.
+pub type Found = (String, f64, String, String);
+
+fn rowid(vector: &str) -> Option<i64> {
+    vector.strip_prefix("memory-")?.parse().ok()
 }
 
 pub struct Store {
@@ -83,13 +93,9 @@ impl Store {
         &self,
         embedder: Embedder<'_>,
         hits: &[(String, f64)],
-    ) -> Result<Vec<(String, f64, String, String)>, DbErr> {
+    ) -> Result<Vec<Found>, DbErr> {
         use memory::Column::{Key, Tenant, Value};
-        let ids: Vec<i64> = hits
-            .iter()
-            .take(5)
-            .filter_map(|(id, _)| id.strip_prefix("memory-")?.parse::<i64>().ok())
-            .collect();
+        let ids: Vec<i64> = hits.iter().filter_map(|(id, _)| rowid(id)).collect();
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -114,20 +120,16 @@ impl Store {
         }
         Ok(hits
             .iter()
-            .take(5)
             .filter_map(|(id, score)| {
                 let (key, value) = records.remove(id)?;
                 Some((id.clone(), *score, key, value))
             })
             .collect())
     }
-    /// Entries ranked by the share of the words of the query that they contain, in the shape of
-    /// [`Self::ranked_memory`] and without those that it can find.
-    pub async fn matching(
-        &self,
-        embedder: Option<Embedder<'_>>,
-        query: &str,
-    ) -> Result<Vec<(String, f64, String, String)>, DbErr> {
+    /// Entries ranked by the share of the words of the query that they contain. `near` is what
+    /// [`Self::ranked_memory`] found. Its first [`PLACES`] are in the result already. The index shows
+    /// a vector some time after it took it, so entries that it did not return go before the others.
+    pub async fn matching(&self, query: &str, near: &[Found]) -> Result<Vec<Found>, DbErr> {
         use memory::Column::{Key, Tenant, Value};
         let words: Vec<_> = query.split_whitespace().take(16).collect();
         let mut score = Expr::cust("0");
@@ -137,6 +139,13 @@ impl Store {
                 [*word],
             ));
         }
+        // D1 allows 100 parameters, and these are numbers.
+        let among = |found: &[Found]| {
+            let ids = found.iter().filter_map(|(id, ..)| rowid(id));
+            let ids: Vec<_> = ids.map(|id| id.to_string()).collect();
+            Expr::cust(format!("rowid IN ({})", ids.join(",")))
+        };
+        let (taken, _) = near.split_at(near.len().min(PLACES));
         // D1 returns the columns of a row in the order of their names.
         let rows: Vec<(String, i64, String, String)> = memory::Entity::find()
             .select_only()
@@ -146,10 +155,11 @@ impl Store {
             .expr_as(Expr::cust("'memory-' || rowid"), "vector_id")
             .filter(Tenant.eq(&self.tenant))
             .filter(score.clone().gt(0))
-            .apply_if(embedder, |rows, embedder| rows.filter(embedder.missing()))
+            .filter(among(taken).not())
+            .order_by_asc(among(near))
             .order_by(score, sea_orm::Order::Desc)
             .order_by_asc(Key)
-            .limit(5)
+            .limit(PLACES as u64)
             .into_tuple()
             .all(&self.db)
             .await?;
@@ -170,6 +180,7 @@ impl Store {
         self.index(embedder, key, value, &id, &mut upsert).await
     }
 
+    /// One waiting entry. A random one, so that an entry that keeps failing cannot hold back the others.
     pub async fn pending_index(
         &self,
         embedder: Embedder<'_>,
@@ -182,7 +193,7 @@ impl Store {
             .filter(Tenant.eq(&self.tenant))
             .filter(embedder.missing())
             .filter(Expr::cust(APP_HAS_KEY))
-            .order_by_asc(Key)
+            .order_by_asc(Expr::cust("random()"))
             .into_tuple()
             .one(&self.db)
             .await
@@ -362,13 +373,13 @@ mod tests {
         store.remember("flower", "a red ORCHID in spring").await?;
         store.remember("meal", "soup").await?;
         space("bob_home").remember("other", "red orchid").await?;
-        let found = store.matching(None, "red orchid").await?;
+        let found = store.matching("red orchid", &[]).await?;
         let found: Vec<_> = found
             .iter()
             .map(|(_, score, key, _)| (key.as_str(), *score))
             .collect();
         assert_eq!(found, [("flower", 1.), ("color", 0.5)]);
-        assert!(store.matching(None, "x' = 'x").await?.is_empty());
+        assert!(store.matching("x' = 'x", &[]).await?.is_empty());
         Ok(())
     }
 
@@ -432,8 +443,9 @@ mod tests {
         let hits = [("memory-7".to_owned(), 1.)];
         // Neither way finds an entry that the other one finds too.
         let check = async |embedder: Embedder<'_>, indexed: bool| {
-            let near = store.ranked_memory(embedder, &hits).await?.len();
-            let words = store.matching(Some(embedder), "orchid").await?.len();
+            let near = store.ranked_memory(embedder, &hits).await?;
+            let words = store.matching("orchid", &near).await?.len();
+            let near = near.len();
             let waits = store.pending_index(embedder).await?.is_some();
             let spaces = Store::pending(&db, embedder, 9).await?.len();
             let found = (near, words, waits, spaces);
@@ -445,7 +457,7 @@ mod tests {
                     (0, 1, true, 1)
                 }
             );
-            assert_eq!(store.matching(None, "orchid").await?.len(), 1);
+            assert_eq!(store.matching("orchid", &[]).await?.len(), 1);
             Ok::<_, DbErr>(())
         };
         check(CURRENT, false).await?;
