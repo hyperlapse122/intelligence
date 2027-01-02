@@ -129,6 +129,12 @@ final class Transport: NSObject, URLSessionTaskDelegate {
     }
 }
 
+func canReviseResearch(_ plan: Object) -> Bool {
+    guard let status = plan["status"] as? String,
+          let spent = plan["spent"] as? Int, let budget = plan["budget"] as? Int else { return false }
+    return !["expired", "cancelled", "exhausted"].contains(status) && spent < budget
+}
+
 func goalAnswer(_ response: Object) -> String? {
     guard let results = response["results"] as? Object,
           let reason = results["reason"] as? Object else { return nil }

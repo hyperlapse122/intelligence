@@ -3,6 +3,11 @@ import CryptoKit
 
 @main struct Checks {
     @MainActor static func main() async throws {
+        for status in ["expired", "cancelled", "exhausted"] {
+            precondition(!canReviseResearch(["status":status,"spent":1,"budget":2]))
+        }
+        precondition(!canReviseResearch(["status":"completed","spent":1,"budget":1]))
+        precondition(canReviseResearch(["status":"paused","spent":1,"budget":2]))
         let manual: Object = ["has_result":false,"results":["reason":["answer":"Atlas [0]"]]]
         precondition(goalAnswer(manual) == "Atlas [0]")
         precondition(goalAnswer(["state":"pending"]) == nil)

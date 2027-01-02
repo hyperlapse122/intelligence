@@ -123,10 +123,11 @@ internal class Orbit(
         save(root)
     }
 
-    fun sync(root: Obj, team: String, loadDelta: Boolean = true) {
+    fun sync(root: Obj, team: String, preflight: Boolean = false, remoteAction: String? = null) {
         if (!root.has("token")) return
         val scope = root.child("scopes").child(team)
-        if (loadDelta) delta(root, team, scope)
+        // A preflight only describes the state before a direct server mutation.
+        if (!preflight || remoteAction == "decide" || remoteAction == "run") delta(root, team, scope)
         var draftFailure: Rejected? = null
         val edit = scope.optJSONObject("edit")
         if (edit != null && !scope.conflict()) {
