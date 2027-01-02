@@ -383,19 +383,32 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                 preview?.let { snapshot ->
                     val batch = snapshot.getJSONArray("items")
                     val existing = snapshot.getJSONArray("existing")
-                    val replacements = (0 until batch.length()).count { existing.getBoolean(it) }
-                    item { Text("새 기록 ${batch.length() - replacements}건 · 기존 기록 덮어쓰기 ${replacements}건") }
+                    val matches = (0 until batch.length()).count { batch.getJSONObject(it).has("legacy_id") }
+                    val replacements = (0 until batch.length()).count { existing.getBoolean(it) } - matches
+                    item { Text("새 기록 ${batch.length() - replacements - matches}건 · 기존 기록 덮어쓰기 ${replacements}건") }
                     items(batch.length()) { index ->
-                        val action = if (existing.getBoolean(index)) "덮어쓰기" else "추가"
+                        val action = when {
+                            batch.getJSONObject(index).has("legacy_id") -> "출처 확인"
+                            existing.getBoolean(index) -> "덮어쓰기"
+                            else -> "추가"
+                        }
                         Text("$action · ${describe(batch.getJSONObject(index))}")
                     }
                     item {
-                        Button({
-                            m.online("personal_insights", obj("op" to "import_health", "records" to batch, "version" to snapshot.getString("version")),
-                                { it.getJSONArray("items").length() }) {
+                        fun save(separate: Boolean) {
+                            val args = obj("op" to "import_health", "records" to batch,
+                                "version" to snapshot.getString("version"), "keep_separate" to separate)
+                            m.online("personal_insights", args, { it.getJSONArray("items").length() }) {
                                 raw = ""; preview = null; message = "개인 기록 ${it}건을 저장했습니다."
                             }
-                        }, enabled = !m.busy) { Text("${batch.length()}건 저장") }
+                        }
+                        if (matches > 0) {
+                            Text("출처 확인 ${matches}건은 출처가 없는 이전 기록과 ID 및 측정값이 일치합니다. 모두 같은 출처라면 연결하세요. 별도로 저장하면 두 기록이 모두 남습니다.")
+                            Button({ save(false) }, enabled = !m.busy) { Text("기존 기록에 출처 연결 후 저장") }
+                            TextButton({ save(true) }, enabled = !m.busy) { Text("별도 기록으로 저장") }
+                        } else {
+                            Button({ save(false) }, enabled = !m.busy) { Text("${batch.length()}건 저장") }
+                        }
                     }
                 }
             }

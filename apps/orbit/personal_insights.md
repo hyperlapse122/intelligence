@@ -61,8 +61,11 @@ for preview and submits only the validated records to `import_health` on confirm
   measurement across imports, so different providers can reuse a local ID.
   Orbit hashes the URI locally. Without it, Orbit uses the Observation ID
   or, if absent, the timestamp and measurement. Keep those IDs unique across
-  sources. Earlier imports did not retain the URI, so check the preview for
-  duplicates when importing an older Bundle again.
+  sources. Earlier imports did not retain the URI. When a single candidate
+  matches both the old ID and all measurement fields, the preview offers to
+  link that record to the source or save both separately. Linking replaces
+  the old ID with the source-specific one. If sources are mixed, review
+  separate files. Changed or ambiguous measurements require manual review.
   Only import your own observations. Orbit does not verify patient identity.
 
 ## Summary

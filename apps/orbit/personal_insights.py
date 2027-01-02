@@ -351,6 +351,84 @@ def _plan(app, state, records, plans, operation, request):
     return {**plan, "pending": True}
 
 
+def _health_batch(state, records, items, legacy_ids, body):
+    deleted = state.get("deleted_personal_ids", {})
+    keys = {(row["kind"], row["id"]) for row in items}
+    if type(body.get("keep_separate", False)) is not bool:
+        raise ValueError("Expected a boolean import choice")
+    prior = [records.get(row["kind"], {}).get(row["id"]) for row in items]
+    # Older imports discarded the source URI. Only offer to link an
+    # exact, unambiguous match, never infer identity from a value alone.
+    health = records.get("health", {})
+    matches = {}
+    for row, old in zip(items, prior, strict=True):
+        legacy = legacy_ids.get(row["id"])
+        if (
+            legacy
+            and old is None
+            and ("health", legacy) not in keys
+            and health.get(legacy) == dict(row, id=legacy)
+        ):
+            matches[row["id"]] = legacy
+    counts = Counter(matches.values())
+    matches = {key: old for key, old in matches.items() if counts[old] == 1}
+    bindings = [
+        [
+            row["kind"],
+            row["id"],
+            old,
+            deleted.get(digest([row["kind"], row["id"]]), 0),
+        ]
+        for row, old in zip(items, prior, strict=True)
+    ]
+    if matches:
+        bindings.append(
+            [
+                [
+                    key,
+                    legacy,
+                    health[legacy],
+                    deleted.get(digest(["health", legacy]), 0),
+                ]
+                for key, legacy in sorted(matches.items())
+            ]
+        )
+    version = digest(bindings)
+    if body["op"] == "preview_health":
+        return {
+            "items": [
+                dict(row, legacy_id=matches[row["id"]]) if row["id"] in matches else row
+                for row in items
+            ],
+            "version": version,
+            "existing": [
+                old is not None or row["id"] in matches
+                for row, old in zip(items, prior, strict=True)
+            ],
+        }
+    if "version" in body and body["version"] != version:
+        if prior == items:
+            return {"items": items}
+        raise FileExistsError("Preview outdated")
+    if legacy_ids != matches:
+        raise FileExistsError("Preview outdated")
+    if not body.get("keep_separate", False):
+        for legacy in matches.values():
+            del health[legacy]
+            marker = digest(["health", legacy])
+            state.setdefault("deleted_personal_ids", {})[marker] = (
+                deleted.get(marker, 0) + 1
+            )
+            state.get("personal_delete_receipts", {}).pop(marker, None)
+    if "version" not in body:
+        for old, new in zip(prior, items, strict=True):
+            if old is None and digest([new["kind"], new["id"]]) in deleted:
+                raise FileExistsError("Preview required to restore a measurement")
+            if old and old != new:
+                raise FileExistsError("Preview required before replacing a measurement")
+    return {"items": [_save(records, item) for item in items]}
+
+
 def dispatch(app, team, body):
     if team is not None:
         raise PermissionError("Personal scope required")
@@ -379,13 +457,23 @@ def dispatch(app, team, body):
         kind = _kind(body.get("kind")) if op == "delete" or "kind" in body else None
         key = identifier(body.get("id")) if op == "delete" else None
     elif op in ("preview_health", "import_health"):
+        legacy_ids = {}
         raw = (
-            preview_records(body.get("text"))
+            preview_records(body.get("text"), legacy_ids=legacy_ids)
             if op == "preview_health" and "records" not in body
             else body.get("records")
         )
         if not isinstance(raw, list) or not 1 <= len(raw) <= 500:
             raise ValueError("Import 1 to 500 health or exercise records")
+        if op == "import_health":
+            raw = [dict(row) if isinstance(row, dict) else row for row in raw]
+            for row in raw:
+                if isinstance(row, dict) and "legacy_id" in row:
+                    if row.get("kind") != "health" or "version" not in body:
+                        raise ValueError("Expected a reviewed measurement")
+                    legacy_ids[identifier(row.get("id"))] = identifier(
+                        row.pop("legacy_id")
+                    )
         items = [_record(item) for item in raw]
         keys = {(item["kind"], item["id"]) for item in items}
         if len(keys) != len(items) or any(
@@ -441,37 +529,7 @@ def dispatch(app, team, body):
                     receipts.pop(marker, None)
             return result
         if op in ("preview_health", "import_health"):
-            prior = [records.get(row["kind"], {}).get(row["id"]) for row in items]
-            version = digest(
-                [
-                    [
-                        row["kind"],
-                        row["id"],
-                        old,
-                        deleted.get(digest([row["kind"], row["id"]]), 0),
-                    ]
-                    for row, old in zip(items, prior, strict=True)
-                ]
-            )
-            if op == "preview_health":
-                return {
-                    "items": items,
-                    "version": version,
-                    "existing": [old is not None for old in prior],
-                }
-            if "version" in body and body["version"] != version and prior != items:
-                raise FileExistsError("Preview outdated")
-            if "version" not in body:
-                for old, new in zip(prior, items, strict=True):
-                    if old is None and digest([new["kind"], new["id"]]) in deleted:
-                        raise FileExistsError(
-                            "Preview required to restore a measurement"
-                        )
-                    if old and old != new:
-                        raise FileExistsError(
-                            "Preview required before replacing a measurement"
-                        )
-            return {"items": [_save(records, item) for item in items]}
+            return _health_batch(state, records, items, legacy_ids, body)
         if op == "summary":
             return _summary(records, plans, day, app.zone)
         return _plan(app, state, records, plans, operation, request)

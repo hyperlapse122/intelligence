@@ -200,6 +200,48 @@ class PersonalInsightsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview(a, a)
 
+    def test_legacy_bundle_reconciliation(self):
+        for key in ("link", "separate", "concurrent"):
+            source = {
+                "resourceType": "Observation",
+                "id": key,
+                "effectiveDateTime": "2027-01-01",
+                "code": {"text": "Weight"},
+                "valueQuantity": {"value": 60, "unit": "kg"},
+            }
+            old = self.call("preview_health", text=json.dumps(source))["items"][0]
+            self.call("import_health", records=[old])
+            entry = {
+                "fullUrl": f"https://one.invalid/Observation/{key}",
+                "resource": source,
+            }
+            text = json.dumps({"resourceType": "Bundle", "entry": [entry]})
+            review = self.call("preview_health", text=text)
+            self.assertEqual(review["existing"], [True])
+            self.assertEqual(review["items"][0]["legacy_id"], old["id"])
+            args = {
+                "records": review["items"],
+                "version": review["version"],
+                "keep_separate": key == "separate",
+            }
+            if key == "concurrent":
+                self.call("save", record=old | {"value": 61}, expected=old)
+                with self.assertRaises(FileExistsError):
+                    self.call("import_health", **args)
+                self.assertEqual(
+                    self.call("preview_health", text=text)["existing"], [False]
+                )
+                continue
+            saved = self.call("import_health", **args)
+            self.assertEqual(saved, self.call("import_health", **args))
+            self.assertNotIn("legacy_id", saved["items"][0])
+            rows = self.call("list", kind="health")["items"]
+            self.assertEqual(old in rows, key == "separate")
+            self.assertEqual(
+                self.call("preview_health", text=text)["items"], saved["items"]
+            )
+        self.assertEqual(len(self.call("list", kind="health")["items"]), 4)
+
     def test_preview_rejects_invalid_batches(self):
         for text in (
             "date,metric,value,unit\n2026-01-01,Weight,60,kg\n2026-01-02,Weight,nan,kg",
