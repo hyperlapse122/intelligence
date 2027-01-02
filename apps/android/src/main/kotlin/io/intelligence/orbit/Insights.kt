@@ -212,7 +212,7 @@ private val kinds = mapOf("goal" to "생활 목표", "habit" to "습관", "habit
     "health" to "건강 측정", "exercise" to "운동", "expense" to "지출", "subscription" to "구독",
     "trip" to "여행", "contact" to "연락처")
 private val fields = mapOf(
-    "goal" to listOf("name", "action"),
+    "goal" to listOf("name", "action", "target_date"),
     "habit" to listOf("name"),
     "habit_log" to listOf("habit_id", "date"),
     "health" to listOf("date", "metric", "value", "unit"),
@@ -220,10 +220,12 @@ private val fields = mapOf(
     "expense" to listOf("date", "name", "amount", "currency"),
     "subscription" to listOf("name", "amount", "currency", "cadence", "next_date"),
     "trip" to listOf("location", "zone", "start_date", "end_date"),
-    "contact" to listOf("name", "relationship"),
+    "contact" to listOf("name", "relationship", "email", "phone", "birthday"),
     "plan" to listOf("goal_id", "date", "time", "minutes"),
 )
-private val labels = mapOf("name" to "이름", "action" to "일정 제목", "date" to "날짜",
+private val optionalFields = setOf("target_date", "email", "phone", "birthday")
+private val labels = mapOf("target_date" to "목표일", "email" to "이메일", "phone" to "전화번호",
+    "birthday" to "생일", "name" to "이름", "action" to "일정 제목", "date" to "날짜",
     "metric" to "측정 항목", "value" to "측정값", "unit" to "단위", "activity" to "운동 종류",
     "minutes" to "소요 시간 (1~1440분)", "amount" to "금액", "currency" to "통화 코드 (예시 KRW)",
     "cadence" to "결제 주기", "next_date" to "다음 결제일", "location" to "여행지",
@@ -231,10 +233,15 @@ private val labels = mapOf("name" to "이름", "action" to "일정 제목", "dat
     "relationship" to "관계", "time" to "시작 시간 (HH:MM)", "goal_id" to "생활 목표", "habit_id" to "습관")
 private val cadences = mapOf("weekly" to "매주", "monthly" to "매월", "yearly" to "매년")
 
-internal fun personalRequest(kind: String, id: String, values: Map<String, String>): Obj? {
+internal fun personalRequest(kind: String, id: String, values: Map<String, String>, original: Obj? = null): Obj? {
+    if (original != null && (original.optString("kind") != kind || original.optString("id") != id)) return null
     val data = Obj()
     for (key in fields.getValue(kind)) {
-        val raw = values[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val raw = values[key]?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            if (key in optionalFields) continue
+            return null
+        }
         when (key) {
             "minutes" -> data.put(key, raw.toIntOrNull()?.takeIf { it in 1..1440 } ?: return null)
             "value" -> data.put(key, raw.toDoubleOrNull()?.takeIf { it in -1e15..1e15 } ?: return null)
@@ -242,13 +249,16 @@ internal fun personalRequest(kind: String, id: String, values: Map<String, Strin
             else -> data.put(key, raw)
         }
     }
+    if (kind == "health" && original != null && original.optString("date") == data.getString("date")) {
+        original.opt("measured_at")?.let { data.put("measured_at", it) }
+    }
     return if (kind == "plan") data.put("op", "plan").put("operation", id)
-        else obj("op" to "save", "expected" to Obj.NULL, "record" to data.put("kind", kind).put("id", id))
+        else obj("op" to "save", "expected" to (original ?: Obj.NULL), "record" to data.put("kind", kind).put("id", id))
 }
 
 private fun describe(row: Obj): String {
     val kind = row.getString("kind")
-    return fields.getValue(kind).joinToString(" · ") {
+    return fields.getValue(kind).filter { row.has(it) }.joinToString(" · ") {
         val value = row.get(it).toString()
         if (it == "cadence") cadences[value] ?: value else value
     }
@@ -286,15 +296,24 @@ internal fun PersonalPanel(m: OrbitModel) {
         put("import_health", "건강·운동 기록 가져오기")
     }
     var selected by rememberSaveable { mutableStateOf(modes.keys.first()) }
-    PersonalForm(m, modes, selected.takeIf { it in modes } ?: modes.keys.first()) { selected = it }
+    var editing by remember { mutableStateOf<Obj?>(null) }
+    val mode = editing?.getString("kind") ?: selected.takeIf { it in modes } ?: modes.keys.first()
+    PersonalForm(m, modes, mode, editing, { editing = it }) { selected = it }
 }
 
 @Composable
-private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String, select: (String) -> Unit) {
-    key(mode) {
+private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String,
+    original: Obj?, editRecord: (Obj?) -> Unit, select: (String) -> Unit) {
+    key(mode, original) {
         var message by remember { mutableStateOf("") }
-        var id by remember { mutableStateOf(requestID()) }
-        val values = remember { mutableStateMapOf<String, String>() }
+        var id by remember { mutableStateOf(original?.getString("id") ?: requestID()) }
+        val values = remember {
+            mutableStateMapOf<String, String>().apply {
+                if (original != null) for (field in fields.getValue(mode)) {
+                    if (original.has(field)) put(field, original.get(field).toString())
+                }
+            }
+        }
         var options by remember { mutableStateOf<Map<String, String>?>(null) }
         var lines by remember { mutableStateOf<List<String>?>(null) }
         var saved by remember { mutableStateOf<List<Obj>?>(null) }
@@ -318,7 +337,11 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
         if (relation != null || mode == "summary" || mode == "records") LoadOnline(m, load)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Choice("개인 기록", modes, mode, !m.busy, select)
+                if (original == null) Choice("개인 기록", modes, mode, !m.busy, select)
+                else {
+                    Heading("${kinds[mode]} 수정")
+                    TextButton({ editRecord(null) }, enabled = !m.busy) { Text("수정 취소") }
+                }
                 if (message.isNotBlank()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (mode == "summary") TextButton(load, enabled = !m.busy) { Text("오늘 요약 새로고침") }
             }
@@ -332,6 +355,7 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                     val detail = if (kind in fields) describe(row) else kind
                     Text(kinds[kind] ?: kind)
                     Text(detail)
+                    if (kind in kinds) TextButton({ editRecord(row) }, enabled = !m.busy) { Text("기록 수정") }
                     ConfirmRemoval("기록 삭제", detail, !m.busy) {
                         m.online("personal_insights", obj("op" to "delete", "kind" to kind,
                             "id" to row.getString("id"), "expected" to row), { it.getBoolean("deleted") }) {
@@ -354,8 +378,13 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                 }
                 preview?.let { snapshot ->
                     val batch = snapshot.getJSONArray("items")
-                    item { Text("같은 종류와 ID의 기존 기록을 덮어씁니다.") }
-                    items(batch.objects()) { Text(describe(it)) }
+                    val existing = snapshot.getJSONArray("existing")
+                    val replacements = (0 until batch.length()).count { existing.getBoolean(it) }
+                    item { Text("새 기록 ${batch.length() - replacements}건 · 기존 기록 덮어쓰기 ${replacements}건") }
+                    items(batch.length()) { index ->
+                        val action = if (existing.getBoolean(index)) "덮어쓰기" else "추가"
+                        Text("$action · ${describe(batch.getJSONObject(index))}")
+                    }
                     item {
                         Button({
                             m.online("personal_insights", obj("op" to "import_health", "records" to batch, "version" to snapshot.getString("version")),
@@ -369,8 +398,12 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
             if (mode in fields) item {
                 if (mode == "plan") Text("여행 중에는 여행지 시간을 사용합니다. 승인하면 일정에 추가됩니다.")
                 fields.getValue(mode).forEach { field ->
-                    val label = labels.getValue(field)
-                    val edit = { value: String -> values[field] = value; id = requestID(); message = "" }
+                    val label = labels.getValue(field) + if (field in optionalFields) " (선택)" else ""
+                    val edit = { value: String ->
+                        values[field] = value
+                        if (original == null) id = requestID()
+                        message = ""
+                    }
                     when (field) {
                         "habit_id", "goal_id" -> {
                             if (options.isNullOrEmpty()) {
@@ -379,11 +412,11 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                             } else Choice(label, options!!, values[field].orEmpty(), !m.busy, edit)
                         }
                         "cadence" -> Choice(label, cadences, values[field].orEmpty(), !m.busy, edit)
-                        else -> Field(if (field.endsWith("date")) "$label (YYYY-MM-DD)" else label,
+                        else -> Field(if (field.endsWith("date") || field == "birthday") "$label (YYYY-MM-DD)" else label,
                             values[field].orEmpty(), !m.busy, 512, edit)
                     }
                 }
-                val request = personalRequest(mode, id, values)
+                val request = personalRequest(mode, id, values, original)
                 Button({
                     m.online("personal_insights", requireNotNull(request), { it }) { reply ->
                         message = if (mode == "plan" && !reply.optBoolean("pending"))
@@ -391,10 +424,13 @@ private fun PersonalForm(m: OrbitModel, modes: Map<String, String>, mode: String
                         else if (mode == "plan")
                             "${reply.getString("date")} ${reply.getString("time")} (${reply.getString("zone")}) 일정을 제안했습니다. 승인 탭에서 확인하세요."
                             else "개인 기록을 저장했습니다."
-                        values.clear()
-                        id = requestID()
+                        if (original != null) editRecord(null)
+                        else {
+                            values.clear()
+                            id = requestID()
+                        }
                     }
-                }, enabled = !m.busy && request != null) { Text(if (mode == "plan") "일정 제안" else "개인 기록 저장") }
+                }, enabled = !m.busy && request != null) { Text(if (mode == "plan") "일정 제안" else if (original != null) "수정 저장" else "개인 기록 저장") }
             }
         }
     }
