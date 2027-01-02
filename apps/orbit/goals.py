@@ -75,10 +75,9 @@ def _change(value):
     return json.loads(raw)
 
 
-def _events(app, writes, limit):
+def _events(writes, limit):
     if not isinstance(writes, list) or not 1 <= len(writes) <= limit:
         raise ValueError("Invalid calendar batch size")
-    seen = set()
     for write in writes:
         if not isinstance(write, dict) or set(write) != {"name", "action"}:
             raise ValueError("Invalid event proposal")
@@ -96,13 +95,19 @@ def _events(app, writes, limit):
             or len(_encoded(write)) > 16384
         ):
             raise ValueError("Invalid event proposal")
+    return json.loads(_encoded(writes))
+
+
+def _validate_targets(app, writes):
+    seen = set()
+    for write in writes:
+        name, action = write["name"], write["action"]
         target = app._target(name)
         life_writes.validate(target, action)
         identity = _encoded([target, action])
         if identity in seen:
             raise ValueError("Duplicate event")
         seen.add(identity)
-    return json.loads(_encoded(writes))
 
 
 def _edit(app, team):
@@ -263,7 +268,7 @@ def submit(
     minimum = 2 if change is not None or write is not None else 1
     if writes is not None:
         app.guard("goals", team)
-        writes = _events(app, writes, limits.MAX_EVENTS)
+        writes = _events(writes, limits.MAX_EVENTS)
         minimum = 1 + len(writes)
     default_budget = budget is _DEFAULT_BUDGET
     if default_budget:
@@ -323,8 +328,10 @@ def submit(
                 and not policy["events"]
             ):
                 raise ValueError("Calendar events are disabled for this account")
-            if writes is not None and len(writes) > policy["events"]:
-                raise ValueError("Invalid calendar batch size")
+            if writes is not None:
+                if len(writes) > policy["events"]:
+                    raise ValueError("Invalid calendar batch size")
+                _validate_targets(app, writes)
             if not minimum <= budget <= policy["budget"]:
                 raise ValueError("Invalid goal budget")
             if steps is not None and required_budget > budget:
