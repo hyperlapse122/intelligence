@@ -244,18 +244,8 @@ def dispatch(app, body):
         if "steps" in body:
             if body["steps"] is None:
                 raise ValueError("Missing workflow steps")
-            write = body.get("write")
-            if write is not None:
+            if body.get("write") is not None:
                 _personal(team)
-                import life_writes
-
-                if (
-                    not isinstance(write, dict)
-                    or not isinstance(write.get("name"), str)
-                    or not isinstance(write.get("action"), dict)
-                ):
-                    raise ValueError("Invalid target")
-                life_writes.validate(app._target(write["name"]), write["action"])
         result = goals.submit(
             app, goal_id, body["query"], team=team, title=title, **options
         )

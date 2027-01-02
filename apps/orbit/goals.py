@@ -221,7 +221,7 @@ def submit(
         query, instruction = query.split(marker)
         if not query.strip():
             raise ValueError("Missing research query")
-        name, start, end, title = instruction.split(maxsplit=3)
+        name, start, end, event_title = instruction.split(maxsplit=3)
         times = [datetime.fromisoformat(value) for value in (start, end)]
         if (
             any(t.tzinfo is None or t.microsecond for t in times)
@@ -237,7 +237,7 @@ def submit(
                 "verb": "create",
                 "start": int(times[0].timestamp()),
                 "end": int(times[1].timestamp()),
-                "title": title,
+                "title": event_title,
             },
         }
     prefix, separator, body = query.partition(":")
@@ -328,6 +328,8 @@ def submit(
                 and not policy["events"]
             ):
                 raise ValueError("Calendar events are disabled for this account")
+            if steps is not None and write is not None:
+                life_writes.validate(app._target(write["name"]), write["action"])
             if writes is not None:
                 if len(writes) > policy["events"]:
                     raise ValueError("Invalid calendar batch size")
