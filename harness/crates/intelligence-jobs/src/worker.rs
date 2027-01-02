@@ -70,6 +70,22 @@ impl Worker {
             Err(error) => Err(error),
         }
     }
+    async fn record(
+        &self,
+        key: &str,
+        claim: &Mutex<&mut Claim>,
+        run: &str,
+        view: &Value,
+    ) -> Result<(), Error> {
+        crate::history::record(&self.pool, run, view).await?;
+        let status = &view["run"]["status"];
+        if status.get("Completed").is_some() {
+            let mut claim = claim.lock().await;
+            self.jobs.save_answer(key, *claim, run, status).await?;
+            self.jobs.checkpoint(key, *claim, None, true).await?;
+        }
+        Ok(())
+    }
     async fn drive(
         &self,
         key: &str,
@@ -79,7 +95,7 @@ impl Worker {
     ) -> Result<Value, Error> {
         self.guard(key, *claim.lock().await).await?;
         let mut view = self.client.create_or_resume(run, goal).await?;
-        crate::history::record(&self.pool, run, &view).await?;
+        self.record(key, claim, run, &view).await?;
         while view["run"]["status"] == "Ready" {
             self.guard(key, *claim.lock().await).await?;
             let version = view["version"].as_i64().ok_or(Error::Invalid)?;
@@ -102,7 +118,7 @@ impl Worker {
                     .await
                     .map_err(|_| Error::Interrupted)?;
             }
-            crate::history::record(&self.pool, run, &view).await?;
+            self.record(key, claim, run, &view).await?;
             self.jobs
                 .checkpoint(key, *claim.lock().await, None, true)
                 .await?;
@@ -271,14 +287,13 @@ impl Worker {
                 Err(error) => failure = failure.or(Some(error)),
             }
         }
-        // Before the summary starts, so that it never outlives the answers that it quotes.
         if failure.is_none() || statuses != saved {
             self.save(key, &shared, &statuses).await?;
         }
         if let Some(error) = failure {
             return Err(error);
         }
-        if answers.len() == goals.len() {
+        if answers.len() == goals.len() && saved_answer(&statuses, &group).is_none() {
             // Buffered results retain input order even when children finish out of order.
             let serialized =
                 intelligence_core::journal::encode(&answers).map_err(|_| Error::Invalid)?;

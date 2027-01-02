@@ -282,6 +282,25 @@ impl Jobs {
         tx.commit().await?;
         Ok(())
     }
+    /// Saves the answer of a run and leaves the rest of the job alone, which may have been paused
+    /// or stopped during the step. The caller holds the lock of the group.
+    async fn save_answer(&self, g: &Guard<'_>, run: &str, status: &Value) -> Result<()> {
+        let tx = begin_write(&self.workspace().db).await?;
+        let row = store::get(&tx, &g.job.id)
+            .await?
+            .ok_or_else(|| DbErr::RecordNotFound("Job not found".into()))?;
+        let mut job = self.owned(row.try_into()?)?;
+        // Each control adds one generation.
+        let stopped = matches!(job.state.as_str(), "paused" | "cancelled" | "expired");
+        if job.generation != g.job.generation + i64::from(stopped) {
+            return Err(Interrupted.into());
+        }
+        job.statuses[run] = status.clone();
+        let result = Some((job.state.as_str(), job.statuses.to_string()));
+        store::checkpoint(&tx, &job.id, job.progress, result).await?;
+        tx.commit().await?;
+        Ok(())
+    }
     async fn check(&self, g: &Guard<'_>) -> Result<()> {
         self.checkpoint(g, false, None).await?;
         ensure!(
@@ -294,13 +313,21 @@ impl Jobs {
     pub async fn run(&self, id: &str, goal: &str) -> Result<Value> {
         self.drive(id, goal, None).await
     }
-    async fn record(&self, id: &str, view: &Value) -> Result<()> {
+    async fn record(&self, id: &str, view: &Value, guard: Option<&Guard<'_>>) -> Result<()> {
         let workspace = self.workspace();
         workspace
             .history()
             .record(id, view, workspace.now() as i64)
             .await
-            .map_err(|e| anyhow::anyhow!("{e}"))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let status = &view["run"]["status"];
+        if let Some(g) = guard
+            && status.get("Completed").is_some()
+        {
+            self.save_answer(g, id, status).await?;
+            self.checkpoint(g, true, None).await?
+        }
+        Ok(())
     }
     pub(crate) async fn drive(
         &self,
@@ -312,7 +339,7 @@ impl Jobs {
             self.check(g).await?
         }
         let mut view = self.runner.create_or_resume(id, goal).await?;
-        self.record(id, &view).await?;
+        self.record(id, &view, guard).await?;
         while view["run"]["status"] == "Ready" {
             if let Some(g) = guard {
                 self.check(g).await?
@@ -327,7 +354,7 @@ impl Jobs {
             if metered {
                 self.budget.settle(id, &view, &next).await?
             }
-            self.record(id, &next).await?;
+            self.record(id, &next, guard).await?;
             view = next;
             if let Some(g) = guard {
                 self.checkpoint(g, true, None).await?
@@ -374,7 +401,6 @@ impl Jobs {
                 Err(error) => failure = failure.or(Some(error)),
             }
         }
-        // Before the summary starts, so that it never outlives the answers that it quotes.
         if failure.is_none() || statuses != job.statuses {
             self.checkpoint(g, false, Some(statuses.clone())).await?;
         }

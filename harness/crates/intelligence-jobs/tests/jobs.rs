@@ -85,6 +85,19 @@ async fn ownership_generation_and_timer_recovery() {
         jobs.checkpoint("sample", &mut first, None, true).await,
         Err(Error::Interrupted)
     ));
+    let answer = serde_json::json!({"Completed":"answer"});
+    let saved = async || {
+        sqlx::query_scalar::<_, Option<String>>("SELECT statuses FROM jobs WHERE id='sample'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .is_some_and(|statuses| statuses.contains("answer"))
+    };
+    assert!(matches!(
+        jobs.save_answer("sample", &mut first, "run", &answer).await,
+        Err(Error::Interrupted)
+    ));
+    assert!(!saved().await);
     assert!(jobs.claim("sample").await.unwrap().is_none());
     let first_generation = first.generation;
     jobs.release(first).await.unwrap();
@@ -94,7 +107,18 @@ async fn ownership_generation_and_timer_recovery() {
         .await
         .unwrap();
     assert_eq!(second.terms, terms);
-    jobs.release(second).await.unwrap();
+    // A worker that lost its lock writes nothing, even before another one has claimed the job.
+    let lost = sqlx::query("SELECT pg_terminate_backend(pg_backend_pid())")
+        .execute(&mut *second.connection)
+        .await;
+    assert!(lost.is_err());
+    assert!(
+        jobs.save_answer("sample", &mut second, "run", &answer)
+            .await
+            .is_err()
+    );
+    drop(second);
+    assert!(!saved().await);
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&base)

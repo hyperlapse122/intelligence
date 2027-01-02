@@ -205,6 +205,34 @@ impl Jobs {
         tx.commit().await?;
         Ok(())
     }
+    /// Saves the answer of a run and leaves the rest of the job alone, which may have been paused
+    /// or stopped during the step.
+    pub async fn save_answer(
+        &self,
+        key: &str,
+        claim: &mut Claim,
+        run: &str,
+        status: &Value,
+    ) -> Result<(), Error> {
+        let tx = job_store::begin(&postgres_connection(&self.pool)).await?;
+        let row = detached::lock(&tx, key)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        session::check(&mut claim.connection).await?;
+        // Each control adds one generation, and so does the claim of another worker.
+        let stopped = matches!(row.state.as_str(), "paused" | "cancelled" | "expired");
+        if row.generation != Some(claim.generation + i64::from(stopped)) {
+            return Err(Error::Interrupted);
+        }
+        let mut statuses = claim.statuses.clone();
+        statuses.insert(run.into(), status.clone());
+        let progress = row.progress.ok_or(Error::Invalid)?;
+        let serialized = serde_json::to_string(&statuses).map_err(|_| Error::Invalid)?;
+        detached::statuses(&tx, key, &row.state, serialized, progress).await?;
+        tx.commit().await?;
+        claim.statuses = statuses;
+        Ok(())
+    }
     pub async fn control(&self, key: &str, action: &str) -> Result<(), Error> {
         let tx = job_store::begin(&postgres_connection(&self.pool)).await?;
         let row = detached::lock(&tx, key).await?.ok_or(Error::Invalid)?;
