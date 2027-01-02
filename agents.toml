@@ -1,0 +1,6 @@
+version = 1
+agents = ["codex"]
+
+[[skills]]
+name = "intelligence-checks"
+source = "path:./skills/intelligence-checks"

@@ -1,0 +1,16 @@
+---
+name: intelligence-checks
+description: Choose and run local checks for Intelligence changes spanning Rust crates, Orbit, Cloud Workers, native clients, or deployment files.
+---
+
+From the repository root, map every changed path to its owner in
+`docs/orbit-architecture.md`. Include both sides of a changed contract.
+
+- For entrypoint moves or changes under `deploy/`, run `python3 scripts/check-layout.py`.
+- For Rust, read the affected Cargo.toml and run `cargo test --locked -p <package>`.
+  For workspace-wide changes, follow “Check a change” in the root README.md.
+  Set up the reader environment described there before running live tests.
+- For Orbit, Workers and native clients, use the local verification column
+  in the ownership table. Follow the linked guide for platform prerequisites.
+
+Report which checks ran, any failures, and which platforms remain unverified.

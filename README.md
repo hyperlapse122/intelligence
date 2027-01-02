@@ -21,6 +21,36 @@ python3 -m venv /tmp/intelligence-reader-env
 python -m pip install -r apps/orbit/requirements.txt
 ```
 
+## Project skills
+
+[T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md)
+runs the setup action in [t3.json](t3.json) when it creates a worktree.
+For an existing checkout or a worktree created with Git, run the same command
+at the repository root. Use Node.js 26 with npm. The first run needs registry
+access unless npm has cached the pinned CLI.
+
+```sh
+npx --yes @sentry/dotagents@3.5.0 --project install
+```
+
+Keep `--project` on every [dotagents](https://github.com/getsentry/dotagents)
+command. The default scope is your home directory. Codex reads the installed
+skill at `.agents/skills/intelligence-checks/SKILL.md`.
+
+- To update the checks, edit [the source](skills/intelligence-checks/SKILL.md)
+  and rerun setup in each existing worktree.
+- To add a local skill, create `skills/NAME/SKILL.md` and declare it in
+  [agents.toml](agents.toml) following the existing entry. Run setup.
+- To add a reviewed external skill, run
+  `npx --yes @sentry/dotagents@3.5.0 --project add OWNER/REPO NAME --ref COMMIT_SHA`.
+  To update it, change the pinned revision in the manifest and rerun setup.
+- To remove a declaration, run
+  `npx --yes @sentry/dotagents@3.5.0 --project remove NAME`.
+
+Commit the manifest and local sources together. Git pins the local skill.
+Dotagents regenerates the ignored `agents.lock` in each worktree.
+Leave generated installations out of Git.
+
 ## Agent harness
 
 See [worker handoff](docs/migration-review.md) and [SeaORM migrations](crates/intelligence-database/README.md).
