@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Intelligence 브랜드 가이드</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400&display=swap"
+    />
+    <link rel="icon" href="../assets/logos/favicon.svg" />
+    <link rel="stylesheet" href="../assets/design-tokens.css" />
+    <style>
+      /* The web font registers itself under this name. */
+      :root {
+        --font-heading:
+          "Pretendard Variable", "Pretendard", "Noto Sans KR", sans-serif;
+        --font-body: var(--font-heading);
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--color-background);
+        color: var(--color-text);
+        font: 16px/1.65 var(--font-body);
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+        overflow-x: clip;
+      }
+      section,
+      header,
+      footer {
+        padding: clamp(40px, 6vw, 80px) max(5vw, 16px);
+      }
+      section > *,
+      header > *,
+      footer > * {
+        max-width: 1160px;
+        margin-inline: auto;
+      }
+      .alt {
+        background: var(--color-surface);
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 52px);
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: clamp(25px, 3vw, 32px);
+        line-height: 1.35;
+        letter-spacing: -0.015em;
+        margin-bottom: 12px;
+      }
+      h3 {
+        font-size: 18px;
+        line-height: 1.45;
+      }
+      .lead {
+        max-width: 42em;
+        color: var(--color-text-muted);
+        margin-bottom: 32px;
+      }
+      section > h2,
+      section > .lead {
+        width: 100%;
+      }
+      header {
+        padding-top: 28px;
+      }
+      .logo {
+        display: block;
+        height: 30px;
+        width: auto;
+        margin-bottom: clamp(36px, 6vw, 72px);
+      }
+      .logoin {
+        width: 100%;
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+        gap: clamp(28px, 6vw, 80px);
+        align-items: center;
+        width: 100%;
+      }
+      .hero p {
+        margin-top: 20px;
+        max-width: 30em;
+        font-size: 18px;
+      }
+      .big {
+        width: 100%;
+        display: block;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px clamp(24px, 4vw, 56px);
+      }
+      .ask {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        background: var(--color-background);
+        border: 1px solid var(--color-rule);
+        border-radius: 12px;
+      }
+      .ask > div {
+        padding: clamp(20px, 3vw, 32px);
+      }
+      .ask > div + div {
+        border-left: 1px solid var(--color-rule);
+      }
+      small {
+        font-size: 14px;
+        color: var(--color-text-muted);
+      }
+      blockquote {
+        margin: 16px 0 8px;
+        font: 16px/1.75 var(--font-quote);
+      }
+      mark {
+        background: var(--color-evidence);
+        color: var(--color-on-evidence);
+        padding: 2px 0;
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
+      }
+      .src {
+        color: var(--color-action);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        font-size: 14px;
+      }
+      .btn {
+        display: inline-block;
+        padding: 10px 18px;
+        border-radius: 9px;
+        background: var(--color-action);
+        color: var(--color-on-action);
+        font-weight: 600;
+        margin: 18px 8px 0 0;
+      }
+      .btn.q {
+        background: none;
+        color: var(--color-text);
+        border: 1px solid var(--color-control);
+      }
+      .sw {
+        display: grid;
+        grid-template-columns: 2fr 1.35fr 1fr;
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid var(--color-rule);
+      }
+      .sw div {
+        padding: 24px;
+        min-height: 210px;
+        display: flex;
+        flex-direction: column;
+      }
+      .sw b {
+        font-size: 20px;
+      }
+      .sw p {
+        margin-top: auto;
+        padding-top: 24px;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        margin-top: 16px;
+      }
+      .tile {
+        display: grid;
+        place-items: center;
+        min-height: 190px;
+        border-radius: 12px;
+        padding: 24px;
+        border: 1px solid var(--color-rule);
+      }
+      .w {
+        background: #fff;
+        color: #16181d;
+      }
+      .k {
+        background: #16181d;
+        color: #fff;
+      }
+      .tile.wide {
+        grid-column: span 2;
+      }
+      .tile .full {
+        width: min(100%, 420px);
+      }
+      .tile .m {
+        width: 92px;
+      }
+      .icon {
+        width: 112px;
+        border-radius: 25px;
+        border: 1px solid #d9dbd6;
+      }
+      .sizes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        align-items: center;
+        justify-content: center;
+      }
+      .sizes img {
+        flex: none;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 13px 16px 13px 0;
+        border-bottom: 1px solid var(--color-rule);
+        vertical-align: top;
+      }
+      th {
+        font-size: 14px;
+        color: var(--color-text-muted);
+        font-weight: 500;
+      }
+      .apps {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 28px 20px;
+      }
+      .apps > div > :first-child {
+        width: 100%;
+        height: auto;
+        max-width: 132px;
+        border-radius: 22% !important;
+        margin-bottom: 12px;
+      }
+      .apps b {
+        display: block;
+        line-height: 1.4;
+      }
+      .smalls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+        margin-top: 14px;
+      }
+      .spec p:last-child {
+        font-size: clamp(20px, 2.6vw, 26px);
+        line-height: 1.6;
+        margin-top: 8px;
+      }
+      @media (max-width: 900px) {
+        .tile {
+          padding: 16px;
+        }
+        .sizes {
+          max-width: 96px;
+        }
+      }
+      @media (max-width: 700px) {
+        .apps {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .fonts {
+          font-size: 14px;
+          table-layout: fixed;
+        }
+        .fonts td,
+        .fonts th {
+          overflow-wrap: normal;
+          padding-right: 8px;
+        }
+        .hero,
+        .two,
+        .ask,
+        .sw {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .big {
+          max-width: 280px;
+          order: -1;
+        }
+        .ask > div + div {
+          border-left: 0;
+          border-top: 1px solid var(--color-rule);
+        }
+        .sw div {
+          min-height: 140px;
+        }
+        .tiles {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .say thead {
+          display: none;
+        }
+        .say tr {
+          display: block;
+          padding: 12px 0;
+          border-bottom: 1px solid var(--color-rule);
+        }
+        .say td {
+          display: block;
+          border: 0;
+          padding: 2px 0;
+        }
+        .say td:first-child {
+          font-weight: 600;
+        }
+        .say td:last-child::before {
+          content: "피하기: ";
+          color: var(--color-text-muted);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="logoin">
+        <picture
+          ><source
+            srcset="../assets/logos/wordmark-reversed.svg"
+            media="(prefers-color-scheme:dark)" />
+          <img
+            class="logo"
+            src="../assets/logos/wordmark.svg"
+            alt="Intelligence"
+        /></picture>
+      </div>
+      <div class="hero">
+        <div>
+          <h1>근거로 답하고, 승인받고 움직여요.</h1>
+          <p>
+            Intelligence는 개인과 팀을 위한 세컨드 브레인이자 에이전트
+            하네스예요. 흩어진 기록에서 답을 찾고, 맡긴 일의 권한과 승인을
+            관리해요.
+          </p>
+        </div>
+        <picture
+          ><source
+            srcset="../assets/logos/mark-color-reversed.svg"
+            media="(prefers-color-scheme:dark)" />
+          <img
+            class="big"
+            src="../assets/logos/mark-color.svg"
+            alt="Intelligence 마크"
+        /></picture>
+      </div>
+    </header>
+    <section class="alt">
+      <h2>원문을 가리키는 표기에서 로고가 나왔어요</h2>
+      <p class="lead">
+        Intelligence는 답의 근거를 원문 속 구간 <code>[시작, 끝)</code>으로
+        기록해요. 로고의 괄호도 이 표기를 따라요.
+      </p>
+      <div class="two">
+        <div>
+          <h3>왼쪽은 닫혀 있어요</h3>
+          <p>
+            답은 원문의 정확한 지점에서 시작해요. 근거를 찾지 못하면 답을
+            보류해요.
+          </p>
+        </div>
+        <div>
+          <h3>오른쪽은 열려 있어요</h3>
+          <p>
+            다음 결정은 사람이 내려요. 외부에 보내는 변경은 승인받은 뒤
+            실행해요.
+          </p>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>색마다 맡은 일이 있어요</h2>
+      <p class="lead">
+        종이 문서를 다룰 때처럼 인쇄된 글은 검정, 표시한 근거는 형광 레몬,
+        사람이 남긴 결정은 펜의 파랑이에요.
+      </p>
+      <div class="sw">
+        <div style="background: #16181d; color: #fff">
+          <b>Print Ink</b><span>#16181D</span>
+          <p>원문과 본문, 로고</p>
+        </div>
+        <div style="background: #1049c9; color: #fff">
+          <b>Pen Blue</b><span>#1049C9</span>
+          <p>버튼, 링크, 선택처럼 사람이 결정하는 곳</p>
+        </div>
+        <div style="background: #ecf24e; color: #16181d">
+          <b>Evidence Lemon</b><span>#ECF24E</span>
+          <p>답의 근거가 된 문장</p>
+        </div>
+      </div>
+    </section>
+    <section class="alt">
+      <h2>화면에서는 이렇게 만나요</h2>
+      <p class="lead">
+        Intelligence Orbit을 예로 만든 견본이에요. 실제 앱에는 아직 적용하지
+        않았어요.
+      </p>
+      <div class="ask">
+        <div>
+          <small>Atlas는 언제 출시하나요?</small>
+          <h3 style="margin-top: 6px">3월 12일 금요일에 출시해요.</h3>
+          <blockquote>
+            “일정을 다시 검토한 결과
+            <mark>Atlas 출시일은 3월 12일 금요일</mark>로 정했다. 변경이 생기면
+            팀 채널에 알린다.”
+          </blockquote>
+          <span class="src">주간 회의록, 2월 22일</span>
+        </div>
+        <div>
+          <small>일정 제안</small>
+          <h3 style="margin-top: 6px">Atlas 출시를 일정에 추가할까요?</h3>
+          <p>3월 12일 금요일, 종일<br />개인 캘린더</p>
+          <span class="btn">승인</span><span class="btn q">거절</span>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>말하는 이에 따라 서체가 달라요</h2>
+      <p class="lead">
+        제품이 정리한 말은 산세리프로, 원문 그대로의 말은 세리프로 써요.
+      </p>
+      <div class="two spec">
+        <div>
+          <small>본문과 제목</small>
+          <p>지난주 회의에서 정한 일 세 가지를 찾았어요.</p>
+        </div>
+        <div>
+          <small>인용문, Noto Serif KR 400</small>
+          <p style="font-family: var(--font-quote)">
+            “다음 회의까지 예산안을 정리해 공유한다.”
+          </p>
+        </div>
+      </div>
+      <table class="fonts" style="margin-top: 32px">
+        <thead>
+          <tr>
+            <th>환경</th>
+            <th>본문과 제목</th>
+            <th>인용문</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Web, Windows, Linux</td>
+            <td>Pretendard</td>
+            <td>Noto Serif KR</td>
+          </tr>
+          <tr>
+            <td>iOS, macOS, Android</td>
+            <td>시스템 서체</td>
+            <td>Noto Serif KR</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="alt">
+      <h2>넓으면 이름 전체를, 좁으면 마크만</h2>
+      <p class="lead">
+        앱 로고는 [Intelligence) 뒤에 앱 이름을 붙여요. 이름 로고와 마크에는
+        모두 괄호가 있으므로 나란히 놓지 않아요. 한 색 마크는 16px까지 써요.
+      </p>
+      <div class="tiles">
+        <div class="tile w wide">
+          <img
+            class="full"
+            src="../assets/logos/wordmark.svg"
+            alt="Intelligence"
+          />
+        </div>
+        <div class="tile k wide">
+          <img
+            class="full"
+            src="../assets/logos/wordmark-orbit-reversed.svg"
+            alt="Intelligence Orbit"
+          />
+        </div>
+        <div class="tile w">
+          <img
+            class="m"
+            src="../assets/logos/mark-color.svg"
+            alt="Intelligence"
+          />
+        </div>
+        <div class="tile k">
+          <img
+            class="m"
+            src="../assets/logos/mark-color-reversed.svg"
+            alt="Intelligence"
+          />
+        </div>
+        <div class="tile w">
+          <div class="sizes">
+            <img
+              width="48"
+              height="48"
+              src="../assets/logos/mark.svg"
+              alt=""
+            /><img
+              width="32"
+              height="32"
+              src="../assets/logos/mark.svg"
+              alt=""
+            /><img
+              width="24"
+              height="24"
+              src="../assets/logos/mark.svg"
+              alt=""
+            /><img
+              width="16"
+              height="16"
+              src="../assets/logos/mark.svg"
+              alt=""
+            />
+          </div>
+        </div>
+        <div class="tile w">
+          <img
+            class="icon"
+            src="../assets/logos/app-icon.svg"
+            alt="Intelligence"
+          />
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>담백한 해요체로 말해요</h2>
+      <p class="lead">
+        결과부터 짧게 말하고 결정은 사람에게 맡겨요. 제안, 승인, 전송, 완료는
+        다른 말로 구분해요.
+      </p>
+      <table class="fonts" style="margin-bottom: 40px">
+        <thead>
+          <tr>
+            <th>자리</th>
+            <th>문체</th>
+            <th>예</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>화면, 알림, 제품 소개</td>
+            <td>해요체</td>
+            <td>일정을 저장했어요.</td>
+          </tr>
+          <tr>
+            <td>버튼, 상태, 표 제목</td>
+            <td>명사형</td>
+            <td>승인, 전송 대기</td>
+          </tr>
+          <tr>
+            <td>개발 문서, 운영 안내</td>
+            <td>합니다체</td>
+            <td>서버를 다시 시작합니다.</td>
+          </tr>
+        </tbody>
+      </table>
+      <table class="say">
+        <thead>
+          <tr>
+            <th>상황</th>
+            <th>쓰기</th>
+            <th>피하기</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>답을 찾음</td>
+            <td>문서 2개에서 찾았어요.</td>
+            <td>AI가 완벽한 답을 찾았어요!</td>
+          </tr>
+          <tr>
+            <td>근거 없음</td>
+            <td>근거를 찾지 못했어요. 다른 이름이나 날짜로 질문해 보세요.</td>
+            <td>죄송해요, 잘 모르겠어요.</td>
+          </tr>
+          <tr>
+            <td>승인 직후</td>
+            <td>승인했어요. 캘린더로 보내기를 기다리고 있어요.</td>
+            <td>완료!</td>
+          </tr>
+          <tr>
+            <td>전송 결과를 모름</td>
+            <td>전송됐는지 확인하지 못했어요. 캘린더를 먼저 확인해 주세요.</td>
+            <td>오류가 발생했어요. 다시 시도해 주세요.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="alt">
+      <h2>Intelligence 아래에 여러 앱이 있어요</h2>
+      <p class="lead">
+        앱은 Intelligence 뒤에 이름을 붙여 부르고, 아이콘에는 원소 기호처럼 두
+        글자를 써요. Orbit만 실제 앱이고 나머지는 규칙을 보여 주려고 지어낸
+        예시예요.
+      </p>
+      <div class="apps">
+        <div>
+          <img
+            width="132"
+            height="132"
+            style="
+              border-radius: 29px;
+              box-shadow: 0 0 0 1px #d9dbd6;
+              display: block;
+            "
+            src="../assets/logos/app-icon-orbit.svg"
+            alt="Intelligence Orbit"
+          /><b>Intelligence Orbit</b><small>개인과 팀의 작업 공간</small>
+        </div>
+        <div>
+          <svg
+            width="132"
+            height="132"
+            style="
+              border-radius: 29px;
+              box-shadow: 0 0 0 1px #d9dbd6;
+              display: block;
+            "
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 1024 1024"
+            role="img"
+            aria-label="Intelligence Notes"
+          >
+            <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+            <g transform="translate(184.84 272) scale(30)">
+              <path
+                fill="#ECF24E"
+                d="M3 3H17.83A13.25 13.25 0 0 1 17.83 13H3Z"
+              />
+              <path
+                fill="#16181D"
+                d="M1 1H4.4V3H3V13H4.4V15H1ZM16.81 1H18.81A13.25 13.25 0 0 1 18.81 15H16.81A13.25 13.25 0 0 0 16.81 1Z"
+              />
+              <path
+                fill="#16181D"
+                d="M4.1 12.5V3.5H6.84L10.29 9.87V3.5H12.37V12.5H9.63L6.18 6.14V12.5ZM16.41 12.5Q15.58 12.5 15.09 12.36Q14.6 12.21 14.38 11.8Q14.17 11.39 14.17 10.61V7.4H13.07V5.82H14.17V4.15H16.26V5.82H17.71V7.4H16.26V10.05Q16.26 10.52 16.44 10.66Q16.63 10.81 17.12 10.81H17.71V12.5Z"
+              />
+            </g></svg
+          ><b>Intelligence Notes</b><small>예시</small>
+        </div>
+        <div>
+          <svg
+            width="132"
+            height="132"
+            style="
+              border-radius: 29px;
+              box-shadow: 0 0 0 1px #d9dbd6;
+              display: block;
+            "
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 1024 1024"
+            role="img"
+            aria-label="Intelligence Tasks"
+          >
+            <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+            <g transform="translate(164.22 272) scale(30)">
+              <path
+                fill="#ECF24E"
+                d="M3 3H19.21A13.25 13.25 0 0 1 19.21 13H3Z"
+              />
+              <path
+                fill="#16181D"
+                d="M1 1H4.4V3H3V13H4.4V15H1ZM18.19 1H20.19A13.25 13.25 0 0 1 20.19 15H18.19A13.25 13.25 0 0 0 18.19 1Z"
+              />
+              <path
+                fill="#16181D"
+                d="M6.99 12.5V5.4H4.1V3.5H12.04V5.4H9.15V12.5ZM14.69 12.66Q14.04 12.66 13.52 12.42Q12.99 12.18 12.68 11.74Q12.37 11.3 12.37 10.69Q12.37 9.9 12.93 9.41Q13.48 8.92 14.5 8.65Q15.51 8.39 16.86 8.3V8.09Q16.86 7.53 16.56 7.28Q16.25 7.04 15.7 7.04Q15.29 7.04 14.97 7.23Q14.66 7.43 14.55 7.82L12.79 7.19Q13.12 6.52 13.9 6.07Q14.67 5.63 15.81 5.63Q17.27 5.63 18.06 6.26Q18.86 6.9 18.86 8.39V9.91Q18.86 10.35 18.88 10.84Q18.91 11.34 18.96 11.78Q19.02 12.21 19.09 12.5H17.15L16.91 11.69Q16.53 12.23 15.96 12.44Q15.39 12.66 14.69 12.66ZM15.46 11.24Q15.87 11.24 16.19 11.11Q16.51 10.98 16.69 10.65Q16.86 10.33 16.86 9.75V9.53Q15.72 9.61 15.12 9.84Q14.53 10.07 14.53 10.54Q14.53 10.86 14.79 11.05Q15.05 11.24 15.46 11.24Z"
+              />
+            </g></svg
+          ><b>Intelligence Tasks</b><small>예시</small>
+        </div>
+        <div>
+          <svg
+            width="132"
+            height="132"
+            style="
+              border-radius: 29px;
+              box-shadow: 0 0 0 1px #d9dbd6;
+              display: block;
+            "
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 1024 1024"
+            role="img"
+            aria-label="Intelligence Office"
+          >
+            <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+            <g transform="translate(173.64 272) scale(30)">
+              <path
+                fill="#ECF24E"
+                d="M3 3H18.58A13.25 13.25 0 0 1 18.58 13H3Z"
+              />
+              <path
+                fill="#16181D"
+                d="M1 1H4.4V3H3V13H4.4V15H1ZM17.56 1H19.56A13.25 13.25 0 0 1 19.56 15H17.56A13.25 13.25 0 0 0 17.56 1Z"
+              />
+              <path
+                fill="#16181D"
+                d="M8.78 12.66Q7.41 12.66 6.35 12.08Q5.29 11.5 4.69 10.45Q4.1 9.4 4.1 8Q4.1 6.6 4.69 5.55Q5.29 4.5 6.35 3.92Q7.41 3.34 8.78 3.34Q10.16 3.34 11.21 3.92Q12.27 4.5 12.87 5.55Q13.47 6.6 13.47 8Q13.47 9.4 12.87 10.45Q12.27 11.5 11.21 12.08Q10.16 12.66 8.78 12.66ZM8.78 10.88Q9.44 10.88 9.97 10.56Q10.51 10.23 10.84 9.59Q11.17 8.95 11.17 8Q11.17 7.05 10.84 6.41Q10.51 5.77 9.97 5.44Q9.44 5.12 8.78 5.12Q8.14 5.12 7.6 5.44Q7.05 5.77 6.73 6.41Q6.4 7.05 6.4 8Q6.4 8.95 6.73 9.59Q7.05 10.23 7.6 10.56Q8.14 10.88 8.78 10.88ZM14.92 12.5V7.4H13.81V5.82H14.92V4.87Q14.92 4.07 15.19 3.62Q15.46 3.18 16.04 3Q16.61 2.83 17.52 2.83H18.46V4.47H17.9Q17.35 4.47 17.18 4.57Q17 4.68 17 5.07V5.82H18.46V7.4H17V12.5Z"
+              />
+            </g></svg
+          ><b>Intelligence Office</b><small>예시</small>
+        </div>
+        <div>
+          <svg
+            width="132"
+            height="132"
+            style="
+              border-radius: 29px;
+              box-shadow: 0 0 0 1px #d9dbd6;
+              display: block;
+            "
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 1024 1024"
+            role="img"
+            aria-label="Intelligence Maps"
+          >
+            <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+            <g transform="translate(122.27 272) scale(30)">
+              <path fill="#ECF24E" d="M3 3H22A13.25 13.25 0 0 1 22 13H3Z" />
+              <path
+                fill="#16181D"
+                d="M1 1H4.4V3H3V13H4.4V15H1ZM20.98 1H22.98A13.25 13.25 0 0 1 22.98 15H20.98A13.25 13.25 0 0 0 20.98 1Z"
+              />
+              <path
+                fill="#16181D"
+                d="M4.1 12.5V3.5H7.34L9.2 9.92L11.08 3.5H14.3V12.5H12.2V5.45L10.07 12.5H8.3L6.19 5.45V12.5ZM17.48 12.66Q16.84 12.66 16.31 12.42Q15.78 12.18 15.48 11.74Q15.17 11.3 15.17 10.69Q15.17 9.9 15.72 9.41Q16.28 8.92 17.29 8.65Q18.31 8.39 19.66 8.3V8.09Q19.66 7.53 19.35 7.28Q19.05 7.04 18.49 7.04Q18.08 7.04 17.77 7.23Q17.45 7.43 17.34 7.82L15.59 7.19Q15.91 6.52 16.69 6.07Q17.47 5.63 18.6 5.63Q20.06 5.63 20.86 6.26Q21.65 6.9 21.65 8.39V9.91Q21.65 10.35 21.68 10.84Q21.71 11.34 21.76 11.78Q21.81 12.21 21.88 12.5H19.94L19.71 11.69Q19.33 12.23 18.76 12.44Q18.19 12.66 17.48 12.66ZM18.26 11.24Q18.67 11.24 18.99 11.11Q19.31 10.98 19.48 10.65Q19.66 10.33 19.66 9.75V9.53Q18.51 9.61 17.92 9.84Q17.33 10.07 17.33 10.54Q17.33 10.86 17.59 11.05Q17.85 11.24 18.26 11.24Z"
+              />
+            </g></svg
+          ><b>Intelligence Maps</b><small>예시</small>
+        </div>
+      </div>
+      <div class="two" style="margin-top: 44px">
+        <div>
+          <h3>한 글자는 브랜드, 두 글자는 앱</h3>
+          <p>
+            Intelligence는 [I)를 써요. 앱은 이름의 첫 두 글자를 쓰고, 겹치거나
+            다른 뜻으로 읽히면 뒤쪽 글자를 골라요. Notes는 No가 아니라 Nt예요.
+          </p>
+        </div>
+        <div>
+          <h3>24px 이하에서는 글자만</h3>
+          <p>작은 자리에서는 괄호와 레몬을 빼서 글자를 또렷하게 보여줘요.</p>
+          <div class="smalls">
+            <img
+              width="24"
+              height="24"
+              style="
+                border-radius: 5px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              src="../assets/logos/app-icon-orbit-small.svg"
+              alt=""
+            /><img
+              width="16"
+              height="16"
+              style="
+                border-radius: 4px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              src="../assets/logos/app-icon-orbit-small.svg"
+              alt=""
+            /><svg
+              width="24"
+              height="24"
+              style="
+                border-radius: 5px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Notes"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(68.03 776.14) scale(0.79083)"
+                d="M55.6 0V-668H258.8L515.2 -195.4V-668H669.4V0H466L209.8 -472.4V0ZM970.4 0Q908.8 0 872.4 -10.6Q836 -21.2 820.3 -51.7Q804.6 -82.2 804.6 -140.6V-378.2H722.6V-496H804.6V-620H959.2V-496H1067.2V-378.2H959.2V-181.6Q959.2 -146.8 972.9 -136.3Q986.6 -125.8 1023.6 -125.8H1067.2V0Z"
+              /></svg
+            ><svg
+              width="16"
+              height="16"
+              style="
+                border-radius: 4px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Notes"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(68.03 776.14) scale(0.79083)"
+                d="M55.6 0V-668H258.8L515.2 -195.4V-668H669.4V0H466L209.8 -472.4V0ZM970.4 0Q908.8 0 872.4 -10.6Q836 -21.2 820.3 -51.7Q804.6 -82.2 804.6 -140.6V-378.2H722.6V-496H804.6V-620H959.2V-496H1067.2V-378.2H959.2V-181.6Q959.2 -146.8 972.9 -136.3Q986.6 -125.8 1023.6 -125.8H1067.2V0Z"
+              /></svg
+            ><svg
+              width="24"
+              height="24"
+              style="
+                border-radius: 5px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Tasks"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(101.08 747.63) scale(0.71839)"
+                d="M229.8 0V-526.8H15.2V-668H604.8V-526.8H390.2V0ZM802.4 12Q754.6 12 715.4 -6Q676.2 -24 653.3 -56.6Q630.4 -89.2 630.4 -134Q630.4 -193.2 671.7 -229.5Q713 -265.8 788.3 -285.4Q863.6 -305 964 -311.6V-327.2Q964 -368.8 941.2 -387.2Q918.4 -405.6 877.2 -405.6Q846.8 -405.6 823.4 -391.1Q800 -376.6 792 -347.6L661.6 -394Q685.8 -443.8 743.6 -477Q801.4 -510.2 885.4 -510.2Q993.8 -510.2 1052.8 -463.1Q1111.8 -416 1111.8 -304.8V-192.2Q1111.8 -159.6 1113.8 -122.9Q1115.8 -86.2 1119.8 -53.8Q1123.8 -21.4 1128.8 0H985L967.2 -59.8Q939.4 -20.4 897.1 -4.2Q854.8 12 802.4 12ZM859.6 -93.4Q890.4 -93.4 914 -103.2Q937.6 -113 950.8 -137.2Q964 -161.4 964 -204V-220.2Q878.8 -214.4 834.7 -197.5Q790.6 -180.6 790.6 -145.6Q790.6 -122 810.1 -107.7Q829.6 -93.4 859.6 -93.4Z"
+              /></svg
+            ><svg
+              width="16"
+              height="16"
+              style="
+                border-radius: 4px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Tasks"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(101.08 747.63) scale(0.71839)"
+                d="M229.8 0V-526.8H15.2V-668H604.8V-526.8H390.2V0ZM802.4 12Q754.6 12 715.4 -6Q676.2 -24 653.3 -56.6Q630.4 -89.2 630.4 -134Q630.4 -193.2 671.7 -229.5Q713 -265.8 788.3 -285.4Q863.6 -305 964 -311.6V-327.2Q964 -368.8 941.2 -387.2Q918.4 -405.6 877.2 -405.6Q846.8 -405.6 823.4 -391.1Q800 -376.6 792 -347.6L661.6 -394Q685.8 -443.8 743.6 -477Q801.4 -510.2 885.4 -510.2Q993.8 -510.2 1052.8 -463.1Q1111.8 -416 1111.8 -304.8V-192.2Q1111.8 -159.6 1113.8 -122.9Q1115.8 -86.2 1119.8 -53.8Q1123.8 -21.4 1128.8 0H985L967.2 -59.8Q939.4 -20.4 897.1 -4.2Q854.8 12 802.4 12ZM859.6 -93.4Q890.4 -93.4 914 -103.2Q937.6 -113 950.8 -137.2Q964 -161.4 964 -204V-220.2Q878.8 -214.4 834.7 -197.5Q790.6 -180.6 790.6 -145.6Q790.6 -122 810.1 -107.7Q829.6 -93.4 859.6 -93.4Z"
+              /></svg
+            ><svg
+              width="24"
+              height="24"
+              style="
+                border-radius: 5px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Office"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(89.81 776.67) scale(0.74977)"
+                d="M377.2 12Q275 12 196.4 -31Q117.8 -74 73.7 -151.9Q29.6 -229.8 29.6 -334Q29.6 -438.2 73.7 -516.1Q117.8 -594 196.4 -637Q275 -680 377.2 -680Q479.4 -680 557.6 -637Q635.8 -594 680.3 -516.1Q724.8 -438.2 724.8 -334Q724.8 -229.8 680.3 -151.9Q635.8 -74 557.6 -31Q479.4 12 377.2 12ZM377.2 -120Q425.6 -120 465.6 -144.2Q505.6 -168.4 529.8 -216Q554 -263.6 554 -334Q554 -404.4 529.8 -452Q505.6 -499.6 465.6 -523.8Q425.6 -548 377.2 -548Q329.6 -548 289.2 -523.8Q248.8 -499.6 224.6 -452Q200.4 -404.4 200.4 -334Q200.4 -263.6 224.6 -216Q248.8 -168.4 289.2 -144.2Q329.6 -120 377.2 -120ZM833.8 0V-378.2H751.8V-496H833.8V-566.4Q833.8 -625.8 854.1 -658.8Q874.4 -691.8 917 -704.9Q959.6 -718 1027 -718H1096.6V-596.2H1055Q1014.6 -596.2 1001.5 -588.3Q988.4 -580.4 988.4 -551.8V-496H1096.6V-378.2H988.4V0Z"
+              /></svg
+            ><svg
+              width="16"
+              height="16"
+              style="
+                border-radius: 4px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Office"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(89.81 776.67) scale(0.74977)"
+                d="M377.2 12Q275 12 196.4 -31Q117.8 -74 73.7 -151.9Q29.6 -229.8 29.6 -334Q29.6 -438.2 73.7 -516.1Q117.8 -594 196.4 -637Q275 -680 377.2 -680Q479.4 -680 557.6 -637Q635.8 -594 680.3 -516.1Q724.8 -438.2 724.8 -334Q724.8 -229.8 680.3 -151.9Q635.8 -74 557.6 -31Q479.4 12 377.2 12ZM377.2 -120Q425.6 -120 465.6 -144.2Q505.6 -168.4 529.8 -216Q554 -263.6 554 -334Q554 -404.4 529.8 -452Q505.6 -499.6 465.6 -523.8Q425.6 -548 377.2 -548Q329.6 -548 289.2 -523.8Q248.8 -499.6 224.6 -452Q200.4 -404.4 200.4 -334Q200.4 -263.6 224.6 -216Q248.8 -168.4 289.2 -144.2Q329.6 -120 377.2 -120ZM833.8 0V-378.2H751.8V-496H833.8V-566.4Q833.8 -625.8 854.1 -658.8Q874.4 -691.8 917 -704.9Q959.6 -718 1027 -718H1096.6V-596.2H1055Q1014.6 -596.2 1001.5 -588.3Q988.4 -580.4 988.4 -551.8V-496H1096.6V-378.2H988.4V0Z"
+              /></svg
+            ><svg
+              width="24"
+              height="24"
+              style="
+                border-radius: 5px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Maps"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(78.33 710.61) scale(0.60551)"
+                d="M55.6 0V-668H296.4L434 -191.6L573.6 -668H812.8V0H656.6V-523.4L498.8 0H367.4L210.8 -523.4V0ZM1050.4 12Q1002.6 12 963.4 -6Q924.2 -24 901.3 -56.6Q878.4 -89.2 878.4 -134Q878.4 -193.2 919.7 -229.5Q961 -265.8 1036.3 -285.4Q1111.6 -305 1212 -311.6V-327.2Q1212 -368.8 1189.2 -387.2Q1166.4 -405.6 1125.2 -405.6Q1094.8 -405.6 1071.4 -391.1Q1048 -376.6 1040 -347.6L909.6 -394Q933.8 -443.8 991.6 -477Q1049.4 -510.2 1133.4 -510.2Q1241.8 -510.2 1300.8 -463.1Q1359.8 -416 1359.8 -304.8V-192.2Q1359.8 -159.6 1361.8 -122.9Q1363.8 -86.2 1367.8 -53.8Q1371.8 -21.4 1376.8 0H1233L1215.2 -59.8Q1187.4 -20.4 1145.1 -4.2Q1102.8 12 1050.4 12ZM1107.6 -93.4Q1138.4 -93.4 1162 -103.2Q1185.6 -113 1198.8 -137.2Q1212 -161.4 1212 -204V-220.2Q1126.8 -214.4 1082.7 -197.5Q1038.6 -180.6 1038.6 -145.6Q1038.6 -122 1058.1 -107.7Q1077.6 -93.4 1107.6 -93.4Z"
+              /></svg
+            ><svg
+              width="16"
+              height="16"
+              style="
+                border-radius: 4px;
+                box-shadow: 0 0 0 1px #d9dbd6;
+                display: block;
+              "
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 1024 1024"
+              role="img"
+              aria-label="Intelligence Maps"
+            >
+              <path fill="#FFFFFF" d="M0 0H1024V1024H0Z" />
+              <path
+                fill="#16181D"
+                transform="translate(78.33 710.61) scale(0.60551)"
+                d="M55.6 0V-668H296.4L434 -191.6L573.6 -668H812.8V0H656.6V-523.4L498.8 0H367.4L210.8 -523.4V0ZM1050.4 12Q1002.6 12 963.4 -6Q924.2 -24 901.3 -56.6Q878.4 -89.2 878.4 -134Q878.4 -193.2 919.7 -229.5Q961 -265.8 1036.3 -285.4Q1111.6 -305 1212 -311.6V-327.2Q1212 -368.8 1189.2 -387.2Q1166.4 -405.6 1125.2 -405.6Q1094.8 -405.6 1071.4 -391.1Q1048 -376.6 1040 -347.6L909.6 -394Q933.8 -443.8 991.6 -477Q1049.4 -510.2 1133.4 -510.2Q1241.8 -510.2 1300.8 -463.1Q1359.8 -416 1359.8 -304.8V-192.2Q1359.8 -159.6 1361.8 -122.9Q1363.8 -86.2 1367.8 -53.8Q1371.8 -21.4 1376.8 0H1233L1215.2 -59.8Q1187.4 -20.4 1145.1 -4.2Q1102.8 12 1050.4 12ZM1107.6 -93.4Q1138.4 -93.4 1162 -103.2Q1185.6 -113 1198.8 -137.2Q1212 -161.4 1212 -204V-220.2Q1126.8 -214.4 1082.7 -197.5Q1038.6 -180.6 1038.6 -145.6Q1038.6 -122 1058.1 -107.7Q1077.6 -93.4 1107.6 -93.4Z"
+              />
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+  </body>
+</html>

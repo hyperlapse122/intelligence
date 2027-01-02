@@ -57,7 +57,10 @@ for motion reviews. Use `mobile-ios-design` and `swiftui-ui-patterns` for
 SwiftUI, and `mobile-android-design` for Jetpack Compose and Material 3.
 Use `create-design-md` to document the existing interface in `DESIGN.md`
 or update it after design changes. Use `brand` for brand voice, visual
-identity, asset guidelines and consistency reviews.
+identity, asset guidelines and consistency reviews. The source of
+truth is the [brand guidelines](docs/brand-guidelines.md), and the
+[brand book](docs/brand-book.html) shows them rendered. Open it in a browser
+from a checkout. Logos and design tokens live in [assets](assets).
 
 The planned desktop and web clients have guidance for Tauri v2 development,
 IPC, windows and plugin permissions. The React skills cover TanStack Router,
