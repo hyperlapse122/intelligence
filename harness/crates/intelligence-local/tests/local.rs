@@ -280,7 +280,17 @@ async fn reservation_is_atomic_and_goal_limits_survive_daily_rollover() -> Resul
         .await?
         .with_clock(move || now.load(SeqCst) as f64);
     sqlx::raw_sql("INSERT INTO goals(id,terms,cap,state) VALUES('g','{}',50,'active'); INSERT INTO goal_runs(run,goal,attempt,prompt) VALUES('r','g',1,'test');").execute(ws.pool()).await?;
-    let b = Budget::new(ws.clone(), 50, 50, [("m".into(), (1, 2))].into(), false)?;
+    let b = Budget::new(
+        ws.clone(),
+        50,
+        50,
+        [(
+            "m".into(),
+            serde_json::from_value(json!({"input":1,"output":2}))?,
+        )]
+        .into(),
+        false,
+    )?;
     let (a, c) = tokio::join!(b.reserve("r", 0), b.reserve("r", 0));
     assert_ne!(a.is_ok(), c.is_ok());
     b.settle(

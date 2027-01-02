@@ -1,6 +1,7 @@
 //! What the stored rows of a run give away and who can change them. Both hosts run `sealed.mjs`
 //! for the same rules over HTTP.
 use super::*;
+use intelligence_core::provider::End;
 use sea_orm::{Database, DatabaseConnection, ExecResult, QueryResult, Statement};
 use serde_json::json;
 
@@ -19,7 +20,7 @@ fn run(goal: &str) -> Run {
 }
 fn answer(text: &str) -> Command {
     Command::Model {
-        response: json!({"choices":[{"message":{"content":text}}]}),
+        reply: End::Answered(json!({"content":text})).into(),
     }
 }
 async fn text(db: &DatabaseConnection, sql: &str) -> Option<String> {

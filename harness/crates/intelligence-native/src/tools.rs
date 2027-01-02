@@ -1,5 +1,8 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use intelligence_core::memory;
+use intelligence_core::provider::{EMBEDDINGS, End, Provider, REPLY_LIMIT, Reply, embedding};
+use intelligence_core::stream::Completion;
 use intelligence_core::trace::{HEADER, TraceId, TraceResult};
 use intelligence_database::{
     orm::{DatabaseConnection, DatabaseTransaction, DbErr},
@@ -11,8 +14,10 @@ use serde_json::{Value, json};
 
 use super::{App, trace};
 
-const PROVIDER_LIMIT: usize = 262_144;
+const EMBEDDING_LIMIT: usize = 262_144;
 const TOOL_LIMIT: usize = 16_384;
+/// A call and its fallback must end before the lease of the step does.
+const MODEL_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct Key {
@@ -45,37 +50,12 @@ struct Embedding {
     embedding: Vec<f32>,
 }
 
-pub(super) enum CallError {
-    /// The model may have answered and charged for it, but the answer did not arrive.
-    Lost,
-    Failed(String),
-}
-impl From<&str> for CallError {
-    fn from(error: &str) -> Self {
-        Self::Failed(error.into())
-    }
-}
-impl From<String> for CallError {
-    fn from(error: String) -> Self {
-        Self::Failed(error)
-    }
-}
-impl From<CallError> for String {
-    fn from(error: CallError) -> Self {
-        match error {
-            CallError::Lost => "Upstream response interrupted".into(),
-            CallError::Failed(error) => error,
-        }
-    }
-}
-
 /// What a tool changes in the database, saved together with the run.
 pub(super) enum Write {
     Memory {
         key: String,
         value: Value,
-        model: String,
-        vector: Vec<f32>,
+        embedding: Option<(String, Vec<f32>)>,
     },
     Artifact {
         key: String,
@@ -89,9 +69,8 @@ impl Write {
             Self::Memory {
                 key,
                 value,
-                model,
-                vector,
-            } => db.remember(&key, value, &model, vector).await,
+                embedding,
+            } => db.remember(&key, value, embedding).await,
             Self::Artifact {
                 key,
                 value,
@@ -122,7 +101,7 @@ async fn response_bytes(request: RequestBuilder, limit: usize) -> Result<Vec<u8>
         .send()
         .await
         .map_err(|_| "Upstream request failed")?;
-    Ok(read_bounded(response, limit).await?)
+    read_bounded(response, limit).await
 }
 
 async fn upstream(
@@ -139,12 +118,23 @@ async fn upstream(
     response.map_err(|_| "Upstream request failed".into())
 }
 
-async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, CallError> {
+async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     if !response.status().is_success() {
-        return Err(format!("Upstream returned HTTP {}", response.status().as_u16()).into());
+        return Err(format!(
+            "Upstream returned HTTP {}",
+            response.status().as_u16()
+        ));
     }
+    read_body(response, limit).await
+}
+
+async fn read_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Upstream response interrupted")?
+    {
         if body.len() + chunk.len() > limit {
             return Err("Upstream response exceeded the size limit".into());
         }
@@ -154,54 +144,82 @@ async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<V
 }
 
 impl App {
-    fn provider_request(&self, route: &str, body: &Value) -> Result<RequestBuilder, String> {
-        let route = if self.gateway
-            && route == "chat/completions"
-            && intelligence_core::routing::compatible(body)
-        {
-            "../compat/chat/completions"
-        } else {
-            route
-        };
-        let url = self
-            .provider
-            .join(route)
+    /// A key travels only to the address of its own provider.
+    fn provider_request(
+        &self,
+        provider: Provider,
+        path: &str,
+        body: &Value,
+    ) -> Result<RequestBuilder, String> {
+        let upstream = self
+            .providers
+            .get(&provider)
+            .ok_or("Provider is not configured")?;
+        let url = upstream
+            .address
+            .join(path)
             .map_err(|_| "Invalid provider URL")?;
-        let mut request = self.http.post(url).json(body);
-        if let Some(key) = &self.provider_key {
-            request = if self.gateway {
-                request
-                    .header("cf-aig-authorization", format!("Bearer {key}"))
-                    .header("cf-aig-byok-alias", "default")
-                    .header("cf-aig-skip-cache", "true")
-                    .header("cf-aig-collect-log", "false")
-            } else {
-                request.bearer_auth(key)
-            };
-        }
-        Ok(request)
+        let request = self.http.post(url).json(body);
+        Ok(match provider {
+            Provider::Anthropic => request
+                .header("x-api-key", &upstream.key)
+                .header("anthropic-version", Provider::ANTHROPIC_VERSION),
+            Provider::OpenRouter => request.bearer_auth(&upstream.key),
+        })
     }
 
+    /// One request to one model. An error means that nothing was sent.
     async fn model_call(
         &self,
         id: &TraceId,
         operation: &'static str,
+        provider: Provider,
         body: &Value,
-    ) -> Result<reqwest::Response, CallError> {
+        sink: Option<&tokio::sync::mpsc::Sender<String>>,
+    ) -> Result<Reply, String> {
         let start = Instant::now();
-        let request = self.provider_request("chat/completions", body)?;
+        let request = self
+            .provider_request(provider, provider.completions(), &provider.encode(body)?)?
+            .timeout(MODEL_TIMEOUT);
         let response = request.header(HEADER, id.as_str()).send().await;
         let result = response.as_ref().map_or(TraceResult::Failure, |response| {
             TraceResult::Http(response.status().as_u16())
         });
         trace::event(id, "http.upstream", operation, result, start);
-        response.map_err(|error| {
-            if error.is_connect() || error.is_builder() {
-                "Upstream request failed".into()
-            } else {
-                CallError::Lost
+        let mut response = match response {
+            Ok(response) => response,
+            Err(error) if error.is_connect() || error.is_builder() => {
+                return Err("Upstream request failed".into());
             }
-        })
+            Err(_) => return Ok(End::Uncertain.into()),
+        };
+        let status = response.status();
+        let Some(sink) = sink.filter(|_| status.is_success()) else {
+            let limit = if status.is_success() {
+                REPLY_LIMIT
+            } else {
+                TOOL_LIMIT
+            };
+            // An answer that did not arrive whole reads like none at all.
+            let bytes = read_body(response, limit).await.unwrap_or_default();
+            let model = body["model"].as_str().unwrap_or_default();
+            return Ok(provider.reply(model, status.as_u16(), &bytes));
+        };
+        let mut decoder = Completion::new(provider);
+        let mut listening = true;
+        // The decoder knows whether the answer was whole when the connection ended.
+        while !decoder.ended()
+            && let Ok(Some(chunk)) = response.chunk().await
+        {
+            let delta = decoder.push(&chunk);
+            // A reader that left or fell behind gets the whole answer from the saved run.
+            if listening && !delta.is_empty() {
+                listening = sink
+                    .try_send(format!("{}\n", json!({"delta":delta})))
+                    .is_ok();
+            }
+        }
+        Ok(decoder.finish())
     }
 
     pub(super) async fn complete(
@@ -210,41 +228,33 @@ impl App {
         mut body: Value,
         target: &intelligence_core::routing::Target,
         sink: Option<&tokio::sync::mpsc::Sender<String>>,
-    ) -> Result<Value, CallError> {
+    ) -> Result<Reply, String> {
+        let provider = target.provider;
         target.prepare(&mut body)?;
         body["stream"] = json!(sink.is_some());
-        let mut response = self.model_call(id, "model.primary", &body).await?;
-        if let Some(fallback) = target.fallback_for(response.status().as_u16()) {
-            body["model"] = json!(fallback);
-            response = self.model_call(id, "model.fallback", &body).await?;
-        }
-        if let Some(sink) = sink {
-            if !response.status().is_success() {
-                return Err("Gateway stream unavailable".into());
-            }
-            let mut decoder = intelligence_core::stream::Completion::default();
-            let mut listening = true;
-            while let Some(chunk) = response.chunk().await.map_err(|_| CallError::Lost)? {
-                let delta = decoder.push(&chunk)?;
-                // A reader that left or fell behind gets the whole answer from the saved run.
-                if listening && !delta.is_empty() {
-                    listening = sink
-                        .try_send(format!("{}\n", json!({"delta":delta})))
-                        .is_ok();
-                }
-            }
-            return decoder.finish().map_err(|_| CallError::Lost);
-        }
-        let bytes = read_bounded(response, PROVIDER_LIMIT).await?;
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid completion response".into())
+        let reply = self
+            .model_call(id, "model.primary", provider, &body, sink)
+            .await?;
+        let Some(fallback) = target.fallback_for(&reply) else {
+            return Ok(reply);
+        };
+        body["model"] = json!(fallback);
+        self.model_call(id, "model.fallback", provider, &body, sink)
+            .await
     }
 
-    async fn embed(&self, id: &TraceId, input: &str) -> Result<Vec<f32>, String> {
+    /// The vector with the model that made it, or `None` in a deployment without embeddings.
+    async fn embed(&self, id: &TraceId, input: &str) -> Result<Option<(&str, Vec<f32>)>, String> {
+        let Some(model) = self.embedding_model.as_deref() else {
+            return Ok(None);
+        };
         let request = self.provider_request(
-            "embeddings",
-            &json!({"model": self.embedding_model, "input": input, "encoding_format": "float"}),
+            Provider::OpenRouter,
+            EMBEDDINGS,
+            &embedding(model, input, None),
         )?;
-        let bytes = read_bounded(upstream(id, "embedding", request).await?, PROVIDER_LIMIT).await?;
+        let bytes =
+            read_bounded(upstream(id, "embedding", request).await?, EMBEDDING_LIMIT).await?;
         let response: Embeddings =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid embedding response")?;
         let [embedding] = response.data.as_slice() else {
@@ -256,7 +266,7 @@ impl App {
         {
             return Err("Invalid embedding values".into());
         }
-        Ok(embedding.embedding.clone())
+        Ok(Some((model, embedding.embedding.clone())))
     }
 
     pub(super) async fn tool(
@@ -273,13 +283,12 @@ impl App {
                 let key = checked(&key, 256)?;
                 let text = value.as_str().ok_or("Expected a text memory value")?;
                 checked(text, 4096)?;
-                let vector = self.embed(id, text).await?;
+                let embedding = self.embed(id, text).await?;
                 let output = json!({"key": key}).to_string();
                 let write = Write::Memory {
                     key: key.into(),
                     value,
-                    model: self.embedding_model.clone(),
-                    vector,
+                    embedding: embedding.map(|(model, vector)| (model.to_owned(), vector)),
                 };
                 return Ok((output, Some(write)));
             }
@@ -294,19 +303,30 @@ impl App {
             "memory_search" => {
                 let Query { query } = parse(arguments)?;
                 let vector = self.embed(id, checked(&query, 4_096)?).await?;
-                let rows = db
-                    .search(&self.embedding_model, vector)
+                let embedding = vector
+                    .as_ref()
+                    .map(|(model, vector)| (*model, vector.len()));
+                let matching = db
+                    .matching(&query, embedding)
                     .await
                     .map_err(storage_error)?;
-                let mut entries = Vec::new();
-                for (key, value) in rows {
-                    entries.push(json!({"key":key,"value":value}));
-                    if json!({"matches": entries}).to_string().len() > 8192 {
-                        entries.pop();
-                        break;
+                let nearest = match vector {
+                    Some((model, vector)) => {
+                        db.nearest(model, vector).await.map_err(storage_error)?
                     }
-                }
-                json!({"matches": entries}).to_string()
+                    None => Vec::new(),
+                };
+                let entries = |rows: Vec<(String, Value)>| {
+                    rows.into_iter()
+                        .map(|(key, value)| {
+                            let text = value
+                                .as_str()
+                                .map_or_else(|| value.to_string(), String::from);
+                            json!({"key":key,"value":memory::excerpt(&text)})
+                        })
+                        .collect()
+                };
+                json!({"matches": memory::join(entries(nearest), entries(matching))}).to_string()
             }
             "artifact_put" => {
                 let Entry { key, value } = parse(arguments)?;

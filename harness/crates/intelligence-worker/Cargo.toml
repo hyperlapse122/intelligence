@@ -12,6 +12,7 @@ intelligence-core.workspace = true
 intelligence-database = {path="../intelligence-database", features=["d1"]}
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 worker = { version = "0.10.0", features = ["d1"] }
 futures-util = "0.3"
 

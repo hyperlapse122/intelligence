@@ -94,16 +94,41 @@ model configurations and the permitted tools in the run.
   "alias": "review",
   "tenants": ["notes_alice"],
   "tools": ["memory_get", "delegate"],
-  "primary": {"model": "configured-primary", "max_tokens": 1024, "reasoning_effort": "medium"},
-  "delegate": {"model": "configured-helper", "max_tokens": 256, "reasoning_effort": "low"}
+  "primary": {"provider": "anthropic", "model": "configured-primary", "max_tokens": 1024, "reasoning_effort": "medium"},
+  "delegate": {"provider": "openrouter", "model": "configured-helper", "max_tokens": 256, "reasoning_effort": "low"}
 }]
 ```
 
-Replace the example names with models supported by your BYOK connection.
-Set `reasoning_effort` to `low`, `medium` or `high` only when both the model
-and its optional fallback support that setting and `max_completion_tokens`.
-Omitting effort keeps the original `max_tokens` parameter. Only HTTP 429
-and 503 trigger a configured fallback. Delegates have no tools by default.
+Each target names its `provider`, `anthropic` or `openrouter`, and a model ID of that
+provider. Set `reasoning_effort` to `low`, `medium` or `high` only when both the
+model and its optional fallback support it. Reasoning counts toward `max_tokens`, which
+can be up to 16384. A model call ends after two minutes, so a slow model with a high
+limit can end as `Unknown`. The text of an answer can have up to 128 KiB, which holds that
+many tokens.
+
+`fallback` is another model of the same provider. Only HTTP 429, 503 and 529 trigger
+it, because the first model did not run then. These make the run
+[`Unknown`](../harness/protocol/README.md#lost-model-calls) instead, because the model may
+have answered and charged for it:
+
+- HTTP 408, 504 and 524, and a timeout that the provider names under another status
+- an error inside an answer or a stream that began with HTTP 200
+- an answer that is lost or cut off
+- error 2005 of AI Gateway, which got no answer from the provider
+
+Any other error status fails the run. Its message holds the status and a kind of error that
+the provider documents, and no other text of the provider. A refused or truncated answer
+also fails the run, and its tokens count. A refusal that Anthropic does not bill counts at
+its full price too, because the unbilled categories may change and the budget must not fall
+short. Delegates have no tools by default.
+
+`usage` lists each call. `cache_read_tokens` and `cache_write_tokens` are the parts of
+`prompt_tokens` that a provider bills at their own rates.
+
+The native service calls the provider directly with its own key. The Worker calls it
+through the intelligence AI Gateway, which adds the stored key. Every OpenRouter
+request sets `data_collection` to `deny`, so OpenRouter picks only endpoints that
+do not collect user data. No setting turns this off.
 
 Omitting `tools` keeps the original tool catalog. Set `tools` to an empty array
 for a text-only route. Unknown and duplicate names invalidate the catalog.
@@ -132,19 +157,33 @@ Each line contains a provisional `delta` string or a final numeric `status`
 for the step. Always read the saved run to determine whether it completed.
 A successfully persisted Failed state can also return 200. Do not publish
 partial text as a completed answer. A stream requires a stop event and the
-provider's DONE marker. It cannot switch models after emitting text.
+end marker of the provider, and nothing after the marker matters. It cannot switch
+models after emitting text.
 
-On the intelligence AI Gateway, use `openai/<model>` or `anthropic/<model>`
-to select the compatibility endpoint. Both primary and fallback use the
-same authenticated BYOK gateway. Unprefixed models keep the OpenAI endpoint.
-The native local provider receives model names unchanged.
+Text that a model writes beside a tool call stays in the history. The reasoning of a tool
+loop goes back to the same model unchanged and is saved with the run. A change of earlier messages, such as a new instruction or a
+compaction, drops all of it, because it is only valid after the original messages.
 
 To grant a delegate one read per delegation, set `"delegate_tools":["memory_get"]`
 alongside `"tools":["delegate","memory_get"]`. The only other supported read
 is `artifact_get`. Every child grant must also be available to the parent.
 The delegate receives the task and the single read result. The next delegate
-request has no tools. Both requests use the delegate model and count toward
+request repeats the tool list but forbids another call. Both requests use the delegate model and count toward
 the parent's budget. Changing either grant blocks checkpoint resumption.
+
+## Memory search
+
+Both hosts search memory in the same way. Each vector is stored with its model and width, and a
+search compares only vectors of the current ones. Entries that it does not find this way are
+found by their words, so memory stays searchable when you turn embeddings on or off or change
+the model. The Worker embeds waiting entries again, one in each search and one per space on its
+repair schedule. An entry that the model refuses waits and holds back no other. Vectorize shows
+a new vector some seconds late, and words find the entry until then. The native service embeds
+an entry when it is written.
+
+A result has up to five entries by meaning and five by words, in turns. A value above
+2 KiB is cut, and an entry that no longer fits into the tool output is left out.
+`memory_get` returns the whole value.
 
 ## Queue a follow-up during inference
 

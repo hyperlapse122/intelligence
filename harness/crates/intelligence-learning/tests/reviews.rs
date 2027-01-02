@@ -9,7 +9,7 @@ fn budget(ws: &Workspace, review: bool) -> Result<Budget> {
         ws.clone(),
         50,
         50,
-        [("mock".into(), (1_000_000, 1_000_000))].into(),
+        serde_json::from_value(json!({"mock":{"input":1_000_000,"output":1_000_000}}))?,
         review,
     )
 }

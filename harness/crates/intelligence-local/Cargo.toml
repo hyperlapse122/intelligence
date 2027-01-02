@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+intelligence-core.workspace = true
 intelligence-database = { path = "../intelligence-database", features = ["sqlite"] }
 intelligence-storage = { path = "../intelligence-storage" }
 anyhow = "1"

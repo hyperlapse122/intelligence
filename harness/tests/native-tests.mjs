@@ -2,23 +2,23 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { memoryTests } from './memory.mjs';
 import { HELD, deferred, heldModel, until as eventually } from './model.mjs';
+import { longest, mockProviders, providerRoutes, providerTests, toolCall as tool } from './providers.mjs';
 import { sealedRunTests } from './sealed.mjs';
 import { signInTests } from './sign-in.mjs';
 import { authorization, createKey, registration, runKey } from './sign.mjs';
 
 const environment = 'test';
 const identities = {};
-const calls = [];
 const held = heldModel();
 const arrived = deferred(), release = deferred();
-const indexing = deferred(), indexed = deferred();
-function tool(name, args, id = name) {
-  return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
-}
+const keys = { anthropic: 'anthropic-key-4d1f', openrouter: 'openrouter-key-4d1f' };
 
 function reply(goal, messages) {
   const first = messages.length === 2;
@@ -42,27 +42,38 @@ function reply(goal, messages) {
   return { content: 'answer to ' + goal };
 }
 
-const provider = createServer(async (req, res) => {
-  let body = '';
-  req.setEncoding('utf8');
-  for await (const chunk of req) body += chunk;
-  const data = JSON.parse(body);
-  if (req.url.endsWith('/embeddings')) {
-    if (data.input.includes('late orchid')) { indexing.resolve(); await indexed.promise; }
-    return res.end(JSON.stringify({ data: [{ embedding: [0.1, 0.8] }] }));
-  }
-  const { model, messages, max_tokens } = data;
-  const goal = (messages[1] ?? messages[0]).content;
-  if (goal.startsWith(HELD)) return held.handle(data, res);
-  if(goal==="hold request"){arrived.resolve();await release.promise;}
-  if(data.stream) return res.end("data: "+JSON.stringify({choices:[{delta:{content:goal},finish_reason:"stop"}]})+"\n\ndata: [DONE]\n\n");
-  calls.push([model, max_tokens ?? data.max_completion_tokens, 'tools' in data, data.reasoning_effort]);
-  if (goal === 'fallback' && model === 'test') return res.writeHead(503).end();
-  res.end(JSON.stringify({
-    model, choices: [{ message: reply(goal, messages) }], usage: { total_tokens: 5 },
-  }));
+const providers = mockProviders({
+  held,
+  credentials(provider, headers) {
+    const { authorization, 'x-api-key': key, 'anthropic-version': version } = headers;
+    assert.deepEqual([authorization, key, version], provider === 'anthropic'
+      ? [undefined, keys.anthropic, '2026-10-21'] : ['Bearer ' + keys.openrouter, undefined, undefined]);
+  },
+  async reply(goal, messages, body) {
+    if (goal === 'hold request') { arrived.resolve(); await release.promise; }
+    if (goal === 'fallback' && body.model === 'test') return { status: 503 };
+    return body.stream ? { content: goal } : reply(goal, messages);
+  },
 });
+const provider = createSecureServer({
+  key: readFileSync(process.env.TEST_TLS + '/server.key'), cert: readFileSync(process.env.TEST_TLS + '/server.pem'),
+}, providers.handle);
 
+const basic = { provider: 'openrouter', model: 'test', fallback: 'backup', max_tokens: 2048 };
+const defaults = [{ alias: 'default', tenants: ['*'], primary: basic, delegate: basic }, ...providerRoutes];
+
+function settings(routes = defaults) {
+  const address = 'https://127.0.0.1:' + provider.address().port;
+  return {
+    DATABASE_URL: process.env.TEST_DATABASE_URL, SSL_CERT_FILE: process.env.TEST_TLS + '/ca.pem',
+    ANTHROPIC_BASE_URL: address + '/anthropic', ANTHROPIC_API_KEY: keys.anthropic,
+    OPENROUTER_BASE_URL: address + '/openrouter', OPENROUTER_API_KEY: keys.openrouter,
+    INTELLIGENCE_EMBEDDING_MODEL: embedding, INTELLIGENCE_ENVIRONMENT: environment,
+    MODEL_ROUTES: JSON.stringify(routes),
+  };
+}
+
+let embedding = 'test';
 let native, endpoint, printed = '';
 async function stop(signal) {
   if (native && native.exitCode === null && native.signalCode === null) {
@@ -82,14 +93,7 @@ async function restart(routes, signal) {
   endpoint = 'http://' + bind;
   native = spawn(process.env.TEST_NATIVE_BIN, [], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      INTELLIGENCE_BIND: bind, DATABASE_URL: process.env.TEST_DATABASE_URL,
-      OPENAI_BASE_URL: 'http://127.0.0.1:' + provider.address().port + '/v1',
-      OPENAI_MODEL: 'test', OPENAI_FALLBACK_MODEL: 'backup',
-      OPENAI_EMBEDDING_MODEL: 'test', OPENAI_API_KEY: '',
-      INTELLIGENCE_ENVIRONMENT: environment,
-      MODEL_ROUTES: JSON.stringify(routes),
-    },
+    env: { ...settings(routes), INTELLIGENCE_BIND: bind },
   });
   for (const output of [native.stdout, native.stderr]) {
     output.on('data', data => {
@@ -128,17 +132,37 @@ const host = {
   name: 'native',
   environment,
   model: held,
+  providers,
+  secrets: Object.values(keys),
   send: (path, init) => fetch(endpoint + path, { signal: AbortSignal.timeout(10000), ...init }),
   sql: psql,
   value: psql,
   dump: () => inDatabase(['pg_dump', '-U', 'postgres', '--data-only', '--inserts']),
   logs: () => printed,
   restart: () => restart(undefined, 'SIGKILL'),
+  stream: async (who, id) => (await openStream(who, id, 0)).text(),
+  async embedding(model = 'test') {
+    embedding = model;
+    await restart();
+  },
+  found: ({ matches }) => matches.map(match => match.key),
+  // The model decides how long a vector is.
+  freeWidth: true,
   // The first removal comes with the start.
   expire: () => restart(),
 };
 signInTests(host);
 sealedRunTests(host);
+providerTests(host);
+memoryTests(host);
+
+async function openStream(who, id, version) {
+  const step = { method: 'POST', path: '/runs/' + id + '/step', version };
+  return fetch(endpoint + step.path, { method: step.method, signal: AbortSignal.timeout(10000), headers: {
+    Authorization: await authorization(who, step), Accept: 'application/x-ndjson',
+    'X-Intelligence-Seal': await runKey(who, id), 'If-Match': '"' + version + '"',
+  } });
+}
 
 async function request(id, {
   app = 'alpha', space, goal, route = 'default', action, version, receipt,
@@ -212,7 +236,10 @@ test('compaction retains message boundaries and usage and rejects replay', async
   const options = { action: 'compact', version: view.version };
   const { run } = await request(id, options);
   assert.equal(run.omitted_messages, 2);
-  assert.deepEqual(run.messages, [...view.run.messages.slice(0, 2), ...view.run.messages.slice(-2)]);
+  // The reasoning belongs to the longer history, so it goes too.
+  const [{ replay, ...turn }, result] = view.run.messages.slice(-2);
+  assert.equal(replay.provider, 'openrouter');
+  assert.deepEqual(run.messages, [...view.run.messages.slice(0, 2), turn, result]);
   assert.deepEqual(run.usage, view.run.usage);
   await request(id, { ...options, expected: 412 });
 });
@@ -281,23 +308,52 @@ test('memory and artifact reads remain scoped even with identical keys and mixed
     {matches:[{key:'scope',value:'private-b'}]}]);
 });
 
+test('memory without an embedding model is searched by its words', async t => {
+  t.after(() => { embedding = 'test'; });
+  embedding = '';
+  providers.calls.length = 0;
+  await restart();
+  await psql(`INSERT INTO intelligence_memory VALUES ('beta_home','foreign','"orchid"',NULL,NULL),
+    ('alpha_home','embedded','"blue orchid"','test','[1,1]')`);
+  const search = { tool_calls: [tool('memory_put', { key: 'plain', value: 'A red Orchid' }), tool('memory_search', { query: 'red ORCHID' })] };
+  const goal = 'search by words';
+  providers.script(goal, search, { content: 'done' });
+  const waiting = await drive('words', await request('words', { goal }));
+  const { run } = await drive('words', await request('words', { action: 'approve', version: waiting.version }));
+  const { matches } = JSON.parse(run.messages.at(-1).content);
+  assert.deepEqual(matches.slice(0, 2), [{ key: 'plain', value: 'A red Orchid' }, { key: 'embedded', value: 'blue orchid' }]);
+  assert.doesNotMatch(JSON.stringify(matches), /foreign/);
+  assert.ok(providers.calls.every(({ path }) => path !== 'embeddings'));
+
+  // With a model again, what has no vector is still found after what has one.
+  embedding = 'test';
+  await restart();
+  providers.script(goal + ' again', { tool_calls: [tool('memory_search', { query: 'orchid' })] }, { content: 'done' });
+  const again = await drive('words2', await request('words2', { goal: goal + ' again' }));
+  const keys = JSON.parse(again.run.messages.at(-1).content).matches.map(match => match.key);
+  assert.ok(keys.indexOf('embedded') < keys.indexOf('plain') && keys.includes('embedded'), keys.join());
+});
+
 test('route permissions and model limits apply to delegation and revocation', async () => {
   const entry = {
     alias: 'review', tenants: ['alpha_home'], tools: ['delegate'],
-    primary: { model: 'primary', max_tokens: 512, reasoning_effort: 'high' },
-    delegate: { model: 'helper', max_tokens: 128, reasoning_effort: 'low' },
+    primary: { provider: 'openrouter', model: 'primary', max_tokens: 512, reasoning_effort: 'high' },
+    delegate: { provider: 'anthropic', model: 'helper', max_tokens: 128, reasoning_effort: 'low' },
   };
   await restart([entry]);
-  calls.length = 0;
+  providers.calls.length = 0;
+  const limits = () => providers.calls.map(({ provider, body }) => [provider, body.model,
+    body.max_tokens ?? body.max_completion_tokens, 'tools' in body, (body.output_config ?? body.reasoning).effort]);
   const options = { goal: 'route test', route: 'review' };
   await request('route', { ...options, app: 'beta', expected: 403 });
   await drive('route', await request('route', options));
-  assert.deepEqual(calls, [['primary', 512, true, 'high'], ['helper', 128, false, 'low'], ['primary', 512, true, 'high']]);
+  assert.deepEqual(limits(), [['openrouter', 'primary', 512, true, 'high'], ['anthropic', 'helper', 128, false, 'low'],
+    ['openrouter', 'primary', 512, true, 'high']]);
   const view = await request('revoked', { goal: 'remember', route: 'review' });
   entry.primary.reasoning_effort = 'medium';
   await restart([entry]);
   await request('revoked', { action: 'step', version: view.version, expected: 403 });
-  assert.equal(calls.length, 3);
+  assert.equal(providers.calls.length, 3);
   const restricted = await request('restricted', {goal:'remember',route:'review'});
   const denied = await request('restricted', {action:'step',version:restricted.version});
   assert.match(denied.run.status.Failed,/Tool denied/);
@@ -356,23 +412,24 @@ function psql(sql) {
 test('repeated starts apply each migration once', async () => {
   const applied = () => psql('SELECT version FROM seaql_migrations ORDER BY version');
   const before = await applied();
-  assert.equal(before.split('\n').length, 3);
+  assert.equal(before.split('\n').length, 4);
   await restart();
   await restart();
   assert.equal(await applied(), before);
 });
 
-async function conversations(t) {
+function jobSettings() {
   const { app, space, keyId, secret, seal } = identities.alpha;
-  const worker = spawn(process.env.TEST_JOBS_BIN, [], {
-    stdio: 'inherit',
-    env: {
-      JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
-      JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
-      JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: seal,
-      JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
-    },
-  });
+  return {
+    JOB_MODE: 'conversations', JOB_DATABASE_URL: process.env.TEST_DATABASE_URL,
+    JOB_ENDPOINT: endpoint, JOB_APP: app, JOB_ENVIRONMENT: environment, JOB_SPACE: space,
+    JOB_KEY_ID: keyId, JOB_KEY: secret.d, JOB_SEAL: seal,
+    JOB_DAILY_MICROS: '1000', JOB_CALL_MICROS: '10',
+  };
+}
+
+async function conversations(t) {
+  const worker = spawn(process.env.TEST_JOBS_BIN, [], { stdio: 'inherit', env: jobSettings() });
   const exited = once(worker, 'exit');
   const stop = async () => {
     worker.kill();
@@ -405,30 +462,46 @@ test('a locked timer blocks its session only and rollback allows replay', async 
   assert.equal(await psql("SELECT state FROM agent_jobs.conversation_timers WHERE run='timer_4'"), 'scheduled');
 });
 
-test('text stream uses revised goal and commits only after DONE', async t => {
-  const target={model:'test',max_tokens:128};
+test('a conversation keeps the longest answer and goes on', async t => {
+  providers.script('write a book', { content: longest() });
+  await conversations(t);
+  await psql(`INSERT INTO agent_jobs.conversation_timers (session, operation, input, run, due, state) VALUES
+    ('book','one','write a book','book_1',1,'scheduled'), ('book','two','and then','book_2',1,'scheduled')`);
+  await until("SELECT string_agg(state || ' ' || octet_length(answer), ',' ORDER BY position) FROM agent_jobs.turns WHERE session='book'",
+    'completed 131072,completed 18');
+});
+
+test('wrong model rates stop the job worker with the name of their variable', async () => {
+  for (const rates of ['{"m":[3,15]}', '{"m":{"input":3,"output":15,"cached":1}}', '{"m":{"input":3,"output":2000000000}}']) {
+    const env = { ...jobSettings(), JOB_MODEL_RATES: rates };
+    const child = spawn(process.env.TEST_JOBS_BIN, [], { stdio: ['ignore', 'ignore', 'pipe'], env, timeout: 15000 });
+    const exited = once(child, 'exit');
+    let output = '';
+    for await (const chunk of child.stderr) output += chunk;
+    assert.equal((await exited)[0], 1, rates);
+    assert.match(output, /JOB_MODEL_RATES/);
+  }
+});
+
+for (const provider of ['anthropic','openrouter']) test('text stream of '+provider+' uses revised goal and commits only at its end', async t => {
+  const target={provider,model:'test',max_tokens:128};
   t.after(()=>restart());
+  const live='live_'+provider, unread='unread_'+provider;
   await restart([{alias:'text',tenants:['alpha_home'],primary:target,delegate:target,tools:[]}]);
-  const start=await request('live',{goal:'before',route:'text'});
-  const changed=await request('live',{action:'steer',receipt:'after',version:start.version});
-  const open=async (id,version)=>{
-    const step={method:'POST',path:'/runs/'+id+'/step',version};
-    return fetch(endpoint+step.path,{method:step.method,headers:{
-      Authorization:await authorization(identities.alpha,step),Accept:'application/x-ndjson',
-      'X-Intelligence-Seal':await runKey(identities.alpha,id),'If-Match':'"'+version+'"'
-    },signal:AbortSignal.timeout(10000)});
-  };
-  const stream=await open('live',changed.version);
+  const start=await request(live,{goal:'before',route:'text'});
+  const changed=await request(live,{action:'steer',receipt:'after',version:start.version});
+  const open=(id,version)=>openStream(identities.alpha,id,version);
+  const stream=await open(live,changed.version);
   assert.deepEqual((await stream.text()).trim().split('\n').map(JSON.parse),[{delta:'after'},{status:200}]);
-  assert.equal((await request('live')).run.status.Completed,'after');
+  assert.equal((await request(live)).run.status.Completed,'after');
 
   // The reader leaves before the answer.
-  const goal=HELD+'unread';
-  const left=await open('unread',(await request('unread',{goal,route:'text'})).version);
+  const goal=HELD+unread;
+  const left=await open(unread,(await request(unread,{goal,route:'text'})).version);
   await held.arrived(goal);
   await left.body.cancel();
   held.answer(goal,'saved');
-  await eventually(async()=>(await request('unread')).run.status.Completed==='saved','the unread answer');
+  await eventually(async()=>(await request(unread)).run.status.Completed==='saved','the unread answer');
 });
 
 test('inbox accepts retries during inference and survives a restart', async () => {
@@ -497,7 +570,10 @@ test('a message that overlaps a delete leaves nothing behind', async t => {
   assert.equal(await psql("SELECT count(*) FROM run_inbox WHERE run_id = 'messaged'"), '0');
 });
 
-test('a tool writes nothing when its run was deleted in the meantime', async () => {
+test('a tool writes nothing when its run was deleted in the meantime', async t => {
+  const indexing = deferred(), indexed = deferred();
+  providers.embed = () => { indexing.resolve(); return indexed.promise; };
+  t.after(() => { providers.embed = undefined; });
   const waiting = await drive('unwanted', await request('unwanted', { goal: 'remember late' }));
   const { version } = await request('unwanted', { action: 'approve', version: waiting.version });
   const step = request('unwanted', { action: 'step', version, expected: 409 });
@@ -520,4 +596,62 @@ test('a run that ends while another host removes expired runs keeps its ID used'
   await other('COMMIT');
   await eventually(async () => await waiting() === 0, 'the end of the removal');
   for (const id of ['over', 'ending']) await request(id, { goal: 'first', expected: 410 });
+});
+
+test('compose passes every variable that the guide lists', async () => {
+  const guide = readFileSync('deploy/README.md', 'utf8').match(/## Configuration\n([^]*?)\n## /)[1];
+  const listed = guide.split('\n').filter(line => line.startsWith('| `'))
+    .flatMap(line => line.split('|')[1].match(/[A-Z][A-Z0-9_]+/g));
+  assert.ok(listed.length > 10);
+  const set = Object.fromEntries(listed.map(name => [name, 'set-' + name]));
+  const service = async env => {
+    const child = spawn('docker', ['compose', '-f', 'deploy/compose.yaml', 'config', '--format', 'json'], {
+      stdio: ['ignore', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+    });
+    let output = '';
+    for await (const chunk of child.stdout) output += chunk;
+    return JSON.parse(output).services.native;
+  };
+  const given = (await service(set)).environment;
+  // Compose owns the database and the address inside of the container.
+  const own = ['DATABASE_URL', 'INTELLIGENCE_BIND'];
+  assert.deepEqual(listed.filter(name => !own.includes(name) && given[name] !== set[name]), []);
+  // The service refuses some empty values, so what is not set must stay away.
+  const bare = (await service({ INTELLIGENCE_ENVIRONMENT: 'x', MODEL_ROUTES: 'x' })).environment;
+  assert.deepEqual(Object.entries(bare).filter(([, value]) => value === ''), []);
+  // Kubernetes passes a whole Secret, and nothing may shadow an entry of it.
+  for (const [file, secret] of [['workload', 'intelligence-native'], ['jobs', 'intelligence-jobs'], ['conversations', 'intelligence-conversations']]) {
+    const manifest = readFileSync('deploy/' + file + '.yaml', 'utf8');
+    assert.match(manifest, new RegExp('envFrom:\\n +- secretRef:\\n +name: ' + secret + '\\n'));
+    assert.doesNotMatch(manifest, /name: (ANTHROPIC|OPENROUTER|MODEL|DATABASE|INTELLIGENCE)_/);
+  }
+});
+
+test('a start needs routes, the key of each named provider and HTTPS addresses', async () => {
+  const start = async change => {
+    // Nothing may reach the database, so an accepted start would fail there with another message.
+    const env = { ...settings(), DATABASE_URL: 'postgres://127.0.0.1:1/none', ...change };
+    const child = spawn(process.env.TEST_NATIVE_BIN, [], { stdio: ['ignore', 'ignore', 'pipe'], env, timeout: 15000 });
+    let output = '';
+    for await (const chunk of child.stderr) output += chunk;
+    assert.notEqual(child.exitCode, 0);
+    return output;
+  };
+  const unnamed = JSON.stringify([{ alias: 'default', tenants: ['*'], primary: { model: 'm', max_tokens: 1 }, delegate: { model: 'm', max_tokens: 1 } }]);
+  for (const name of ['ANTHROPIC', 'OPENROUTER']) {
+    const address = name + '_BASE_URL';
+    for (const url of ['http://api.example.com', 'http://127.0.0.1:8080', 'http://localhost', 'https://user:hidden-5e@api.example.com',
+      'https://user@api.example.com', 'https://api.example.com:99999', 'https://api.example.com/?key=hidden-5e', 'api.example.com']) {
+      const output = await start({ [address]: url });
+      assert.match(output, new RegExp(address + ' must be an HTTPS URL'), url);
+      assert.doesNotMatch(output, /hidden-5e/);
+    }
+    assert.match(await start({ [name + '_API_KEY']: '' }), new RegExp(name + '_API_KEY is required'));
+  }
+  assert.match(await start({ MODEL_ROUTES: '' }), /MODEL_ROUTES is required/);
+  assert.match(await start({ MODEL_ROUTES: unnamed }), /MODEL_ROUTES: Invalid model catalog/);
+  const anthropic = JSON.stringify(providerRoutes.filter(route => route.alias === 'anthropic'));
+  const alone = { MODEL_ROUTES: anthropic, OPENROUTER_API_KEY: '', INTELLIGENCE_EMBEDDING_MODEL: '' };
+  assert.match(await start({ ...alone, INTELLIGENCE_EMBEDDING_MODEL: 'test' }), /OPENROUTER_API_KEY is required/);
+  for (const accepted of [{}, alone]) assert.doesNotMatch(await start(accepted), /required|HTTPS|catalog/);
 });

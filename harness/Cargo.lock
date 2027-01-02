@@ -1420,6 +1420,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures",
+ "intelligence-core",
  "intelligence-database",
  "intelligence-storage",
  "intelligence-transport",
@@ -1549,6 +1550,7 @@ dependencies = [
  "intelligence-database",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "worker",
 ]
 

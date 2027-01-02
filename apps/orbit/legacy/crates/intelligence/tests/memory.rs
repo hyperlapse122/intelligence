@@ -1,4 +1,4 @@
-use intelligence::{Command, Effect, Error, Host, MemorySource};
+use intelligence::{Command, Effect, End, Error, Host, MemorySource};
 use serde_json::{Value, json};
 
 const DIRECTORY: &str =
@@ -14,7 +14,7 @@ fn start() -> Result<Host, Error> {
 fn batch(calls: &[(&str, Value)]) -> Command {
     let calls=calls.iter().enumerate().map(|(i,(name,args))|json!({"id":i.to_string(),"type":"function","function":{"name":name,"arguments":args.to_string()}})).collect::<Vec<_>>();
     Command::Model {
-        response: json!({"choices":[{"message":{"tool_calls":calls}}]}),
+        reply: End::Answered(json!({"tool_calls":calls})).into(),
     }
 }
 fn write() -> (&'static str, Value) {

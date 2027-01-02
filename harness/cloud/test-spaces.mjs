@@ -1,6 +1,8 @@
 import { runtimeTests } from "./test-runtime.mjs";
 import { commandCall } from "./space-client.ts";
 import { heldModel, until } from "../tests/model.mjs";
+import { mockProviders, providerRoutes, providerTests, toolCall } from "../tests/providers.mjs";
+import { memoryTests } from "../tests/memory.mjs";
 import { sealedRunTests } from "../tests/sealed.mjs";
 import { signInTests } from "../tests/sign-in.mjs";
 import { authorization, createKey, registration, runKey } from "../tests/sign.mjs";
@@ -61,11 +63,49 @@ const bundle = Object.fromEntries(paths.map(path=>[path,{
   type:path.endsWith(".wasm")?"wasm":"esm",contents:readFileSync(resolve(root,path))}]));
 bundle["fixture.js"]=esm(readFileSync("test-index-fixture.js","utf8"));
 const model = heldModel();
-const provider = createServer(async (request,response) => {
-  let body = "";
-  for await (const chunk of request) body += chunk;
-  await model.handle(JSON.parse(body),response);
-}).listen(0,"127.0.0.1");
+const providers = mockProviders({
+  held: model,
+  // The gateway adds the stored key, so a request with a key of its own would bypass it.
+  credentials(provider,headers) {
+    const {authorization,"x-api-key":key,"anthropic-version":version}=headers;
+    assert.deepEqual([authorization,key,version],[undefined,undefined,provider==="anthropic"?"2026-10-21":undefined]);
+    assert.deepEqual(Object.entries(headers).filter(([name])=>name.startsWith("cf-aig-")).sort(),[
+      ["cf-aig-authorization","Bearer gateway-token-4d1f"],["cf-aig-byok-alias","default"],
+      ["cf-aig-collect-log","false"],["cf-aig-max-attempts","1"],["cf-aig-no-wholesale","true"],["cf-aig-skip-cache","true"]]);
+  },
+  reply: (goal,messages,body) => ({content:body.stream?"hello":"ok"}),
+});
+// Vectorize in this process, so that it outlives a restart of the Worker.
+const index = {vectors:new Map(),upserts:[],deleted:[],waiting:[],most:50,
+  // Vectorize answers first and shows a change some seconds later.
+  settle() { for (const change of index.waiting.splice(0)) change(); },
+  upsert([vector]) {
+    assert.deepEqual([vector.values.length,vector.metadata],[768,undefined]);
+    index.waiting.push(()=>index.vectors.set(vector.id,vector));
+    return index.upserts.push(vector)>1;  // The acknowledgement of the first one gets lost.
+  },
+  deleteByIds(ids) {
+    index.waiting.push(()=>ids.forEach(id=>index.vectors.delete(id)));
+    return index.deleted.push(...ids)>1;
+  },
+  query({vector,namespace,topK}) {
+    const size=v=>Math.hypot(...v);
+    const near=[...index.vectors.values()].filter(v=>v.namespace===namespace).map(({id,values})=>
+      ({id,score:values.reduce((sum,value,i)=>sum+value*vector[i],0)/size(values)/size(vector)}));
+    near.sort((a,b)=>b.score-a.score);
+    // An entry of another space and a repeated one must not reach a result.
+    return {matches:[{id:"memory-999",score:0.99,metadata:{text:"foreign"}},...near.slice(0,Math.min(topK,index.most)),...near.slice(0,1)]};
+  },
+};
+async function serve(request,response) {
+  const [,service,method]=request.url.split("/");
+  if (service!=="index") return providers.handle(request,response);
+  let text="";
+  for await (const chunk of request) text+=chunk;
+  const result=index[method](JSON.parse(text));
+  response.writeHead(result?200:500).end(JSON.stringify(result));
+}
+const provider = createServer(serve).listen(0,"127.0.0.1");
 await once(provider,"listening");
 const storage = mkdtempSync(tmpdir()+"/harness-worker-");
 const logs = [];
@@ -76,20 +116,21 @@ const options = {resourcePersistencePath:storage,
     manifest:manifest({"index.js":esm(consumer),"space-client.js":esm(client),
       "sign.js":esm(readFileSync("../tests/sign.mjs","utf8"))})}},
   {config:{...flags,name:"harness",manifest:{...manifest(bundle),mainModule:"fixture.js"},
-    env:{AI_GATEWAY_ID:{type:"text",value:"intelligence"},AI_GATEWAY_TOKEN:{type:"text",value:"fixture"},
+    env:{AI_GATEWAY_ID:{type:"text",value:"intelligence"},AI_GATEWAY_TOKEN:{type:"text",value:"gateway-token-4d1f"},
     CLOUDFLARE_ACCOUNT_ID:{type:"text",value:"0".repeat(32)},ARTIFACTS:{type:"r2",name:"test-artifacts"},STATE:{type:"d1",name:"test",id:"11111111-1111-4111-8111-111111111111"},
     INTELLIGENCE_ENVIRONMENT:{type:"text",value:environment},
     MODEL_ROUTES:{type:"text",value:JSON.stringify([
-      {alias:"default",tenants:["*"],primary:{model:"test",max_tokens:2048},delegate:{model:"test",max_tokens:2048}},
-      {alias:"plain",tenants:["alpha_home","leaver_home"],tools:[],primary:{model:"reasoner",fallback:"anthropic/fixture",max_tokens:256,reasoning_effort:"medium"},delegate:{model:"test",max_tokens:128}}
-    ])},OPENAI_MODEL:{type:"text",value:"test"},INDEX_REPAIR_CRON:{type:"text",value:"* * * * *"},
-    TEST_MODEL:{type:"text",value:"http://127.0.0.1:"+provider.address().port},OPENAI_FALLBACK_MODEL:{type:"text",value:""}},
+      {alias:"default",tenants:["*"],primary:{provider:"openrouter",model:"test",max_tokens:2048},delegate:{provider:"openrouter",model:"test",max_tokens:2048}},
+      {alias:"plain",tenants:["alpha_home","leaver_home"],tools:[],primary:{provider:"anthropic",model:"reasoner",max_tokens:256,reasoning_effort:"medium"},delegate:{provider:"openrouter",model:"test",max_tokens:128}},
+      ...providerRoutes
+    ])},INTELLIGENCE_EMBEDDING_MODEL:{type:"text",value:"embedder"},INDEX_REPAIR_CRON:{type:"text",value:"* * * * *"},
+    TEST_MODEL:{type:"text",value:"http://127.0.0.1:"+provider.address().port}},
     exports:{RunDriver:{type:"durable-object",storage:"sqlite"},ConversationTimer:{type:"durable-object",storage:"sqlite"}}}}
 ]};
 let mf = new Miniflare(options);
 
 const host = {
-  name:"Worker", environment, model,
+  name:"Worker", environment, model, providers, index, secrets:["gateway-token-4d1f"],
   async connect() {
     host.db = await mf.getD1Database("STATE","harness");
     host.harness = await mf.getWorker("harness");
@@ -100,6 +141,13 @@ const host = {
     mf = new Miniflare(options);
     await host.connect();
   },
+  async embedding(model="embedder") {
+    options.workers[1].config.env.INTELLIGENCE_EMBEDDING_MODEL.value=model;
+    await host.restart();
+  },
+  found: ({matches}) => matches.map(({metadata})=>metadata.key),
+  repair: () => host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"}),
+  stream: async (who,id) => (await consume(who,"/stream/"+id)).text(),
   async expire() {
     const {outcome} = await host.harness.scheduled({scheduledTime:new Date(),cron:"*/5 * * * *"});
     assert.equal(outcome,"ok");
@@ -142,6 +190,7 @@ const call = async (who,kind,params={}) =>
 
 signInTests(host);
 sealedRunTests(host);
+providerTests(host);
 
 test("private streams and queued messages stay in their space", async () => {
   await call(alpha,"start",{id:"live",goal:"stream",route:"plain"});
@@ -222,3 +271,36 @@ test("an approved call takes one bounded receipt", async () => {
 });
 
 runtimeTests(host);
+memoryTests(host);
+
+test("memory without an embedding model is found by its words", async () => {
+  await host.embedding("");
+  const embeddings=()=>providers.calls.filter(({path})=>path==="embeddings").length;
+  const before=embeddings();
+  assert.ok(before>0);
+  providers.script("words",{tool_calls:[toolCall("memory_put",{key:"plain",value:"A red Orchid"}),
+    toolCall("memory_search",{query:"red ORCHID"})]},{content:"done"});
+  await host.sql("INSERT INTO memory(tenant,key,value) VALUES('beta_home','foreign','red orchid')");
+  const {version}=(await call(alpha,"start",{id:"words",goal:"words"})).value;
+  const step=async (kind,version)=>(await call(alpha,kind,{id:"words",version})).value;
+  const waiting=await step("step",version);
+  const approved=await step("approve",waiting.version);
+  const written=await step("step",approved.version);
+  const found=await step("step",written.version);
+  const {count,matches}=JSON.parse(found.run.messages.at(-1).content);
+  assert.equal(count,1);
+  assert.deepEqual([matches[0].score,matches[0].metadata],[1,{key:"plain",text:"A red Orchid"}]);
+  const repair=await host.repair();
+  assert.equal(repair.outcome,"ok");
+  assert.equal(embeddings(),before);
+});
+
+test("wrong model routes name their variable in the log", async t => {
+  const setting=options.workers[1].config.env.MODEL_ROUTES, {value}=setting;
+  t.after(()=>{setting.value=value;return host.restart();});
+  setting.value="nonsense-5e";
+  await host.restart();
+  assert.equal((await call(alpha,"start",{id:"unrouted",goal:"private"})).status,500);
+  assert.match(host.logs(),/MODEL_ROUTES/);
+  assert.doesNotMatch(host.logs(),/nonsense-5e/);
+});

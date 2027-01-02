@@ -1,17 +1,22 @@
 //! Portable, checkpointable chat-completion loop. The host owns I/O and locking.
 pub mod journal;
+pub mod memory;
+pub mod provider;
 pub mod routing;
 pub mod space;
 pub mod stream;
 pub mod trace;
+pub mod usage;
+use provider::{End, Reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use usage::Usage;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
     Model {
-        response: Value,
+        reply: Reply,
     },
     Tool {
         output: String,
@@ -79,7 +84,11 @@ struct Call {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ChildRead {
     call: Call,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
     output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replay: Option<Value>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -107,13 +116,13 @@ pub struct Run {
     pending: VecDeque<Call>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Usage {
-    pub model: Option<String>,
-    pub prompt_tokens: Option<u64>,
-    pub completion_tokens: Option<u64>,
-    pub total_tokens: Option<u64>,
-}
+/// Bytes of text in one message of a model. The most tokens that a route may allow fit, in English
+/// and in Korean, because a longer answer is paid for and lost.
+const TEXT_LIMIT: usize = 128 * 1024;
+/// Bytes of the history that a run keeps. The longest answer leaves room for what follows it.
+const HISTORY_LIMIT: usize = 2 * TEXT_LIMIT;
+/// Characters of the output of a tool that a run keeps.
+const OUTPUT_LIMIT: usize = 8192;
 
 const EXTERNAL: [(&str, &[&str]); 17] = [
     ("file_read", &["path"]),
@@ -264,6 +273,9 @@ impl Run {
             return;
         }
         if let Status::Completed(answer) = &self.status {
+            let answer = answer.clone();
+            // The answer is stored without its reasoning, so older reasoning must go too.
+            self.forget_reasoning();
             self.messages
                 .push(json!({"role":"assistant","content":answer}));
         }
@@ -320,6 +332,19 @@ impl Run {
         Some(match self.pending.front() {
             Some(call) if call.name == "delegate" => {
                 let mut body = json!({"messages":[{"role":"user","content":call.args["goal"]}],"max_tokens":limit});
+                // A provider checks that a follow-up still starts with the same tools.
+                let allowed = TOOLS
+                    .into_iter()
+                    .filter(|(name, _)| {
+                        self.route
+                            .as_ref()
+                            .is_some_and(|route| route.delegate_permits(name))
+                    })
+                    .map(schema)
+                    .collect::<Vec<_>>();
+                if !allowed.is_empty() {
+                    body["tools"] = json!(allowed);
+                }
                 if let Some(child) = &self.child {
                     let read = &child.call;
                     if !self.route.as_ref()?.delegate_permits(&read.name) {
@@ -332,19 +357,14 @@ impl Run {
                             key: format!("child-{}-{}", self.steps, read.id),
                         });
                     };
-                    body["messages"].as_array_mut()?.resize(3, Value::Null);
-                    body["messages"][1] = json!({"role":"assistant","content":null,"tool_calls":[{"id":read.id,"type":"function","function":{"name":read.name,"arguments":read.args.to_string()}}]});
-                    body["messages"][2] =
-                        json!({"role":"tool","tool_call_id":read.id,"content":output});
-                } else if let Some(route) = &self.route {
-                    let allowed = TOOLS
-                        .into_iter()
-                        .filter(|(name, _)| route.delegate_permits(name))
-                        .map(schema)
-                        .collect::<Vec<_>>();
-                    if !allowed.is_empty() {
-                        body["tools"] = json!(allowed);
+                    let mut turn = json!({"role":"assistant","content":child.text,"tool_calls":[{"id":read.id,"type":"function","function":{"name":read.name,"arguments":read.args.to_string()}}]});
+                    if let Some(replay) = &child.replay {
+                        turn["replay"] = replay.clone();
                     }
+                    let messages = body["messages"].as_array_mut()?;
+                    messages.push(turn);
+                    messages.push(json!({"role":"tool","tool_call_id":read.id,"content":output}));
+                    body["tool_choice"] = json!("none");
                 }
                 Effect::Model { body }
             }
@@ -387,6 +407,7 @@ impl Run {
                 }
                 let goal = self.messages.get_mut(1).ok_or("Missing goal")?;
                 goal["content"] = json!(instruction);
+                self.forget_reasoning();
             }
             (Ready, Command::Compact) if self.pending.is_empty() => {
                 let before = self.omitted_messages;
@@ -410,7 +431,10 @@ impl Run {
                 }
                 self.finish_tool(output)?;
             }
-            (Approval, Command::Approve) | (Failed(_) | Unknown, Command::Retry) => {
+            (Approval, Command::Approve) | (Unknown, Command::Retry) => self.status = Ready,
+            (Failed(_), Command::Retry) => {
+                // The provider may have refused the replayed reasoning.
+                self.forget_reasoning();
                 self.status = Ready
             }
             (Ready | Running, Command::Lose) => {
@@ -425,89 +449,35 @@ impl Run {
             (Ready, Command::Tool { output })
                 if self.child.as_ref().is_some_and(|r| r.output.is_none()) =>
             {
-                self.child.as_mut().unwrap().output = Some(output.chars().take(8192).collect());
+                self.child.as_mut().unwrap().output =
+                    Some(output.chars().take(OUTPUT_LIMIT).collect());
             }
             (Ready, Command::Tool { output })
                 if self.pending.front().is_some_and(|c| c.name != "delegate") =>
             {
                 self.finish_tool(output)?;
             }
-            (Ready, Command::Model { response })
-                if self.pending.front().is_none_or(|c| c.name == "delegate") =>
-            {
-                let msg = &response["choices"][0]["message"];
-                let usage = response["usage"]["total_tokens"].as_u64();
-                if response["choices"][0]["finish_reason"] == "length" {
-                    return Err("truncated completion".into());
-                }
-                if self.pending.is_empty() {
-                    if let Some(calls) = msg["tool_calls"].as_array().filter(|v| !v.is_empty()) {
-                        if calls.len() > 16 || json!(calls).to_string().len() > 65536 {
-                            return Err("too many tool calls or arguments".into());
-                        }
-                        let parsed = calls
-                            .iter()
-                            .map(parse_call)
-                            .collect::<Result<VecDeque<_>, _>>()?;
-                        if parsed.iter().any(|c| !self.permits(&c.name)) {
-                            return Err("Tool denied by route".into());
-                        }
-                        if parsed
-                            .iter()
-                            .enumerate()
-                            .any(|(i, c)| parsed.iter().take(i).any(|p| p.id == c.id))
-                        {
-                            return Err("duplicate tool call".into());
-                        }
-                        self.pending = parsed;
-                        self.messages
-                            .push(json!({"role":"assistant","content":null,"tool_calls":calls}));
-                        self.next();
-                    } else {
-                        self.status = Completed(answer(msg)?);
-                    }
-                } else {
-                    if !msg["function_call"].is_null()
-                        || self.child.as_ref().is_some_and(|r| r.output.is_none())
-                    {
-                        return Err("Invalid delegate response".into());
-                    }
-                    if !msg["tool_calls"].is_null() {
-                        let calls = msg["tool_calls"].as_array().ok_or("Invalid child tools")?;
-                        if self.child.is_some()
-                            || calls.len() != 1
-                            || calls[0].to_string().len() > 65536
-                        {
-                            return Err("Delegate read limit".into());
-                        }
-                        let call = parse_call(&calls[0])?;
-                        if !self
-                            .route
-                            .as_ref()
-                            .is_some_and(|r| r.delegate_permits(&call.name))
-                        {
-                            return Err("Delegate tool denied".into());
-                        }
-                        self.child = Some(ChildRead { call, output: None });
-                    } else {
-                        self.finish_tool(answer(msg)?)?;
-                        self.child = None;
-                    }
-                }
-                self.usage.push(Usage {
-                    model: response["model"]
-                        .as_str()
-                        .map(|s| s.chars().take(128).collect()),
-                    prompt_tokens: response["usage"]["prompt_tokens"].as_u64(),
-                    completion_tokens: response["usage"]["completion_tokens"].as_u64(),
-                    total_tokens: usage,
-                });
-                if let Some(count) = usage {
-                    self.tokens = self.tokens.saturating_add(count);
-                } else {
-                    self.unmetered_requests += 1;
-                }
+            (Ready, Command::Model { reply }) if self.calls_model() => {
+                let Reply { usage, end } = reply;
+                let total = usage.total_tokens;
                 self.steps += 1;
+                self.tokens = self.tokens.saturating_add(total.unwrap_or(0));
+                if matches!(end, End::Answered(_) | End::Rejected(_)) {
+                    self.unmetered_requests += u32::from(total.is_none());
+                    self.usage.push(usage);
+                }
+                let accepted = match end {
+                    End::Answered(message) => self.accept(&message),
+                    End::Rejected(error) | End::Failed(error) | End::Busy(error) => Err(error),
+                    End::Uncertain => {
+                        self.unmetered_requests += 1;
+                        self.status = Unknown;
+                        Ok(())
+                    }
+                };
+                if let Err(error) = accepted {
+                    self.status = Failed(error.chars().take(512).collect());
+                }
             }
             _ => return Err("command incompatible with run state".into()),
         }
@@ -519,17 +489,93 @@ impl Run {
         Ok(())
     }
 
+    /// Takes the whole message of the model or nothing of it.
+    fn accept(&mut self, msg: &Value) -> Result<(), String> {
+        let calls = match &msg["tool_calls"] {
+            Value::Null => &[][..],
+            calls => calls.as_array().ok_or("invalid tool calls")?,
+        };
+        if calls.is_empty() {
+            let answer = text(msg)?.ok_or("missing or oversized answer")?;
+            if self.pending.is_empty() {
+                self.status = Status::Completed(answer);
+            } else {
+                self.finish_tool(answer)?;
+                self.child = None;
+            }
+            return Ok(());
+        }
+        if calls.len() > 16 || json!(calls).to_string().len() > 65536 {
+            return Err("too many tool calls or arguments".into());
+        }
+        let (text, replay) = (text(msg)?, replay(msg)?);
+        let mut parsed = calls
+            .iter()
+            .map(parse_call)
+            .collect::<Result<VecDeque<_>, _>>()?;
+        if !self.pending.is_empty() {
+            let (Some(call), None) = (parsed.pop_front(), &self.child) else {
+                return Err("Delegate read limit".into());
+            };
+            if !parsed.is_empty() {
+                return Err("Delegate read limit".into());
+            }
+            if !self
+                .route
+                .as_ref()
+                .is_some_and(|r| r.delegate_permits(&call.name))
+            {
+                return Err("Delegate tool denied".into());
+            }
+            self.child = Some(ChildRead {
+                call,
+                text,
+                output: None,
+                replay,
+            });
+            return Ok(());
+        }
+        if parsed.iter().any(|c| !self.permits(&c.name)) {
+            return Err("Tool denied by route".into());
+        }
+        if parsed
+            .iter()
+            .enumerate()
+            .any(|(i, c)| parsed.iter().take(i).any(|p| p.id == c.id))
+        {
+            return Err("duplicate tool call".into());
+        }
+        self.pending = parsed;
+        let mut turn = json!({"role":"assistant","content":text,"tool_calls":calls});
+        if let Some(replay) = replay {
+            turn["replay"] = replay;
+        }
+        self.messages.push(turn);
+        self.next();
+        Ok(())
+    }
+
     fn finish_tool(&mut self, output: String) -> Result<(), String> {
         let call = self.pending.pop_front().ok_or("no pending tool")?;
         let content = if matches!(self.status, Status::External) {
             output
         } else {
-            output.chars().take(8192).collect()
+            output.chars().take(OUTPUT_LIMIT).collect()
         };
         self.messages
             .push(json!({"role":"tool","tool_call_id":call.id,"content":content}));
         self.next();
         Ok(())
+    }
+
+    /// Reasoning is valid only after the exact messages it was written for. Drop all of it or none.
+    fn forget_reasoning(&mut self) {
+        for message in self.messages.iter_mut().filter_map(Value::as_object_mut) {
+            message.remove("replay");
+        }
+        if let Some(child) = &mut self.child {
+            child.replay = None;
+        }
     }
 
     fn trim_history(&mut self, limit: usize) {
@@ -546,13 +592,16 @@ impl Run {
                     keep = index;
                 }
             }
-            self.omitted_messages += (keep - 2) as u64;
-            self.messages.drain(2..keep);
+            if keep > 2 {
+                self.omitted_messages += (keep - 2) as u64;
+                self.messages.drain(2..keep);
+                self.forget_reasoning();
+            }
         }
     }
 
     fn next(&mut self) {
-        self.trim_history(131072);
+        self.trim_history(HISTORY_LIMIT);
         self.status = if self.pending.front().is_some_and(|c| {
             external(c) || matches!(c.name.as_str(), "memory_put" | "artifact_put" | "browse")
         }) {
@@ -563,10 +612,18 @@ impl Run {
     }
 }
 
-fn answer(msg: &Value) -> Result<String, String> {
-    msg["content"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
-        .map(String::from)
-        .ok_or_else(|| "missing or oversized answer".into())
+/// Reasoning blocks that the provider wants back unchanged. Only `provider` looks inside.
+fn replay(msg: &Value) -> Result<Option<Value>, String> {
+    match msg.get("replay") {
+        Some(blocks) if blocks.to_string().len() > 131_072 => Err("oversized reasoning".into()),
+        blocks => Ok(blocks.cloned()),
+    }
+}
+
+/// Providers refuse a blank text in a later request.
+fn text(msg: &Value) -> Result<Option<String>, String> {
+    match msg["content"].as_str().filter(|s| !s.trim().is_empty()) {
+        Some(text) if text.len() > TEXT_LIMIT => Err("missing or oversized answer".into()),
+        text => Ok(text.map(String::from)),
+    }
 }

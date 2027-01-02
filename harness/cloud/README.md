@@ -3,9 +3,9 @@
 This deployment runs the Rust agent loop on Workers. D1 stores each run and its
 version under the space of the signed request, [sealed with a key of the
 app](../protocol/README.md#run-key) unless it is a background run. R2 stores artifacts under that tenant's
-prefix. D1 stores exact memory values, and OpenAI embeddings via AI Gateway and Vectorize provide
-similarity search with the tenant as the namespace. The `search` and
-`memory_search` tools query that namespace. Browser Run returns markdown from
+prefix. D1 stores exact memory values. With an embedding model, OpenRouter embeds them through AI
+Gateway and Vectorize ranks them. The `search` and `memory_search` tools
+[search memory](../../docs/runs.md#memory-search) by meaning and by words. Browser Run returns markdown from
 operator-configured HTTPS origins.
 
 ## Local development
@@ -31,20 +31,32 @@ Vectorize and Browser Run against designated resources.
 ## Configure an environment
 
 Create a D1 database named `intelligence-state`, an R2 bucket named
-`intelligence-artifacts`, and a Vectorize index named `intelligence-search-openai-v1`.
-Use 768 dimensions with cosine similarity for `text-embedding-3-small`.
-Re-embed prior D1 entries before switching search traffic. Keep vectors from
-different models in separate indexes even when dimensions match. Export
+`intelligence-artifacts`, and a Vectorize index named `intelligence-search-openai-v1`
+with 768 dimensions and cosine similarity. Every space and embedding model has a
+namespace of its own in it, so vectors of two models are never compared. Export
 `INTELLIGENCE_D1_ID` and run `pnpm run db:generate` from this directory. Apply the generated files to a fresh D1 database with
 `pnpm exec cf d1 migrations apply "$INTELLIGENCE_D1_ID"`.
 
-Set `CLOUDFLARE_ACCOUNT_ID`, `AI_GATEWAY_ID` and `OPENAI_MODEL` for the Worker
-build. Set `INTELLIGENCE_ENVIRONMENT` to the name of the deployment. Set `AI_GATEWAY_ID=intelligence` and keep authentication and BYOK-only mode enabled. Configure the OpenAI provider
-key under its default key alias. Set the Worker secret `AI_GATEWAY_TOKEN` and
-[register each app](../protocol/README.md#let-an-app-in). Set `BROWSER_ORIGINS` to a comma-separated list of HTTPS
-origins you authorize. An empty value disables browsing. Browser Run uses the
-Worker binding and applies a same-origin request filter. Memory changes can take
-time to appear in Vectorize search.
+Set `CLOUDFLARE_ACCOUNT_ID`, `AI_GATEWAY_ID` and
+[`MODEL_ROUTES`](../../docs/runs.md#model-selection-and-checkpoint-compatibility) for the Worker
+build. Set `INTELLIGENCE_ENVIRONMENT` to the name of the deployment. Set `AI_GATEWAY_ID=intelligence`. Store the
+Anthropic and OpenRouter keys that your routes need in the gateway, each under its default key
+alias. The gateway needs these settings:
+
+- Turn on authentication.
+- Turn on "Require provider credentials". Each request also sends `cf-aig-no-wholesale`, so
+  Cloudflare never pays for a call with the credits of the account when a key is missing.
+- Turn off "Retry Requests", because a repeated call can be paid twice. Each request also sends
+  `cf-aig-max-attempts: 1`, but nobody has tried yet whether a real gateway then never retries.
+
+To search memory by meaning, set `INTELLIGENCE_EMBEDDING_MODEL` to an OpenRouter embedding model
+that can return 768 dimensions, such as `openai/text-embedding-3-small`. You can set, change or
+remove it at any time. Without it the Worker searches memory by words and uses Vectorize only to
+delete the old vector of an entry that changes. Set the Worker secret `AI_GATEWAY_TOKEN` and
+[register each app](../protocol/README.md#let-an-app-in). Set `BROWSER_ORIGINS` to a comma-separated
+list of HTTPS origins you authorize. An empty value disables browsing. Browser Run uses the Worker
+binding and applies a same-origin request filter. Memory changes take some seconds to appear in
+Vectorize, and until then a search finds them by their words.
 
 Use `pnpm run build` to package the Worker. To validate the package without
 uploading it, run `pnpm exec cf deploy --prebuilt --dry-run` from this directory.
@@ -149,8 +161,8 @@ A schedule every five minutes erases expired runs.
 Set `INDEX_REPAIR_CRON` in the build environment to a Cloudflare cron expression
 such as `*/5 * * * *` to repair the index as well from the next deployment on.
 Omit it to leave the repair disabled. No public repair route is
-exposed. Each tick attempts one pending memory in each of up to 100 spaces of
-apps with a registered key, four at a time. The handler uses the existing BYOK embedding
+exposed. Each tick embeds one memory entry without a vector of the current model in each of up to
+100 spaces of apps with a registered key, four at a time. A search does the same for one entry of its space. The handler uses the existing BYOK embedding
 connection. Failed writes remain pending for later ticks. Size the schedule
 and number of spaces for the Worker's subrequest and inference budgets.
 

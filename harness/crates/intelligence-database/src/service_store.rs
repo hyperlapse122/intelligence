@@ -5,7 +5,7 @@ use crate::entities::service::{
 use sea_orm::{
     QueryOrder, QuerySelect, Set,
     entity::prelude::*,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Expr, ExprTrait, OnConflict},
 };
 
 pub struct Store<'a, C> {
@@ -40,7 +40,41 @@ impl<'a, C: ConnectionTrait> Store<'a, C> {
             .one(self.db)
             .await
     }
-    pub async fn search(
+    /// Entries ranked by how many words of the query they contain, without those that
+    /// [`Self::nearest`] can find with an embedding of this model and width.
+    pub async fn matching(
+        &self,
+        query: &str,
+        embedding: Option<(&str, usize)>,
+    ) -> Result<Vec<(String, Json)>, DbErr> {
+        use memory::Column::*;
+        let mut score = Expr::cust("0");
+        for word in query.split_whitespace().take(16) {
+            score = score.add(Expr::cust_with_values(
+                "(strpos(lower(key || ' ' || (value #>> '{}')), lower($1)) > 0)::int",
+                [word],
+            ));
+        }
+        let mut rows = memory::Entity::find()
+            .select_only()
+            .columns([Key, Value])
+            .filter(Tenant.eq(self.tenant))
+            .filter(score.clone().gt(0));
+        if let Some((model, width)) = embedding {
+            rows = rows.filter(Expr::cust_with_values(
+                "(embedding_model IS DISTINCT FROM $1 OR vector_dims(embedding) <> $2)",
+                [model.into(), sea_orm::Value::from(width as i32)],
+            ));
+        }
+        rows.order_by(score, sea_orm::Order::Desc)
+            .order_by_asc(Key)
+            .limit(5)
+            .into_tuple()
+            .all(self.db)
+            .await
+    }
+    /// Entries with a comparable vector, the nearest first.
+    pub async fn nearest(
         &self,
         model: &str,
         embedding: Vec<f32>,
@@ -99,16 +133,16 @@ impl Store<'_, sea_orm::DatabaseTransaction> {
         &self,
         key: &str,
         value: Json,
-        model: &str,
-        embedding: Vec<f32>,
+        embedding: Option<(String, Vec<f32>)>,
     ) -> Result<(), DbErr> {
         use memory::Column::*;
+        let (model, embedding) = embedding.unzip();
         memory::Entity::insert(memory::ActiveModel {
             tenant: Set(self.tenant.into()),
             key: Set(key.into()),
             value: Set(value),
-            embedding_model: Set(model.into()),
-            embedding: Set(embedding.into()),
+            embedding_model: Set(model),
+            embedding: Set(embedding.map(PgVector::from)),
         })
         .on_conflict(
             OnConflict::columns([Tenant, Key])

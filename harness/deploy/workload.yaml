@@ -14,7 +14,8 @@ spec:
     spec:
       runtimeClassName: gvisor
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 45
+      # A model call may take two minutes, and its answer is lost when the process ends before it.
+      terminationGracePeriodSeconds: 130
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

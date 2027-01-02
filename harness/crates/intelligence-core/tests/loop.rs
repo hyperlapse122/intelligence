@@ -1,4 +1,9 @@
-use intelligence_core::{Command, Effect, Run, Status, routing::Caller};
+use intelligence_core::{
+    Command, Effect, Run, Status,
+    provider::{End, Reply},
+    routing::Caller,
+    usage::Usage,
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -11,10 +16,17 @@ fn caller(space: &str) -> Caller<'_> {
     }
 }
 
-fn model(message: Value) -> Command {
+fn used(total: Option<u64>, end: End) -> Command {
+    let usage = Usage {
+        total_tokens: total,
+        ..Usage::default()
+    };
     Command::Model {
-        response: json!({"choices":[{"message":message}],"usage":{"total_tokens":17}}),
+        reply: Reply { usage, end },
     }
+}
+fn model(message: Value) -> Command {
+    used(Some(17), End::Answered(message))
 }
 
 fn call(id: &str, name: &str, args: Value) -> Value {
@@ -70,31 +82,81 @@ fn resume_approved_write_and_delegate() {
     assert!(run.apply(Command::Cancel).is_err());
 }
 
+/// The run after a message that nobody can use: paid for, failed and otherwise as before.
+fn refuses(run: &Run, message: Value) {
+    let mut after = run.clone();
+    after.apply(model(message)).unwrap();
+    assert!(matches!(after.status, Status::Failed(_)));
+    assert_eq!(
+        (after.tokens, after.steps),
+        (run.tokens + 17, run.steps + 1)
+    );
+    assert_eq!(after.usage.len(), run.usage.len() + 1);
+    for field in ["messages", "pending", "child"] {
+        assert_eq!(json!(after)[field], json!(run)[field]);
+    }
+}
+
 #[test]
-fn reject_invalid_batch_atomically() {
+fn an_invalid_batch_is_paid_for_and_none_of_it_runs() {
     let mut run = Run::new("read".into()).unwrap();
-    let before = json!(run);
     let read = call("1", "memory_get", json!({"key":"x"}));
     for other in [
         read.clone(),
         call("2", "unknown", json!({})),
         call("2", "memory_get", json!({"key":1})),
     ] {
-        assert!(
-            run.apply(model(json!({"tool_calls":[read,other]})))
-                .is_err()
-        );
-        assert_eq!(json!(run), before);
+        refuses(&run, json!({"tool_calls":[read,other]}));
     }
+    refuses(&run, json!({"tool_calls":"x"}));
+    refuses(&run, json!({"content":" "}));
+    refuses(&run, json!({"content":"x".repeat(128 * 1024 + 1)}));
     run.apply(Command::Cancel).unwrap();
     assert!(run.effect().is_none());
     assert!(run.apply(Command::Retry).is_err());
 }
 
 #[test]
+fn what_a_call_used_counts_however_it_ended() {
+    let after = |command| {
+        let mut run = Run::new("ask".into()).unwrap();
+        run.apply(command).unwrap();
+        let status = json!(run.status);
+        (
+            status,
+            run.steps,
+            run.tokens,
+            run.unmetered_requests,
+            run.usage.len(),
+        )
+    };
+    let why = || "why".to_string();
+    let failed = json!({"Failed":"why"});
+    assert_eq!(
+        after(used(Some(9), End::Rejected(why()))),
+        (failed.clone(), 1, 9, 0, 1)
+    );
+    assert_eq!(
+        after(used(None, End::Rejected(why()))),
+        (failed.clone(), 1, 0, 1, 1)
+    );
+    assert_eq!(after(used(None, End::Failed(why()))), (failed, 1, 0, 0, 0));
+    assert_eq!(
+        after(used(None, End::Uncertain)),
+        (json!("Unknown"), 1, 0, 1, 0)
+    );
+    assert_eq!(
+        after(used(Some(9), End::Uncertain)),
+        (json!("Unknown"), 1, 9, 1, 0)
+    );
+}
+
+#[test]
 fn enforce_budget_before_side_effect() {
     let mut run = Run::new("read".into()).unwrap();
-    run.apply(Command::Model{response:json!({"usage":{"total_tokens":100000},"choices":[{"message":{"tool_calls":[call("1","memory_get",json!({"key":"x"}))]}}]})}).unwrap();
+    let message = json!({"tool_calls":[call("1", "memory_get", json!({"key":"x"}))]});
+    run.apply(used(Some(100_000), End::Answered(message)))
+        .unwrap();
     assert!(matches!(run.status, Status::Exhausted));
     assert!(run.effect().is_none());
 }
@@ -102,7 +164,7 @@ fn enforce_budget_before_side_effect() {
 #[test]
 fn compaction_preserves_goal_and_whole_call_groups() {
     let mut run = Run::new("collect".into()).unwrap();
-    for i in 0..24 {
+    for i in 0..40 {
         run.apply(model(
             json!({"tool_calls":[call(&format!("id{i}"),"memory_get",json!({"key":"a"}))]}),
         ))
@@ -121,7 +183,7 @@ fn compaction_preserves_goal_and_whole_call_groups() {
     for group in messages[2..].chunks(2) {
         assert_eq!(group[0]["tool_calls"][0]["id"], group[1]["tool_call_id"]);
     }
-    assert_eq!(messages.last().unwrap()["tool_call_id"], "id23");
+    assert_eq!(messages.last().unwrap()["tool_call_id"], "id39");
 }
 
 #[test]
@@ -198,9 +260,9 @@ fn manual_compaction_keeps_latest_group_and_refuses_pending_work() {
 fn catalog_pins_delegates_and_rejects_changed_permissions() {
     use intelligence_core::routing::Catalog;
     let entry = json!({"alias":"analysis","tenants":["demo"],
-        "primary":{"model":"main","fallback":"backup","max_tokens":512},
-        "delegate":{"model":"small","max_tokens":128}});
-    let load = |value: Value| Catalog::load(Some(&value.to_string()), "unused".into(), None);
+        "primary":{"provider":"openrouter","model":"main","fallback":"backup","max_tokens":512},
+        "delegate":{"provider":"openrouter","model":"small","max_tokens":128}});
+    let load = |value: Value| Catalog::load(&value.to_string());
     let catalog = load(json!([entry])).unwrap();
     assert!(load(json!([entry, entry])).is_err());
     assert!(catalog.select(caller("other"), Some("analysis")).is_none());
@@ -234,28 +296,47 @@ fn catalog_pins_delegates_and_rejects_changed_permissions() {
             .unwrap()
             .check(caller("demo"), &mut restored)
     );
-    changed["delegate"]["max_tokens"] = json!(0);
-    assert!(load(json!([changed])).is_err());
+    let mut unnamed = entry.clone();
+    unnamed["delegate"]
+        .as_object_mut()
+        .unwrap()
+        .remove("provider");
+    assert!(load(json!([unnamed])).is_err());
+    for (limit, valid) in [(0, false), (1, true), (16_384, true), (16_385, false)] {
+        changed["delegate"]["max_tokens"] = json!(limit);
+        assert_eq!(load(json!([changed])).is_ok(), valid, "{limit}");
+    }
 }
 
 #[test]
 fn completion_settings_are_pinned_and_fallback_is_limited() {
     use intelligence_core::routing::Target;
-    let target: Target =
-        serde_json::from_value(json!({"model":"basic","max_tokens":42,"fallback":"backup"}))
-            .unwrap();
-    let mut body = json!({"reasoning_effort":"high","max_completion_tokens":500,"stream":true});
+    let target: Target = serde_json::from_value(
+        json!({"provider":"anthropic","model":"basic","max_tokens":42,"fallback":"backup"}),
+    )
+    .unwrap();
+    let mut body = json!({"max_tokens":500,"stream":true});
     target.prepare(&mut body).unwrap();
     assert_eq!(
         body,
         json!({"model":"basic","max_tokens":42,"stream":false})
     );
-    assert_eq!(target.fallback_for(429), Some("backup"));
-    assert_eq!(target.fallback_for(503), Some("backup"));
-    assert_eq!(target.fallback_for(403), None);
+    let fallback = |status, body: &[u8]| {
+        let reply = target.provider.reply("basic", status, body);
+        target.fallback_for(&reply)
+    };
+    for status in [429, 503, 529] {
+        assert_eq!(fallback(status, b""), Some("backup"));
+        let timeout = br#"{"error":{"type":"timeout_error"}}"#;
+        assert_eq!(fallback(status, timeout), None);
+    }
+    // After these the first model may have run, or a second one would answer the same.
+    for status in [200, 400, 401, 403, 408, 413, 500, 502, 504, 524] {
+        assert_eq!(fallback(status, b""), None, "{status}");
+    }
     assert!(
         serde_json::from_value::<Target>(
-            json!({"model":"basic","max_tokens":42,"reasoning_effort":"unknown"})
+            json!({"provider":"anthropic","model":"basic","max_tokens":42,"reasoning_effort":"unknown"})
         )
         .is_err()
     );
@@ -265,8 +346,8 @@ fn completion_settings_are_pinned_and_fallback_is_limited() {
 fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
     use intelligence_core::routing::Catalog;
     let load = |tools: Value| {
-        Catalog::load(Some(&json!([{"alias":"default","tenants":["demo"],"tools":tools,
-        "primary":{"model":"main","max_tokens":500},"delegate":{"model":"helper","max_tokens":100}}]).to_string()),"unused".into(),None)
+        Catalog::load(&json!([{"alias":"default","tenants":["demo"],"tools":tools,
+        "primary":{"provider":"openrouter","model":"main","max_tokens":500},"delegate":{"provider":"openrouter","model":"helper","max_tokens":100}}]).to_string())
     };
     for invalid in [json!(null), json!(["unknown"]), json!(["browse", "browse"])] {
         assert!(load(invalid).is_err());
@@ -279,11 +360,9 @@ fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
     };
     assert_eq!(body["tools"].as_array().unwrap().len(), 1);
     assert_eq!(body["tools"][0]["function"]["name"], "memory_get");
-    let snapshot = json!(run);
     let get = call("a", "memory_get", json!({"key":"note"}));
     let write = call("b", "memory_put", json!({"key":"note","value":"new"}));
-    assert!(run.apply(model(json!({"tool_calls":[get,write]}))).is_err());
-    assert_eq!(snapshot, json!(run));
+    refuses(&run, json!({"tool_calls":[get,write]}));
     run.apply(model(json!({"tool_calls":[get]}))).unwrap();
     let mut restored: Run = serde_json::from_value(json!(run)).unwrap();
     assert!(catalog.check(caller("demo"), &mut restored));
@@ -302,15 +381,20 @@ fn route_restricts_the_whole_batch_and_rechecks_restored_calls() {
 #[test]
 fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     use intelligence_core::routing::Catalog;
-    let config = json!([{"alias":"review","tenants":["alice"],"primary":{"model":"main","max_tokens":128},"delegate":{"model":"helper","max_tokens":128},"tools":["delegate","memory_get"],"delegate_tools":["memory_get"]}]);
-    let catalog =
-        |config: Value| Catalog::load(Some(&config.to_string()), "main".into(), None).unwrap();
+    let config = json!([{"alias":"review","tenants":["alice"],"primary":{"provider":"openrouter","model":"main","max_tokens":128},"delegate":{"provider":"openrouter","model":"helper","max_tokens":128},"tools":["delegate","memory_get"],"delegate_tools":["memory_get"]}]);
+    let catalog = |config: Value| Catalog::load(&config.to_string()).unwrap();
     let mut run = Run::new("review".into()).unwrap();
     run.route = catalog(config.clone()).select(caller("alice"), Some("review"));
     let ask = |name: &str, args: Value| model(json!({"tool_calls":[call("x",name,args)]}));
     run.apply(ask("delegate", json!({"goal":"review"})))
         .unwrap();
-    assert!(run.apply(ask("artifact_get", json!({"key":"x"}))).is_err());
+    let calls = |name: &str| json!({"tool_calls":[call("x", name, json!({"key":"x"}))]});
+    refuses(&run, calls("artifact_get"));
+    let two = json!([
+        call("x", "memory_get", json!({"key":"x"})),
+        call("y", "memory_get", json!({"key":"x"}))
+    ]);
+    refuses(&run, json!({"tool_calls":two}));
     run.apply(ask("memory_get", json!({"key":"x"}))).unwrap();
     let mut run: Run = serde_json::from_value(json!(run)).unwrap();
     let mut revoked = config.clone();
@@ -323,9 +407,9 @@ fn child_read_is_pinned_bounded_and_rechecked_after_resume() {
     })
     .unwrap();
     assert!(
-        matches!(run.effect(),Some(Effect::Model{body}) if body["messages"][2]["content"]=="note" && body.get("tools").is_none())
+        matches!(run.effect(),Some(Effect::Model{body}) if body["messages"][2]["content"]=="note" && body["tool_choice"]=="none")
     );
-    assert!(run.apply(ask("memory_get", json!({"key":"x"}))).is_err());
+    refuses(&run, calls("memory_get"));
     run.apply(model(json!({"content":"reviewed"}))).unwrap();
     assert_eq!(run.target().unwrap().model, "main");
 }

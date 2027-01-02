@@ -327,15 +327,11 @@ fn grant_response(access: &Access) -> Result<Response> {
 }
 
 fn catalog(env: &Env) -> Result<Catalog> {
-    Catalog::load(
-        env.var("MODEL_ROUTES")
-            .ok()
-            .map(|v| v.to_string())
-            .as_deref(),
-        env.var("OPENAI_MODEL")?.to_string(),
-        env.var("OPENAI_FALLBACK_MODEL").ok().map(|v| v.to_string()),
-    )
-    .map_err(worker::Error::from)
+    let routes = env.var("MODEL_ROUTES").map(|routes| routes.to_string());
+    Catalog::load(&routes.unwrap_or_default()).map_err(|error| {
+        worker::console_error!("MODEL_ROUTES: {error}");
+        error.into()
+    })
 }
 
 async fn create_run(
@@ -423,17 +419,14 @@ async fn step(
     };
     let target = run.target().expect("checked route");
     let result = match effects::execute(env, runs.db, effect, trace, target).await {
-        Ok(command) => {
-            let lost = matches!(command, Command::Lose);
-            run.apply(command).map(|()| lost)
-        }
+        Ok(command) => run.apply(command),
         Err(_) => Err("Run effect failed".into()),
     };
     trace::event(
         trace,
         "effect.completed",
         operation,
-        if matches!(result, Ok(false)) {
+        if result.is_ok() && !matches!(run.status, Status::Failed(_) | Status::Unknown) {
             TraceResult::Success
         } else {
             TraceResult::Failure

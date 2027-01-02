@@ -3,6 +3,7 @@ mod tools;
 mod trace;
 
 use std::{
+    collections::BTreeMap,
     env,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -23,7 +24,7 @@ use intelligence_core::{
     Command, Effect, Run, Status,
     trace::{TraceId, TraceResult},
 };
-use intelligence_core::{routing::Catalog, space::revision};
+use intelligence_core::{provider::Provider, routing::Catalog, space::revision};
 use intelligence_database::{
     access::{Access, Denied, Registry},
     orm::{DatabaseConnection, DbErr, TransactionTrait},
@@ -35,7 +36,6 @@ use reqwest::{Client, Url};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
-use tools::CallError;
 
 /// How often abandoned runs are removed. They are unreadable through the API at once.
 const EXPIRE_EVERY: Duration = Duration::from_secs(300);
@@ -45,14 +45,18 @@ struct App {
     db: DatabaseConnection,
     http: Client,
     environment: String,
-    provider: Url,
-    provider_key: Option<String>,
-    gateway: bool,
+    providers: BTreeMap<Provider, Upstream>,
     catalog: Catalog,
-    embedding_model: String,
+    embedding_model: Option<String>,
     search: Option<Url>,
     browse_hosts: Vec<String>,
     artifacts: artifacts::Artifacts,
+}
+
+#[derive(Clone)]
+struct Upstream {
+    address: Url,
+    key: String,
 }
 
 #[derive(Serialize)]
@@ -192,40 +196,46 @@ fn endpoint(value: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+/// The address and the key of a provider that a route names. Never repeats either in an error.
+fn upstream(provider: Provider) -> Result<Upstream, String> {
+    let (address, key) = match provider {
+        Provider::Anthropic => ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"),
+        Provider::OpenRouter => ("OPENROUTER_BASE_URL", "OPENROUTER_API_KEY"),
+    };
+    let base = env::var(address).ok().filter(|value| !value.is_empty());
+    let base = base.as_deref().unwrap_or(provider.address());
+    let url = Url::parse(&format!("{}/", base.trim_end_matches('/')))
+        .ok()
+        .filter(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+        .ok_or_else(|| format!("{address} must be an HTTPS URL without credentials or a query"))?;
+    Ok(Upstream {
+        address: url,
+        key: required(key)?,
+    })
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let environment = required("INTELLIGENCE_ENVIRONMENT")?;
-    let provider = endpoint(&format!(
-        "{}/",
-        required("OPENAI_BASE_URL")?.trim_end_matches('/')
-    ))?;
-    if provider.query().is_some() {
-        return Err("OPENAI_BASE_URL must omit query parameters".into());
+    let catalog = Catalog::load(&required("MODEL_ROUTES")?)
+        .map_err(|error| format!("MODEL_ROUTES: {error}"))?;
+    let embedding_model = env::var("INTELLIGENCE_EMBEDDING_MODEL")
+        .ok()
+        .filter(|model| !model.is_empty());
+    let mut providers = BTreeMap::new();
+    for provider in catalog
+        .providers()
+        .into_iter()
+        .chain(embedding_model.is_some().then_some(Provider::OpenRouter))
+    {
+        providers.insert(provider, upstream(provider)?);
     }
-    let gateway = provider.host_str() == Some("gateway.ai.cloudflare.com");
-    if gateway {
-        let parts: Vec<_> = provider.path().trim_matches('/').split('/').collect();
-        if provider.scheme() != "https"
-            || provider.port().is_some()
-            || parts.len() != 4
-            || parts[0] != "v1"
-            || parts[1].len() != 32
-            || !parts[1].bytes().all(|b| b.is_ascii_hexdigit())
-            || parts[2] != "intelligence"
-            || parts[3] != "openai"
-        {
-            return Err("Expected the authenticated intelligence OpenAI gateway URL".into());
-        }
-    }
-    let provider_key = if gateway {
-        Some(required("AI_GATEWAY_TOKEN")?)
-    } else {
-        env::var("OPENAI_API_KEY")
-            .ok()
-            .filter(|key| !key.is_empty())
-    };
-    let model = required("OPENAI_MODEL")?;
-    let embedding_model = required("OPENAI_EMBEDDING_MODEL")?;
     let search = env::var("INTELLIGENCE_SEARCH_URL")
         .ok()
         .map(|value| endpoint(&value))
@@ -267,14 +277,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db: connection,
         http,
         environment,
-        provider,
-        provider_key,
-        gateway,
-        catalog: Catalog::load(
-            env::var("MODEL_ROUTES").ok().as_deref(),
-            model,
-            env::var("OPENAI_FALLBACK_MODEL").ok(),
-        )?,
+        providers,
+        catalog,
         embedding_model,
         search,
         browse_hosts,
@@ -588,12 +592,8 @@ impl App {
         let (kind, result, write) = match effect {
             Effect::Model { body } => {
                 let target = run.target().expect("checked route");
-                let result = match self.complete(trace, body, target, sink).await {
-                    Ok(response) => Ok(Command::Model { response }),
-                    Err(CallError::Lost) => Ok(Command::Lose),
-                    Err(CallError::Failed(error)) => Err(error),
-                };
-                ("model", result, None)
+                let reply = self.complete(trace, body, target, sink).await;
+                ("model", reply.map(|reply| Command::Model { reply }), None)
             }
             Effect::Tool {
                 name, arguments, ..
@@ -608,7 +608,6 @@ impl App {
                 }
             }
         };
-        let lost = matches!(result, Ok(Command::Lose));
         let mut next = run.clone();
         let result = result.and_then(|command| next.apply(command));
         // The write of a tool and the run change together, and only for the holder of the claim.
@@ -641,7 +640,7 @@ impl App {
             trace,
             "effect.completed",
             kind,
-            if result.is_ok() && !lost {
+            if result.is_ok() && !matches!(next.status, Status::Failed(_) | Status::Unknown) {
                 TraceResult::Success
             } else {
                 TraceResult::Failure
