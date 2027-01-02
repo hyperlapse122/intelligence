@@ -13,7 +13,8 @@ import { authorization, createKey, registration, runKey } from './sign.mjs';
  * `host.expire()` does the periodic removal of abandoned runs.
  */
 export function sealedRunTests(host) {
-  const check = (title, run) => test(title + ' (' + host.name + ')', run);
+  // A call to the held model that should not happen must fail the test, not stop it.
+  const check = (title, run) => test(title + ' (' + host.name + ')', { timeout: 60000 }, run);
   const { model } = host;
   let writer, reader;
 
@@ -195,7 +196,7 @@ export function sealedRunTests(host) {
     await start(writer, 'locked');
     const wrong = await runKey(writer, 'another');
     const body = JSON.stringify({ message_id: 'm1', content: 'added' });
-    for (const [key, status] of [[wrong, 403], [null, 403], ['short', 400], [wrong + '=', 400]]) {
+    for (const [key, status] of [[wrong, 403], [null, 403], ['c2hvcnQ', 400], [wrong + '=', 400]]) {
       assert.equal((await send(writer, 'locked', { key })).status, status);
       assert.equal((await act(writer, 'locked', 'cancel', 0, { key })).status, status);
       assert.equal((await act(writer, 'locked', 'enqueue', undefined, { key, body })).status, status);
@@ -217,6 +218,7 @@ export function sealedRunTests(host) {
       const goal = HELD + who.app + who.space + id;
       await create(who, id, goal, { key });
       await queue(who, id, 'm1', { key });
+      model.answer(goal, 'opened');
       await host.sql(`UPDATE run_inbox SET content=(SELECT content FROM ${inbox('origin')})
         WHERE tenant='${who.app}_${who.space}' AND run_id='${id}'`);
       assert.ok((await act(who, id, 'step', 0, { key })).status >= 500);
@@ -239,6 +241,7 @@ export function sealedRunTests(host) {
       await start(writer, id);
       for (const message of ['m1', 'm2']) await queue(writer, id, message);
       await host.sql(change);
+      model.answer(HELD + id, 'opened');
       assert.ok((await act(writer, id, 'step', 0)).status >= 500);
       assert.equal(model.count(HELD + id), 0);
       assert.equal((await view(writer, id)).run.status, 'Ready');

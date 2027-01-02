@@ -405,8 +405,9 @@ test('a locked timer blocks its session only and rollback allows replay', async 
   assert.equal(await psql("SELECT state FROM agent_jobs.conversation_timers WHERE run='timer_4'"), 'scheduled');
 });
 
-test('text stream uses revised goal and commits only after DONE', async () => {
+test('text stream uses revised goal and commits only after DONE', async t => {
   const target={model:'test',max_tokens:128};
+  t.after(()=>restart());
   await restart([{alias:'text',tenants:['alpha_home'],primary:target,delegate:target,tools:[]}]);
   const start=await request('live',{goal:'before',route:'text'});
   const changed=await request('live',{action:'steer',receipt:'after',version:start.version});
@@ -431,7 +432,6 @@ test('text stream uses revised goal and commits only after DONE', async () => {
 });
 
 test('inbox accepts retries during inference and survives a restart', async () => {
-  await restart();
   const row=await request('queued',{goal:'hold request'});
   const enqueue=(message_id,content,expected=202,app='alpha')=>request('queued',{
     app,action:'enqueue',receipt:JSON.stringify({message_id,content}),expected
