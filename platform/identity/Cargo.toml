@@ -8,9 +8,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64 = "0.22.1"
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["rust_crypto"] }
+openidconnect = { version = "=4.1.1", default-features = false }
 platform-store.workspace = true
 platform-vault.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha2 = "0.11"
+zeroize = "1.9"
 
 [dev-dependencies]
 trybuild = "1.0.128"

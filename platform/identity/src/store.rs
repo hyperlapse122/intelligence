@@ -20,6 +20,7 @@ pub trait Store: Send + Sync {
 /// A plan with the guards of its principal. There is no way to build one outside this crate.
 pub struct Sealed {
     access: Vec<Guard>,
+    audit: Plan,
     plan: Plan,
     step: Option<SetMove>,
 }
@@ -27,9 +28,13 @@ impl Sealed {
     pub(crate) fn new(access: Vec<Guard>, plan: Plan) -> Self {
         Self {
             access,
+            audit: Plan::new(),
             plan,
             step: None,
         }
+    }
+    pub(crate) fn with_audit(self, audit: Plan) -> Self {
+        Self { audit, ..self }
     }
     pub(crate) fn with_step(self, step: SetMove) -> Self {
         Self {
@@ -39,6 +44,12 @@ impl Sealed {
     }
     /// For adapters: the statements to run in one transaction, in order.
     pub fn statements(&self, dialect: Dialect) -> Result<Vec<Stmt>, StoreError> {
-        sql::commit(dialect, &self.access, &self.plan, self.step.as_ref())
+        sql::commit(
+            dialect,
+            &self.access,
+            &self.audit,
+            &self.plan,
+            self.step.as_ref(),
+        )
     }
 }

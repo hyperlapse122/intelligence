@@ -444,6 +444,7 @@ fn request(id: &str, digest: &str) -> Intent {
     Intent::Request {
         id: id.into(),
         digest: digest.into(),
+        action: "edit",
     }
 }
 async fn a_request_takes_effect_once(w: &World<'_>) -> Check {

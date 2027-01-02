@@ -7,13 +7,18 @@ error[E0616]: field `lease` of struct `Job` is private
 error[E0624]: associated function `new` is private
  --> tests/ui/build_access.rs:6:13
   |
-6 |     Access::new(db, todo!(), Space::new("team"), Feature("notes"))
-  |             ^^^ private associated function
+6 |       Access::new(db, todo!(), Space::new("team"), Feature("notes"))
+  |               ^^^ private associated function
   |
  ::: src/access.rs
   |
-  |     pub(crate) fn new(db: &'a dyn Store, who: Principal, space: Space, feature: Feature) -> Self {
-  |     -------------------------------------------------------------------------------------------- private associated function defined here
+  | /     pub(crate) fn new(
+  | |         db: &'a dyn Store,
+  | |         who: Principal<'a>,
+  | |         space: Space,
+  | |         feature: Feature,
+  | |     ) -> Self {
+  | |_____________- private associated function defined here
 
 warning: unreachable expression
  --> tests/ui/build_access.rs:6:30

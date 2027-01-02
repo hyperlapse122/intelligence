@@ -66,7 +66,9 @@ pub async fn import(
         };
     }
     let (id, digest) = (name.into(), name.into());
-    access.commit(plan, Intent::Request { id, digest }).await
+    let action = "import";
+    let intent = Intent::Request { id, digest, action };
+    access.commit(plan, intent).await
 }
 /// The head version and how many records each import wrote.
 async fn state(access: &Access<'_>) -> Result<(i64, Vec<(String, usize)>), Fail> {

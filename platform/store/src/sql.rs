@@ -34,8 +34,9 @@ pub struct Stmt {
 
 /// One column each in `commit_guard`, with a CHECK named `guard_<name>`. A guard that fails inserts
 /// 0, which aborts the whole transaction or batch. On D1 nothing else can stop a batch half-way.
-pub const GUARDS: [&str; 10] = [
+pub const GUARDS: [&str; 12] = [
     "access",
+    "audit",
     "version",
     "absent",
     "before",
@@ -43,6 +44,7 @@ pub const GUARDS: [&str; 10] = [
     "lease",
     "reader",
     "value",
+    "room",
     "abandoned",
     "clean",
 ];
@@ -215,9 +217,7 @@ fn compile_select(dialect: Dialect, select: &Select) -> Result<Query, StoreError
             lease,
             limit,
         } => {
-            let mut columns = vec![Column::new("space", Kind::Text)];
-            columns.extend(table.key.iter().chain(table.columns));
-            columns.push(VERSION);
+            let columns = every_column(table);
             let (time, lease) = (time_column(table, time)?, time_column(table, lease)?);
             let mut b = Builder::new(dialect);
             let of = table.column(of).filter(|c| c.kind == Kind::Text);
@@ -235,7 +235,30 @@ fn compile_select(dialect: Dialect, select: &Select) -> Result<Query, StoreError
                 columns,
             })
         }
+        Select::Over { table, time, limit } => {
+            let columns = every_column(table);
+            let time = time_column(table, time)?;
+            let mut b = Builder::new(dialect);
+            let limit = b.int(page(*limit)?)?;
+            let sql = format!(
+                "SELECT {} FROM {} t WHERE t.{time} <= {} ORDER BY t.{time} LIMIT {limit}",
+                outputs(dialect, "t", &columns),
+                table.name,
+                dialect.now()
+            );
+            Ok(Query {
+                stmt: b.done(sql),
+                columns,
+            })
+        }
     }
+}
+/// The columns of a select over every space.
+fn every_column(table: &Table) -> Vec<Column> {
+    let mut columns = vec![Column::new("space", Kind::Text)];
+    columns.extend(table.key.iter().chain(table.columns));
+    columns.push(VERSION);
+    columns
 }
 fn page(limit: u32) -> Result<i64, StoreError> {
     if limit > limits::PAGE {
@@ -292,6 +315,10 @@ fn select_keyed(dialect: Dialect, keyed: &Keyed) -> Result<Query, StoreError> {
             _ = write!(filter, " AND {among}");
         }
         _ => return Err(StoreError::Invalid("the key has no such next part")),
+    }
+    if let Some(until) = keyed.current {
+        let until = time_column(table, until)?;
+        _ = write!(filter, " AND t.{until} > {}", dialect.now());
     }
     filter += &b.readable(table, "t", keyed.reader.as_deref())?;
     let order: Vec<_> = rest
@@ -389,6 +416,7 @@ enum Test {
     Lease,
     Reader,
     Value(&'static str),
+    Room,
 }
 /// The JSON rows of one statement, and the table they belong to.
 type Group = (Option<&'static Table>, Vec<Vec<Json>>);
@@ -412,6 +440,7 @@ impl Guards {
             Test::Lease => "lease",
             Test::Reader => "reader",
             Test::Value(_) => "value",
+            Test::Room => "room",
         };
         let mut cells = key_cells(key)?;
         cells.extend(more);
@@ -468,7 +497,10 @@ impl Guards {
                 table.name,
                 key_match(dialect, table, "t.")
             );
-            let must_exist = if test == Test::Absent { "" } else { "NOT " };
+            let must_exist = match test {
+                Test::Absent | Test::Room => "",
+                _ => "NOT ",
+            };
             match test {
                 Test::Version => {
                     _ = write!(row, " AND t.version = {}", dialect.cell(n, Kind::Int));
@@ -476,6 +508,10 @@ impl Guards {
                 Test::Absent => {}
                 Test::Value(column) => {
                     _ = write!(row, " AND t.{column} = {}", dialect.cell(n, Kind::Int));
+                }
+                Test::Room => {
+                    let max = dialect.cell(n, Kind::Int);
+                    _ = write!(row, " AND t.until > {now} AND t.used >= {max}");
                 }
                 Test::Before(column) => _ = write!(row, " AND t.{column} > {now}"),
                 Test::Expired(column) => _ = write!(row, " AND t.{column} <= {now}"),
@@ -552,6 +588,7 @@ enum Change {
     Delete,
     Update,
     Insert,
+    Count,
 }
 /// The changed columns in table order, and whether each is a time from now.
 type Shape = Vec<(usize, bool)>;
@@ -588,6 +625,18 @@ impl Writes {
         group.1.push(cells);
         Ok(())
     }
+    fn count(&mut self, key: &Key, seconds: u32) -> Result<(), StoreError> {
+        let table = versioned(key.table)?;
+        let mut cells = key_cells(key)?;
+        cells.push(seconds.into());
+        let group = self
+            .0
+            .entry((table.name, Change::Count, Shape::new()))
+            .or_default();
+        group.0 = Some(table);
+        group.1.push(cells);
+        Ok(())
+    }
     fn compile(self, dialect: Dialect, out: &mut Vec<Stmt>) -> Result<(), StoreError> {
         for ((name, kind, shape), (table, rows)) in self.0 {
             let Some(table) = table else { continue };
@@ -610,6 +659,23 @@ impl Writes {
                 let mut b = Builder::new(dialect);
                 let rows = b.rows(json);
                 let sql = match kind {
+                    Change::Count => {
+                        let keys: Vec<_> = table.key.iter().map(|c| c.name).collect();
+                        let cells: Vec<_> = table
+                            .key
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| dialect.cell(i + 1, c.kind))
+                            .collect();
+                        let (now, keys) = (dialect.now(), keys.join(", "));
+                        let space = dialect.cell(0, Kind::Text);
+                        let until = format!("{now} + {} * 1000", dialect.cell(first, Kind::Int));
+                        // SQLite reads `ON` as a join without the WHERE.
+                        format!(
+                            "INSERT INTO {name} (space, {keys}, used, until, version) SELECT {space}, {}, 1, {until}, 1 FROM {rows} WHERE true ON CONFLICT (space, {keys}) DO UPDATE SET used = CASE WHEN {name}.until <= {now} THEN 1 ELSE {name}.used + 1 END, until = CASE WHEN {name}.until <= {now} THEN excluded.until ELSE {name}.until END, version = {name}.version + 1",
+                            cells.join(", ")
+                        )
+                    }
                     Change::Delete => {
                         let keys: Vec<_> = table.key.iter().map(|c| c.name).collect();
                         let cells: Vec<_> = (0..first)
@@ -664,37 +730,54 @@ impl Writes {
 }
 
 /// The statements of one commit, in order, for one transaction or one D1 batch. A failing guard of
-/// `access` is reported as `access`. `step` runs after the writes of the plan.
+/// `access` is reported as `access`, one of `audit` or its writes as `audit`. `step` runs after the
+/// writes of the plan.
 pub fn commit(
     dialect: Dialect,
     access: &[Guard],
+    audit: &Plan,
     plan: &Plan,
     step: Option<&SetMove>,
 ) -> Result<Vec<Stmt>, StoreError> {
     let (mut locks, mut guards, mut writes) =
         (Locks::default(), Guards::default(), Writes::default());
-    for (name, list) in [(Some("access"), access), (None, plan.guards.as_slice())] {
+    for (name, list) in [
+        (Some("access"), access),
+        (Some("audit"), audit.guards.as_slice()),
+        (None, plan.guards.as_slice()),
+    ] {
         for guard in list {
             guards.guard(name, guard)?;
             locks.add(guard.key(), false)?;
         }
     }
     let mut written = HashSet::new();
-    for op in &plan.ops {
+    let audited = audit.ops.iter().map(|op| (Some("audit"), op));
+    for (name, op) in audited.chain(plan.ops.iter().map(|op| (None, op))) {
         let key = match op {
             Op::Insert(key, row) => {
-                guards.guard(None, &Guard::Absent(key.clone()))?;
+                guards.guard(name, &Guard::Absent(key.clone()))?;
                 writes.add(Change::Insert, key, Some(row))?;
                 key
             }
             Op::Update(key, version, row) => {
-                guards.guard(None, &Guard::Version(key.clone(), *version))?;
+                guards.guard(name, &Guard::Version(key.clone(), *version))?;
                 writes.add(Change::Update, key, Some(row))?;
                 key
             }
             Op::Delete(key, version) => {
-                guards.guard(None, &Guard::Version(key.clone(), *version))?;
+                guards.guard(name, &Guard::Version(key.clone(), *version))?;
                 writes.add(Change::Delete, key, None)?;
+                key
+            }
+            Op::Count { key, max, seconds } => {
+                let number = |name| key.table.column(name).is_some_and(|c| c.kind == Kind::Int);
+                if !number("used") || time_column(key.table, "until").is_err() {
+                    return Err(StoreError::Invalid("the table counts nothing"));
+                }
+                fits_int(*max)?;
+                guards.add(name, key, Test::Room, vec![(*max).into()])?;
+                writes.count(key, *seconds)?;
                 key
             }
         };

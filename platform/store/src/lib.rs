@@ -32,6 +32,8 @@ pub struct Keyed {
     pub columns: Vec<&'static str>,
     /// The person whose access list applies. Required for a table with [`RowRule::Readers`].
     pub reader: Option<String>,
+    /// Only rows whose time in this column is later than database time.
+    pub current: Option<&'static str>,
     pub limit: u32,
 }
 impl Keyed {
@@ -44,6 +46,7 @@ impl Keyed {
             next: Next::All,
             columns: Vec::new(),
             reader: None,
+            current: None,
             limit,
         }
     }
@@ -76,6 +79,11 @@ impl Keyed {
         self.reader = Some(person.into());
         self
     }
+    #[must_use]
+    pub fn current(mut self, until: &'static str) -> Self {
+        self.current = Some(until);
+        self
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +98,12 @@ pub enum Select {
         among: Vec<String>,
         time: &'static str,
         lease: &'static str,
+        limit: u32,
+    },
+    /// Rows of every space whose `time` is over by database time.
+    Over {
+        table: &'static Table,
+        time: &'static str,
         limit: u32,
     },
 }
@@ -145,6 +159,10 @@ pub enum Op {
     /// The row must be at this version. A key that is used again starts at version 1, so use new
     /// keys where an old reference could come back.
     Delete(Key, i64),
+    /// Adds one to the `used` of a window that lasts until `until`, and starts a new window of
+    /// `seconds` when there is none or it is over. Fails as `room` when `max` are used. Parallel
+    /// counts wait for each other and none is lost.
+    Count { key: Key, max: i64, seconds: u32 },
 }
 
 /// Guards and writes that take effect together or not at all.
