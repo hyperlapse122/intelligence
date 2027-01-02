@@ -5,11 +5,17 @@
 //! guards: the runner removes each from the database, and the case must then end in a violation.
 mod bench;
 mod fixture;
+mod identity;
 mod imports;
+mod issuer;
 mod killed;
+mod lab;
+mod lost;
 mod owed;
 mod publication;
+mod sessions;
 mod storage;
+mod tokens;
 mod world;
 
 pub use fixture::{DOCUMENT, LIST, NOTE, NOTES, SOURCE, SOURCES, TASK, guards_without, schema};
@@ -23,6 +29,10 @@ pub fn cases() -> Vec<Case> {
         publication::cases(),
         owed::cases(),
         imports::cases(),
+        tokens::cases(),
+        sessions::cases(),
+        lost::cases(),
+        identity::cases(),
     ]
     .concat()
 }

@@ -1,8 +1,9 @@
 //! The tables of an imaginary app.
 use crate::world::{Fail, World};
 use platform_identity::{
-    Access, RECEIPT, Store,
-    jobs::{self, JOB, Job, Task},
+    Access, Store,
+    jobs::{self, Job, Task},
+    tables,
 };
 use platform_store::{
     Column, Feature, Index, Key, Kind, Layout, RowRule, Space, Table,
@@ -177,6 +178,23 @@ pub static CLOCK: Task = Task {
     collections: &[],
 };
 
+/// Tables of identity as somebody with the database in hand sees them. No access of an app can.
+pub mod opened {
+    use super::{BOTH, RowRule, Table, Task, tables};
+    macro_rules! opened {
+        ($($name:ident)+) => {
+            $(pub static $name: Table = Table { read: BOTH, write: BOTH, rule: RowRule::Space, ..tables::$name };)+
+            /// Every one of them.
+            pub static ALL: Task = Task {
+                name: "opened",
+                tables: &[$(&$name),+],
+                collections: &[],
+            };
+        };
+    }
+    opened! { DATA_KEY SUBJECT PERSON MEMBER POLICY SIGN_IN SESSION DEVICE FLOW WINDOW AUDIT_HEAD AUDIT }
+}
+
 /// Two kinds of work that nothing else in the suite does.
 pub static RETIRED: Task = Task {
     name: "retired",
@@ -192,7 +210,7 @@ pub static MAIL: Task = Task {
 /// The statements that create the database.
 pub fn schema(dialect: Dialect) -> Vec<String> {
     let staged: [&Table; 4] = [&HEAD, &STAGE, &ITEM, &CHUNK];
-    let tables = [TASK.tables, &staged, &[&DIARY, &JOB, &RECEIPT]].concat();
+    let tables = [TASK.tables, &staged, &[&DIARY], &tables::ALL].concat();
     sql::schema(dialect, &tables)
         .split_inclusive(";\n")
         .map(Into::into)
