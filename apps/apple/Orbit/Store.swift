@@ -13,7 +13,9 @@ import Network
     var busy = false
     var message = ""
     var searchValidation: Double?
-    var output = "" { didSet { searchValidation = nil } }
+    var manualAnswer = false
+    var resultQuery: String?
+    var output = "" { didSet { resultQuery = nil; searchValidation = nil; manualAnswer = false } }
     var pushToken = ""
     var registered = ""
     var queue: [Object] = []
@@ -22,6 +24,7 @@ import Network
     var requested: Page?
     var needsRefresh = false
     var generation = UUID()
+    var evidenceRevision = UUID()
     var authorized = false
     var online = false
     var scope: Any { if let team { return team }; return NSNull() }
@@ -188,15 +191,25 @@ import Network
         }
         do { try await corpus(s) }
         catch Problem.conflict { try await corpus(s) }
-        if (snapshot?["features"] as? [String] ?? []).contains("notify") && !pushToken.isEmpty && registered != pushToken {
+        if Offline.needsPushRegistration(snapshot,team:team,token:pushToken,registered:registered) {
             #if os(iOS)
             let platform = "ios"
             #else
             let platform = "macos"
             #endif
             let token = pushToken
-            let response = try await call("push", ["platform":platform,"token":token])
-            if response["ok"] as? Bool == true { registered = token }
+            do {
+                let response = try await call("push", ["platform":platform,"token":token])
+                guard response["ok"] as? Bool == true else { throw Problem.invalid }
+                registered = token
+            } catch Problem.denied { throw Problem.denied }
+              catch is CancellationError { throw CancellationError() }
+              catch {
+                // Registration is optional. A failed attempt must not erase
+                // a completed sync or the answer to a manual run.
+                try Task.checkCancellation()
+                if message.isEmpty { message = "알림 등록은 다음 개인 동기화 때 다시 시도합니다." }
+            }
         }
     }
 
@@ -234,14 +247,14 @@ import Network
         }
     }
 
-    func execute(_ action: String, _ args: Object, done: (() -> Void)? = nil) async {
+    func execute(_ action: String, _ args: Object, replacing: String? = nil, done: (() -> Void)? = nil) async {
         expire()
         if action == "submit" {
             await perform {
-                guard authorized, Offline.canEnqueue(args,eventLimit:eventLimit),
+                guard authorized, Offline.canEnqueue(args,eventLimit:eventLimit,groups:snapshot?["target_groups"] as? [String:String] ?? [:]),
                       args["writes"] == nil || team == nil else { throw Problem.invalid }
                 if lifetime == 0 && !online { throw Problem.offline }
-                try enqueue(args)
+                try enqueue(args,replacing:replacing)
                 done?()
                 if online { try await sync() }
             }
@@ -249,32 +262,35 @@ import Network
         }
         if action == "search", let data = snapshot, Offline.readable(data), let query = args["query"] as? String {
             let cache = (try? account?.loadJSON(team,"corpus")) ?? [:]
-            let lifetimeBound = min(lifetime,Offline.seconds(cache))
-            let until = (cache["validated"] as? Double ?? 0) + Double(lifetimeBound)
-            let valid = Offline.valid(cache) && until > Date().timeIntervalSince1970
-            let docs = valid ? Array((cache["byID"] as? [String:Object] ?? [:]).values) : []
-            output = Offline.search(docs,query)
-            if output.isEmpty { output = "이 기기에 저장된 검색 결과가 없습니다." }
-            else { searchValidation = until }
+            let result = Offline.searchPreview(cache, query, lifetime: lifetime)
+            output = result.text
+            resultQuery = query
+            // Setting output clears the previous lease.
+            searchValidation = result.expires
         }
         guard online, action != "decide" || team == nil else { return }
         await perform {
             let result = try await call(action,args)
             switch action {
-            case "search": output = result["text"] as? String ?? ""
+            case "search":
+                output = result["text"] as? String ?? ""
+                resultQuery = args["query"] as? String
             case "run", "result":
                 let answer = goalAnswer(result)
-                if let answer, authorized { output = answer }
-                else if action == "result" { output = "아직 결과가 없습니다." }
+                if let answer, authorized {
+                    output = answer
+                    manualAnswer = action == "run"
+                } else if action == "result" {
+                    output = "아직 결과가 없습니다."
+                }
                 if action == "run" {
-                    // A manual answer is delivered once. A failed refresh must
-                    // not lose it, and a corpus invalidation must stay effective.
-                    let grants = Set(snapshot?["features"] as? [String] ?? [])
+                    var publication = snapshot
+                    publication?["evidence_revision"] = result["evidence_revision"]
                     try await sync()
-                    // Online-only deltas clear output even for unchanged grants.
-                    if lifetime == 0, online, authorized, let answer,
-                       grants.isSubset(of: Set(snapshot?["features"] as? [String] ?? [])) {
+                    if let answer, authorized, let current = snapshot,
+                       Offline.keepsLiveAnswer(publication, current) {
                         output = answer
+                        manualAnswer = true
                     }
                 }
             default:

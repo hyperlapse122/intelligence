@@ -6,12 +6,17 @@ struct Attachment {
     static let limit = 640 * 1024
     let name, mime: String
     let bytes: Data
+    let requiresDescription: Bool
 
     init(_ data: Data, name: String, type: UTType) throws {
         guard !data.isEmpty, data.count <= Self.limit else { throw Problem.invalid }
         self.name = name
         mime = type.preferredMIMEType ?? "application/octet-stream"
         bytes = data
+        let prefix = String(decoding: data.prefix(8192), as: UTF8.self).unicodeScalars.prefix(2048)
+        requiresDescription = !mime.hasPrefix("text/") || prefix.allSatisfy {
+            CharacterSet.whitespacesAndNewlines.contains($0)
+        }
     }
 
     static func read(_ url: URL) throws -> Attachment {
@@ -51,9 +56,11 @@ struct ImportView: View {
                     Text(file.bytes.count.formatted(.byteCount(style:.file))).foregroundStyle(.secondary)
                     TextField("자료 설명",text:$note,axis:.vertical).lineLimit(2...6)
                         .onChange(of:note) { _,_ in id = requestID() }
+                    let error = captureDescriptionError(note, required: file.requiresDescription)
+                    if let error { Text(error).font(.footnote) }
                     Button("개인 공간으로 보내기") { send(file) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(note.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        .disabled(error != nil)
                     Button("선택 취소",role:.cancel) { self.file = nil; feedback = ""; note = "" }
                 }
             }
@@ -90,7 +97,7 @@ struct ImportView: View {
 
     private func send(_ attachment: Attachment) {
         let scope = store.generation
-        let payload: Object = ["request_id":id,"description":note,"name":attachment.name,
+        let payload: Object = ["request_id":id,"description":note.trimmingCharacters(in:.whitespacesAndNewlines),"name":attachment.name,
                                "mime":attachment.mime,"data":attachment.bytes.base64EncodedString()]
         Task { @MainActor in
             guard store.online, store.generation == scope, store.team == nil else { return }

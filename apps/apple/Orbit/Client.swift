@@ -5,6 +5,13 @@ import Security
 typealias Object = [String: Any]
 enum Problem: Error { case denied, restricted, conflict, invalid, storage, offline }
 
+func captureDescriptionError(_ note: String, required: Bool) -> String? {
+    let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.unicodeScalars.count > 2048 { return "설명을 2,048자 이내로 줄여 주세요." }
+    if required && trimmed.isEmpty { return "검색에 사용할 설명을 입력하세요." }
+    return nil
+}
+
 struct Session: Codable {
     let endpoint: URL
     let person, device, token: String
@@ -141,7 +148,16 @@ func canReviseResearch(_ plan: Object) -> Bool {
 }
 
 func goalAnswer(_ response: Object) -> String? {
-    guard let results = response["results"] as? Object,
-          let reason = results["reason"] as? Object else { return nil }
-    return reason["answer"] as? String
+    guard var results = response["results"] as? Object, !results.isEmpty else { return nil }
+    var lines = [String]()
+    if var reason = results["reason"] as? Object, let answer = reason["answer"] as? String {
+        if !answer.isEmpty { lines.append(answer) }
+        reason.removeValue(forKey:"answer")
+        results["reason"] = reason.isEmpty ? nil : reason
+    }
+    if !results.isEmpty,
+       let data = try? JSONSerialization.data(withJSONObject:results,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]) {
+        lines.append("근거 및 단계별 결과\n" + String(decoding:data,as:UTF8.self))
+    }
+    return lines.isEmpty ? nil : lines.joined(separator:"\n\n")
 }

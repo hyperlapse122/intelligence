@@ -22,13 +22,16 @@ extension Store {
         if let checked = searchValidation, checked <= Date().timeIntervalSince1970 { output = "" }
         if let snapshot, !(online && lifetime == 0), !Offline.valid(snapshot) {
             lockCache()
-            teams = []
+            teams = account?.cachedTeams() ?? []
             message = "오프라인 사용 시간이 지났습니다. 다시 연결해 주세요."
         }
     }
 
     func restore() {
         guard let s = account else { return }
+        defer {
+            if snapshot == nil && teams.isEmpty { teams = s.cachedTeams() }
+        }
         do {
             let data = try s.loadJSON(team,"state")
             guard Offline.valid(data), data["person"] as? String == s.person,
@@ -58,9 +61,18 @@ extension Store {
             try? FileManager.default.removeItem(at:s.location(team))
             try? FileManager.default.removeItem(at:s.file(team,"queue"))
         }
-        if !Offline.readable(payload) || !Set(old["features"] as? [String] ?? []).isSubset(of: Set(permissions)) {
-            output = ""
+        let keepAnswer = manualAnswer && Offline.keepsLiveAnswer(snapshot, payload)
+        if manualAnswer && !keepAnswer { output = "" }
+        let revision = payload["evidence_revision"] as? String ?? ""
+        let stalePartial = payload["agenda_incomplete"] as? Bool == true &&
+            (old["agenda_incomplete"] as? Bool != true || revision.isEmpty || revision != old["evidence_revision"] as? String)
+        if stalePartial || !Offline.readable(payload) || !Set(old["features"] as? [String] ?? []).isSubset(of: Set(permissions)) {
+            if !keepAnswer { output = "" }
             try? FileManager.default.removeItem(at:s.file(team,"corpus"))
+        }
+        if snapshot?["evidence_revision"] as? String != payload["evidence_revision"] as? String {
+            output = ""
+            evidenceRevision = UUID()
         }
         var state = try Offline.merge(old,payload)
         if !permissions.contains("goals"), let rows = state["rows"] as? [String:Object] {
@@ -69,13 +81,14 @@ extension Store {
         if Offline.seconds(state) == 0 {
             try s.clearCorpus(team)
             try? FileManager.default.removeItem(at:s.file(team,"state"))
-            output = ""
+            if !keepAnswer { output = "" }
         } else {
             try s.saveJSON(state,team,"state")
         }
         var view = Offline.display(state)
         view["draft"] = payload["draft"]
         view["pending"] = payload["pending"]
+        view["pending_incomplete"] = payload["pending_incomplete"]
         online = true
         return view
     }
@@ -83,16 +96,17 @@ extension Store {
     func corpus(_ s: Session) async throws {
         guard let snapshot, lifetime > 0, let limits = snapshot["limits"] as? Object, Offline.readable(snapshot) else { return }
         do {
-            try await s.refreshCorpus(team, limits:limits, invalidate: { output = "" }) { cursor in
+            try await s.refreshCorpus(team, limits:limits, invalidate: { output = ""; evidenceRevision = UUID() }) { cursor in
                 try await call("corpus_delta",["cursor":cursor])
             }
         } catch Problem.restricted {
             // A corpus denial does not revoke the draft and submission queue.
+            evidenceRevision = UUID()
             output = ""
         }
     }
 
-    func enqueue(_ args: Object) throws {
+    func enqueue(_ args: Object, replacing: String? = nil) throws {
         guard let s = account, let snapshot, authorized,
               lifetime == 0 ? online : Offline.valid(snapshot),
               args["writes"] == nil || team == nil else { throw Problem.invalid }
@@ -100,7 +114,7 @@ extension Store {
         var item = args
         item["request_id"] = requestID()
         item["team"] = scope
-        items.append(item)
+        try Offline.stageGoal(item,in:&items,replacing:replacing)
         try s.saveJSON(["items":items],team,"queue")
         queue = items
     }

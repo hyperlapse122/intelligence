@@ -10,6 +10,8 @@ Search checks all downloaded documents locally and uses the server while online.
 
 Unsigned checks do not exercise live pairing, Keychain signing, APNs, Handoff delivery, widget display or real server behavior.
 
+When the device learns that goal access has been disabled, it deletes unsent edits and queued goals for the affected workspace. Disabling read access also disables goals. Sync each device before revoking either permission if you need to keep these changes. Restoring permission cannot recover discarded drafts.
+
 ## Pairing and transport
 
 Open the personal permissions page in [Orbit](../orbit/workspace.md) and issue a code. Enter it in the app within five minutes. A new code invalidates the previous one. Each account supports 20 devices. Use a separate code per device. Revocation stops future server access. It cannot erase local files while a device is offline.
