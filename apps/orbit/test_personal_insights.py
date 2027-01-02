@@ -164,6 +164,42 @@ class PersonalInsightsTests(unittest.TestCase):
         self.assertEqual(len(saved), 3)
         self.assertIn(dict(measurements[0], value=64), saved)
 
+    def test_bundle_identity_survives_separate_imports_and_updates(self):
+        def entry(host, value):
+            return {
+                "fullUrl": f"https://{host}.invalid/fhir/Observation/weight",
+                "resource": {
+                    "resourceType": "Observation",
+                    "id": "weight",
+                    "code": {"text": "Weight"},
+                    "effectiveDateTime": "2027-01-01",
+                    "valueQuantity": {"value": value, "unit": "kg"},
+                },
+            }
+
+        def preview(*entries):
+            text = json.dumps({"resourceType": "Bundle", "entry": entries})
+            return self.call("preview_health", text=text)
+
+        a, b = entry("one", 60), entry("two", 61)
+        pair = preview(a, b)["items"]
+        self.assertNotEqual(pair[0]["id"], pair[1]["id"])
+        self.assertNotIn(".invalid", json.dumps(pair))
+        for source in (a, b):
+            row = preview(source)
+            self.assertEqual(row["existing"], [False])
+            self.call("import_health", records=row["items"], version=row["version"])
+        update = preview(entry("one", 62))
+        self.assertEqual(update["existing"], [True])
+        self.call("import_health", records=update["items"], version=update["version"])
+        saved = self.call("list", kind="health")["items"]
+        self.assertEqual(sorted(r["value"] for r in saved), [61, 62])
+        for invalid in ("", 123, "relative/path", "urn:bad name"):
+            with self.assertRaises(ValueError):
+                preview(a | {"fullUrl": invalid})
+        with self.assertRaises(ValueError):
+            preview(a, a)
+
     def test_preview_rejects_invalid_batches(self):
         for text in (
             "date,metric,value,unit\n2026-01-01,Weight,60,kg\n2026-01-02,Weight,nan,kg",
