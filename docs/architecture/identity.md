@@ -87,10 +87,13 @@ instead, so it goes on when the person who added it leaves.
 
 ## Audit
 
-An edit and its audit entry are one commit. The entries of a space form a chain: each is encrypted and holds the hash of
-the one before, and an encrypted head holds the number and hash of the last. Each edit and each page checks the end of
-the chain. If it was changed, reading and editing stop. A person reads the entries of one feature at a time. The chain
-does not notice when somebody puts back an old copy of the whole database.
+An edit and its audit entry are one commit. When a person publishes an upload, the entry and the receipt are in the commit
+that makes it visible. The steps before it change nothing that anybody sees, so they have neither.
+
+The entries of a space form a chain: each is encrypted and holds the hash of the one before, and an encrypted head holds
+the number and hash of the last. Each edit and each page checks the end of the chain. If it was changed, reading and
+editing stop. A person reads the entries of one feature at a time. The chain does not notice when somebody puts back an
+old copy of the whole database.
 
 ## App to harness
 

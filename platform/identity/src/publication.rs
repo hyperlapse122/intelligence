@@ -1,4 +1,4 @@
-use crate::{Access, Error};
+use crate::{Access, Error, Intent};
 use platform_store::{
     Guard, Keyed, Plan, Row, StoreError, Value, limits,
     staged::{Chunk, Collection, Entry, Item, Lease, Query, SetMove, Step, What, first_head},
@@ -44,6 +44,14 @@ pub struct Position {
     pub step: i64,
     /// Chain over the keys, digests and lengths of all steps.
     pub digest: String,
+}
+
+/// What a request made visible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Published {
+    pub generation: i64,
+    /// An earlier delivery of this request published it.
+    pub replayed: bool,
 }
 
 /// Every row that was pushed and that the database has not confirmed, in order.
@@ -417,25 +425,17 @@ impl<'a> Publisher<'a> {
     /// Makes the generation visible and releases the lease, in one small commit. `sealed` is state
     /// of the app for the head row. Returns the generation. A repetition with the same state finds
     /// its own commit, and one with another state is a conflict.
+    ///
+    /// For jobs. A person needs [`Self::publish_request`].
     pub async fn publish(mut self, sealed: Option<Vec<u8>>) -> Result<i64, Error> {
         self.flush().await?;
         let at = self.stage.clone().ok_or(NOT_OPEN)?;
-        let space = self.access.space();
-        let head = self.collection.head_key(space, &self.source);
-        let row = Row::new()
-            .set("generation", at.generation)
-            .set("digest", at.digest.as_str())
-            .set("sealed", sealed.clone())
-            .set("lease_until", Value::InSeconds(0));
-        let plan = self
-            .plan_at(&at)
-            .update(head.clone(), self.lease.fence, row)
-            .delete(self.collection.stage_key(space, &self.source), at.step);
-        let error = match self.commit(plan, None).await {
-            Ok(()) => return Ok(at.generation),
+        let error = match self.publish_as(&at, sealed.clone(), Intent::Step).await {
+            Ok(_) => return Ok(at.generation),
             Err(error @ Error::Store(StoreError::Conflict(_) | StoreError::Unknown)) => error,
             Err(error) => return Err(error),
         };
+        let head = self.collection.head_key(self.access.space(), &self.source);
         match self.access.one(Keyed::one(head)).await {
             Ok(Some(head))
                 if head.int("generation") == Ok(at.generation)
@@ -446,6 +446,49 @@ impl<'a> Publisher<'a> {
             }
             _ => Err(error),
         }
+    }
+    /// The same for a request, with its receipt and, for a person, the audit entry in the commit that
+    /// makes the generation visible. The steps before it change nothing that anybody sees and have
+    /// neither.
+    ///
+    /// A request publishes once, also when its rows were staged a second time. That stage stays
+    /// until the lease ends and the next publisher undoes it.
+    pub async fn publish_request(
+        mut self,
+        sealed: Option<Vec<u8>>,
+        request: Intent,
+    ) -> Result<Published, Error> {
+        self.flush().await?;
+        let at = self.stage.clone().ok_or(NOT_OPEN)?;
+        let earlier = self.publish_as(&at, sealed, request).await?;
+        Ok(Published {
+            generation: earlier.unwrap_or(at.generation),
+            replayed: earlier.is_some(),
+        })
+    }
+    async fn publish_as(
+        &self,
+        at: &Position,
+        sealed: Option<Vec<u8>>,
+        intent: Intent,
+    ) -> Result<Option<i64>, Error> {
+        let space = self.access.space();
+        let row = Row::new()
+            .set("generation", at.generation)
+            .set("digest", at.digest.as_str())
+            .set("sealed", sealed)
+            .set("lease_until", Value::InSeconds(0));
+        let plan = self
+            .plan_at(at)
+            .update(
+                self.collection.head_key(space, &self.source),
+                self.lease.fence,
+                row,
+            )
+            .delete(self.collection.stage_key(space, &self.source), at.step);
+        self.access
+            .commit_publication(self.collection, plan, intent, at.generation)
+            .await
     }
 
     /// Readers below `floor` have to start again. Only then may [`Self::sweep`] delete rows. An

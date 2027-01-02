@@ -1,10 +1,15 @@
 //! People, their rights and their audit.
-use crate::fixture::{DOCUMENT, GRANT, LIST, NOTES, SOURCE, SOURCES, TASK, note, opened};
+use crate::fixture::{
+    DIARY, DOCUMENT, FAKE_SOURCE, GRANT, LIST, NOTES, SOURCE, SOURCES, TASK, note, opened,
+};
 use crate::issuer::Deployment;
 use crate::lab::{Lab, edit};
+use crate::publication::{claim, expire, head, put};
 use crate::world::{Case, Check, Fail, Fault, Faulty, World, case, conflict, refused, same};
-use futures_util::future::join_all;
-use platform_identity::{Access, Error, Host, Id, Intent, Person, Requested};
+use futures_util::future::{join, join_all};
+use platform_identity::{
+    Access, Error, Host, Id, Intent, Person, Position, Published, Publisher, Requested,
+};
 use platform_store::{
     Guard, Key, Keyed, Plan, Row, StoreError, Value,
     staged::{Query, What},
@@ -22,6 +27,7 @@ pub fn cases() -> Vec<Case> {
         case!(a_changed_audit_stops_reading_and_writing),
         case!(a_team_source_does_not_depend_on_who_added_it),
         case!(the_space_of_a_person_is_no_team),
+        case!(a_publication_of_a_person_is_audited_and_happens_once),
     ]
 }
 const REVOKED: Error = Error::Forbidden("access");
@@ -607,4 +613,134 @@ async fn the_space_of_a_person_is_no_team(w: &World<'_>) -> Check {
     let group = lab.identity.create_team(&host, &root).await?;
     lab.allow(&root, &team(&group), NOTES, false).await?;
     Ok(String::new())
+}
+
+async fn a_publication_of_a_person_is_audited_and_happens_once(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Company).await?;
+    let (host, browser) = (lab.host(), lab.sign_in("root", None).await?);
+    let root = lab.visit(&browser).await?;
+    let own = &Requested::Personal;
+    let faulty = Faulty::new(w.store);
+    let lossy = Host {
+        db: &faulty,
+        ..host
+    };
+    let access = lab.identity.open(&lossy, &root, own, SOURCES).await?;
+    let request = |id: &str, digest: &str| Intent::Request {
+        id: id.into(),
+        digest: digest.into(),
+        action: "upload",
+    };
+    // All of an upload but its last step.
+    let staged = async || -> Result<Position, Fail> {
+        let mut publisher = claim(w.entropy, &access).await?;
+        while publisher.undo().await? {}
+        publisher.begin().await?;
+        publisher.push(put("a", "1")).await?;
+        publisher.flush().await?;
+        let at = publisher.position().cloned();
+        at.ok_or(Fail::Broken("a change is owed".into()))
+    };
+    let publish = async |at: &Position, intent: Intent| {
+        let publisher = Publisher::resume(&access, &SOURCE, "s", 600, vec![], at.clone());
+        publisher.publish_request(None, intent).await
+    };
+    // The visible generation, and the entries and receipts that there are.
+    let state = async |what: &str, generation: i64, entries: usize| -> Result<(), Fail> {
+        same(what, &head(&access).await?, &generation)?;
+        let log = access.audit(0, 100).await?.entries;
+        let uploads = log.iter().filter(|e| e.action == "upload").count();
+        same(what, &(uploads, log.len()), &(entries, entries))
+    };
+    let first = |generation| Published {
+        generation,
+        replayed: false,
+    };
+    let again = |generation| Published {
+        generation,
+        replayed: true,
+    };
+
+    let at = staged().await?;
+    state("only staged", 0, 0).await?;
+    let no = Error::Forbidden("a commit without a request");
+    let publisher = Publisher::resume(&access, &SOURCE, "s", 600, vec![], at.clone());
+    refused("without a request", publisher.publish(None).await, &no)?;
+    refused("as a step", publish(&at, Intent::Step).await, &no)?;
+    state("after the refusals", 0, 0).await?;
+
+    // The publisher of somebody else's tables or guards.
+    for (what, collection, guards, no) in [
+        ("tables", &FAKE_SOURCE, vec![], "table"),
+        (
+            "a guard",
+            &SOURCE,
+            vec![Guard::Absent(Key::new(&DIARY, access.space(), ["x"]))],
+            "feature",
+        ),
+    ] {
+        let publisher = Publisher::resume(&access, collection, "s", 600, guards, at.clone());
+        let done = publisher.publish_request(None, request("r0", "x")).await;
+        refused(what, done, &Error::Forbidden(no))?;
+    }
+
+    // Two deliveries at once, and a third one.
+    let (a, b) = join(
+        publish(&at, request("r1", "x")),
+        publish(&at, request("r1", "x")),
+    )
+    .await;
+    let mut both = [a?, b?];
+    both.sort_by_key(|p| p.replayed);
+    same("two deliveries", &both, &[first(1), again(1)])?;
+    let third = publish(&at, request("r1", "x")).await?;
+    same("a third delivery", &third, &again(1))?;
+    state("one publication", 1, 1).await?;
+    refused(
+        "the id with another content",
+        publish(&at, request("r1", "y")).await,
+        &Error::RequestReused,
+    )?;
+
+    // The client starts over and sends everything again.
+    let at = staged().await?;
+    let whole = publish(&at, request("r1", "x")).await?;
+    same("the whole upload again", &whole, &again(1))?;
+    state("still one publication", 1, 1).await?;
+    expire(w, access.space(), "s").await?;
+
+    // The reply is lost, with and without the next read.
+    let at = staged().await?;
+    faulty.plan([Fault::Lose]);
+    let lost = publish(&at, request("r2", "x")).await?;
+    same("a lost reply", &lost, &again(2))?;
+    let at = staged().await?;
+    faulty.plan([Fault::Cut]);
+    refused(
+        "no reply at all",
+        publish(&at, request("r3", "x")).await,
+        &Error::Store(StoreError::Unknown),
+    )?;
+    let found = publish(&at, request("r3", "x")).await?;
+    same("the next delivery", &found, &again(3))?;
+    state("three publications", 3, 3).await?;
+
+    // Another request for a generation that is out already changes nothing.
+    refused(
+        "a request that publishes nothing",
+        publish(&at, request("r4", "x")).await,
+        &conflict("lease"),
+    )?;
+    // The id of an edit is no publication.
+    access.commit(Plan::new(), request("edit", "x")).await?;
+    refused(
+        "the id of an edit",
+        publish(&at, request("edit", "x")).await,
+        &Error::RequestReused,
+    )?;
+    let at = staged().await?;
+    lab.identity.sign_out(&host, &root).await?;
+    refused("after", publish(&at, request("r5", "x")).await, &REVOKED)?;
+    state("after the sign-out", 3, 4).await?;
+    Ok("3 publications".into())
 }

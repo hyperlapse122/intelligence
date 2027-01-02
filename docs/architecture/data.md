@@ -69,7 +69,8 @@ commit.
   an access number that is part of the cursor. A cursor with an old number, an expired source or a lost source gives a
   reset.
 - A source upload from a client uses the same staging. A large Notes collection arrives in parts and appears once, when
-  it is complete.
+  it is complete. The commit that makes it visible has the receipt of the request and the audit entry of the person, so
+  the same request id publishes once.
 - Each item row is encrypted with its key and generation. The head holds a keyed check value over the set of visible
   items, so an old, missing or swapped row is found at each publication and by a daily job (B6).
 - A source has an expiry, two read intervals after its last success. An expired source is not searched, shown or used as

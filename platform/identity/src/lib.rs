@@ -27,7 +27,7 @@ pub use audit::{Entry, History};
 pub use device::{ApiRequest, Device, Registration};
 pub use id::Id;
 pub use people::{Person, Requested};
-pub use publication::{Body, Change, Position, Publisher};
+pub use publication::{Body, Change, Position, Published, Publisher};
 pub use secret::Secret;
 pub use service::{Host, Http, HttpRequest, HttpResponse, Identity, Settings, Unreachable};
 pub use store::{Io, Rows, Sealed, Store};

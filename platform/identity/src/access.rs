@@ -81,6 +81,8 @@ pub const RECEIPT: Table = Table::new(
     &[
         Column::new("digest", Kind::Text),
         Column::new("at", Kind::Time),
+        // That a publication made visible.
+        Column::nullable("generation", Kind::Int),
     ],
     &[],
     &[],
@@ -97,8 +99,8 @@ pub enum Intent {
         digest: String,
         action: &'static str,
     },
-    /// A step that its own guards make safe to repeat. Not for a person, whose every commit has a
-    /// receipt and an audit entry.
+    /// A step that its own guards make safe to repeat. Not for a person: whatever a person changes
+    /// for others to see has a receipt and an audit entry.
     Step,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,9 +339,9 @@ impl<'a> Access<'a> {
         }
     }
 
-    /// Commits a step of a publisher. Only this crate can, so nobody reaches staged rows without
-    /// the guards of [`crate::Publisher`]. The writes are the publisher's own, the guards may come
-    /// from the app.
+    /// Commits a step of a publisher that no reader can see. Only this crate can, so nobody reaches
+    /// staged rows without the guards of [`crate::Publisher`]. The writes are the publisher's own,
+    /// the guards may come from the app.
     pub(crate) async fn commit_staged(
         &self,
         collection: &Collection,
@@ -355,25 +357,54 @@ impl<'a> Access<'a> {
         };
         Ok(self.db.commit(sealed).await?)
     }
+    /// Commits the plan of a publisher that makes `generation` visible. Returns the generation of an
+    /// earlier delivery of the same request.
+    pub(crate) async fn commit_publication(
+        &self,
+        collection: &Collection,
+        plan: Plan,
+        intent: Intent,
+        generation: i64,
+    ) -> Result<Option<i64>, Error> {
+        self.check_collection(collection, &self.space, true)?;
+        self.check_guards(&plan)?;
+        let earlier = self.commit_once(plan, intent, Some(generation)).await?;
+        // A receipt without one belongs to an edit.
+        let generation = |row: Row| row.int("generation").map_err(|_| Error::RequestReused);
+        earlier.map(generation).transpose()
+    }
 
     /// Commits `plan` together with the guards of this principal, the receipt and, for a person, the
     /// audit entry.
-    pub async fn commit(&self, mut plan: Plan, intent: Intent) -> Result<Receipt, Error> {
+    pub async fn commit(&self, plan: Plan, intent: Intent) -> Result<Receipt, Error> {
         self.check_plan(&plan)?;
+        let earlier = self.commit_once(plan, intent, None).await?;
+        Ok(Receipt {
+            replayed: earlier.is_some(),
+        })
+    }
+    /// Returns the receipt when the request was committed before.
+    async fn commit_once(
+        &self,
+        mut plan: Plan,
+        intent: Intent,
+        generation: Option<i64>,
+    ) -> Result<Option<Row>, Error> {
         let Intent::Request { id, digest, action } = intent else {
             if let Principal::Person { .. } = self.who {
                 return Err(Error::Forbidden("a commit without a request"));
             }
             self.db.commit(Sealed::new(self.guards(), plan)).await?;
-            return Ok(Receipt { replayed: false });
+            return Ok(None);
         };
         let key = Key::new(&RECEIPTS, &self.space, [self.actor(), id]);
         let row = Row::new()
             .set("digest", digest.as_str())
-            .set("at", Value::InSeconds(0));
+            .set("at", Value::InSeconds(0))
+            .set("generation", generation);
         plan.ops.push(Op::Insert(key.clone(), row));
         let error = match self.commit_audited(plan, action).await {
-            Ok(()) => return Ok(Receipt { replayed: false }),
+            Ok(()) => return Ok(None),
             Err(Error::Forbidden("access")) => StoreError::Conflict("access"),
             Err(Error::Store(error @ (StoreError::Conflict(_) | StoreError::Unknown))) => error,
             Err(error) => return Err(error),
@@ -383,9 +414,9 @@ impl<'a> Access<'a> {
             Ok(rows) => rows,
             Err(_) => return Err(error.into()),
         };
-        match rows.iter().flatten().next() {
+        match rows.into_iter().flatten().next() {
             None => Err(error.into()),
-            Some(row) if row.text("digest")? == digest => Ok(Receipt { replayed: true }),
+            Some(row) if row.text("digest")? == digest => Ok(Some(row)),
             Some(_) => Err(Error::RequestReused),
         }
     }
