@@ -127,6 +127,7 @@ internal class Orbit(
         if (!root.has("token")) return
         val scope = root.child("scopes").child(team)
         if (loadDelta) delta(root, team, scope)
+        var draftFailure: Rejected? = null
         val edit = scope.optJSONObject("edit")
         if (edit != null && !scope.conflict()) {
             if (edit.getString("draft") != scope.getString("draft")) {
@@ -140,17 +141,17 @@ internal class Orbit(
                         scope.put("conflict_revision", scope.getString("revision"))
                         save(root)
                     }
-                    // Draft conflicts do not extend access to cached documents.
-                    if (e.status in setOf(400, 403, 409)) refreshCorpus(root, team, scope)
-                    throw e
+                    if (e.status !in setOf(400, 403, 409)) throw e
+                    draftFailure = e
                 }
             }
-            scope.remove("edit")
-            scope.remove("conflict_revision")
-            save(root)
-        } else if (edit != null && scope.lease() == 0L) {
-            throw Rejected(409)
+            if (draftFailure == null) {
+                scope.remove("edit")
+                scope.remove("conflict_revision")
+                save(root)
+            }
         }
+        // A draft conflict does not block unrelated goals or document revocations.
         val pending = scope.list("outbox").length()
         val rejected = scope.flushGoals(
             submit = { call(root, team, "submit", it) },
@@ -159,6 +160,7 @@ internal class Orbit(
         if (scope.list("outbox").length() < pending || rejected?.status == 403) delta(root, team, scope)
         refreshCorpus(root, team, scope)
         if (rejected != null) throw rejected
+        if (draftFailure != null) throw draftFailure
     }
 
     fun refreshPairedScopes(root: Obj) {
