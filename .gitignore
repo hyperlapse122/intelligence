@@ -8,3 +8,4 @@ dotnet/**/bin/
 dotnet/**/obj/
 agents.lock
 .agents/.gitignore
+/.claude/skills

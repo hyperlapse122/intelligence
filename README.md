@@ -27,24 +27,34 @@ python -m pip install -r apps/orbit/requirements.txt
 runs the setup action in [t3.json](t3.json) when it creates a worktree.
 T3 skips setup when an agent creates a worktree below Full access. In that
 case, in existing checkouts, or after `git worktree add`, run the same command
-at the repository root. Use Node.js 26 with npm. The first run needs registry
-access unless npm has cached the pinned CLI.
+at the repository root. Use Node.js 26 with npm. The first run needs npm registry
+access unless the CLI is cached. External skills also require Git and access
+to GitHub.
 
 ```sh
 npx --yes @sentry/dotagents@3.5.0 --project install
 ```
 
 Keep `--project` on every [dotagents](https://github.com/getsentry/dotagents)
-command. The default scope is your home directory. Codex reads the installed
-skill at `.agents/skills/intelligence-checks/SKILL.md`.
+command. The default scope is your home directory. Codex reads
+`.agents/skills/`. Claude Code uses the same files through the generated
+`.claude/skills` symlink.
+
+The project includes `intelligence-checks` for local verification,
+Apollo's `rust-best-practices` for the Rust workspace, Cloudflare's `cf-cli`
+and `workers-best-practices` for apps/cloud, `swift-concurrency` for Apple
+clients and Google's `testing-setup` for Android tests.
 
 - To update the checks, edit [the source](skills/intelligence-checks/SKILL.md)
   and rerun setup in each existing worktree.
 - To add a local skill, create `skills/NAME/SKILL.md` and declare it in
   [agents.toml](agents.toml) following the existing entry. Run setup.
-- To add a reviewed external skill, run
-  `npx --yes @sentry/dotagents@3.5.0 --project add OWNER/REPO NAME --ref COMMIT_SHA`.
-  To update it, change the pinned revision in the manifest and rerun setup.
+- To add an external skill, copy an external `[[skills]]` entry. Set `name`,
+  `source` (OWNER/REPO) and `ref` (the full reviewed commit SHA). Set `path`
+  when the skill lives outside the standard directories. Explicit entries
+  also work for repositories where `add` selects plugins first.
+- To update an external skill, review the upstream changes, replace `ref`,
+  rerun setup and check `resolved_commit` in `agents.lock`.
 - To remove a declaration, run
   `npx --yes @sentry/dotagents@3.5.0 --project remove NAME`.
 

@@ -1,6 +1,32 @@
 version = 1
-agents = ["codex"]
+agents = ["codex", "claude"]
 
 [[skills]]
 name = "intelligence-checks"
 source = "path:./skills/intelligence-checks"
+
+[[skills]]
+name = "rust-best-practices"
+source = "apollographql/skills"
+ref = "7bb6475737811c4e20d6cee177d582b091ad44e0"
+
+[[skills]]
+name = "cf-cli"
+source = "cloudflare/skills"
+ref = "632f781b4a1f889050af7dbf70e83375135ba1ad"
+
+[[skills]]
+name = "workers-best-practices"
+source = "cloudflare/skills"
+ref = "632f781b4a1f889050af7dbf70e83375135ba1ad"
+
+[[skills]]
+name = "swift-concurrency"
+source = "AvdLee/Swift-Concurrency-Agent-Skill"
+ref = "73194a07a3f1ae43bcd0a2c985a9c49c0a8d371f"
+
+[[skills]]
+name = "testing-setup"
+source = "android/skills"
+path = "testing/testing-setup"
+ref = "c3391a1fd07434c7d4e4b34838cbca26e5f569d0"
