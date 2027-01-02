@@ -84,6 +84,24 @@ class OrbitTest {
         assertEquals("{}",vault.json)
     }
 
+
+    @Test fun remoteCorpusRevocationAppliesEvenWhenLocalDraftConflicts() {
+        val client = Orbit(vault, ::server) {}
+        val root = initial()
+        client.sync(root, "")
+        val scope = root.child("scopes").child("")
+        scope.editDraft("device\nserver", "r1")
+        client.save(root)
+        draft = "another editor"
+        revision = "r2"
+        mergeConflict = true
+        generation = "two"
+        assertThrows(Rejected::class.java) { client.sync(vault.load(), "") }
+        assertTrue(current().optJSONObject("edit") != null)
+        assertEquals("r2", current().getString("conflict_revision"))
+        assertEquals("Old documents after revocation", 0, current().search("one", System.currentTimeMillis()).size)
+    }
+
     @Test fun serverResetReplacesThePriorCorpus() {
         val client = Orbit(vault, ::server) {}
         client.sync(initial(), "")
