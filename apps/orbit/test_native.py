@@ -445,3 +445,13 @@ class DeviceTests(unittest.TestCase):
         self.post(phone, "personal_insights", op="list", team="lab", status=403)
         self.app.config["permissions"] = {"local": False}
         self.post(phone, "personal_insights", op="list", status=403)
+
+    def test_reports_require_active_team(self):
+        phone = self.enroll("phone")
+        self.post(phone, "team_insights", op="map", status=403)
+        self.post(phone, "team_insights", op="audit", team="lab", status=403)
+        self.assertTrue(
+            self.post(phone, "team_insights", op="policy", team="lab")["items"]
+        )
+        self.app.config["teams"]["lab"]["members"] = []
+        self.post(phone, "team_insights", op="policy", team="lab", status=403)
