@@ -5,7 +5,7 @@ use crate::{
     tables::{self, DATA_KEY, POLICY, WINDOW},
     token::{Issuer, Keys},
 };
-use platform_store::{Feature, Key, Keyed, Op, Plan, Row, Space, StoreError};
+use platform_store::{Feature, Guard, Key, Keyed, Op, Plan, Row, Space, StoreError};
 use platform_vault::{Entropy, Keyring, Vault};
 use std::pin::Pin;
 
@@ -167,4 +167,33 @@ pub(crate) fn again(commit: Result<(), StoreError>) -> Result<bool, Error> {
         Err(StoreError::Conflict(guard)) if guard != "access" => Ok(true),
         Err(error) => Err(error.into()),
     }
+}
+
+/// Commits a plan that makes or uses up a secret, which nobody has if the reply is lost. Then the
+/// row at `key` tells whether the plan arrived: `mine` knows it by what no other commit writes. If
+/// it did not, the same plan goes out again, and its guards let one copy through.
+pub(crate) async fn settle(
+    host: &Host<'_>,
+    access: Vec<Guard>,
+    plan: Plan,
+    key: Key,
+    mine: impl Fn(&Row) -> bool,
+) -> Result<(), StoreError> {
+    let mut lost = false;
+    for _ in 0..3 {
+        let commit = Sealed::new(access.clone(), plan.clone());
+        let Err(error) = host.db.commit(commit).await else {
+            return Ok(());
+        };
+        lost |= error == StoreError::Unknown;
+        if !lost {
+            return Err(error);
+        }
+        // A read that fails too is no answer, so the next round asks again.
+        let rows = host.db.read(vec![Keyed::one(key.clone()).into()]).await;
+        if rows.is_ok_and(|rows| rows.iter().flatten().next().is_some_and(&mine)) {
+            return Ok(());
+        }
+    }
+    Err(StoreError::Unknown)
 }

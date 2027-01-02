@@ -8,11 +8,11 @@ use crate::{
     Error, Host, Id, Identity, Issuer, Person, Sealed, Secret,
     people::{Credential, For, active, admission, device_key, person_key, sign_in_key},
     secret::{self, code_digest, digest},
-    service::{CALLS, SIGN_INS, again, data_key},
+    service::{CALLS, SIGN_INS, again, data_key, settle},
     tables::{DEVICE, SESSION},
     token::Door,
 };
-use platform_store::{Guard, Key, Keyed, Op, Plan, Row, Value};
+use platform_store::{Guard, Key, Keyed, Plan, Row, Value};
 
 const MOST: usize = 20;
 /// Seconds to use a new device for the first time.
@@ -126,8 +126,9 @@ impl Identity {
                 .set("name", name)
                 .set("created", Value::InSeconds(0))
                 .set("confirm_by", Value::InSeconds(CONFIRM));
-            plan = plan.insert(device_key(&person, &id), row);
-            if again(host.db.commit(Sealed::new(Vec::new(), plan)).await)? {
+            let key = device_key(&person, &id);
+            plan = plan.insert(key.clone(), row);
+            if again(settle(host, Vec::new(), plan, key, |_| true).await)? {
                 continue;
             }
             let credential = format!("{}.{}", id.as_str(), secret.expose());
@@ -361,9 +362,12 @@ impl Identity {
         now: &Row,
         change: Row,
     ) -> Result<(), Error> {
-        let mut plan = Plan::new();
-        plan.ops
-            .push(Op::Update(sign_in_key(id), now.version()?, change));
-        Ok(host.db.commit(Sealed::new(by.guards(), plan)).await?)
+        let key = sign_in_key(id);
+        let plan = Plan::new().update(key.clone(), now.version()?, change.clone());
+        let mine = |row: &Row| {
+            let mut columns = change.columns().iter();
+            columns.all(|(name, v)| matches!(v, Value::InSeconds(_)) || row.get(name) == Some(v))
+        };
+        Ok(settle(host, by.guards(), plan, key, mine).await?)
     }
 }

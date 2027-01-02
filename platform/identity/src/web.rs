@@ -3,7 +3,7 @@ use crate::{
     Error, Host, Id, Identity, Issuer, Person, Sealed, Secret, code_flow,
     people::{Credential, For, active, admission, person_key, sign_in_key},
     secret::{self, digest},
-    service::{CALLS, SIGN_INS, again},
+    service::{CALLS, SIGN_INS, again, settle},
     tables::{self, FLOW, SESSION},
     token::{Door, Proof},
 };
@@ -180,12 +180,14 @@ impl Identity {
             let row = Row::new()
                 .set("epoch", admission.epoch)
                 .set("until", Value::InSeconds(seconds));
-            let mut plan = Plan::new().guard(active(&id, &rows[0])?).insert(key, row);
+            let mut plan = Plan::new()
+                .guard(active(&id, &rows[0])?)
+                .insert(key.clone(), row);
             plan.guards.extend(admission.guards);
             if admission.used {
                 plan.ops.push(admission.update);
             }
-            if again(host.db.commit(Sealed::new(Vec::new(), plan)).await)? {
+            if again(settle(host, Vec::new(), plan, key, |_| true).await)? {
                 continue;
             }
             let value = format!("{}.{}", id.as_str(), secret.expose());

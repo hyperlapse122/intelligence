@@ -56,6 +56,9 @@ provider, and the app links to the page for that.
   code, because a device approves nothing and the person would stay locked out.
 - A recovery code works once. To replace it takes the old one. The setup must offer it at the first sign-in, and again
   after it was used.
+- When the database loses the reply of a commit that made or used a code, the server looks for the new session, device or
+  code and returns it. If the answer is lost between the server and the app, the code is used: the session approves the
+  device again, and a recovery code is gone.
 - While approval is needed, a web session that ends also needs a code to come back. So the person should end the session
   at the provider and then switch approval off.
 - In the company the only administrator has nobody who could approve. The first administrator should therefore name a

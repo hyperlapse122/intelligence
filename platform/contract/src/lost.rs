@@ -1,12 +1,12 @@
 //! A lost phone. Its finder holds a live session at the issuer, the token of the app and the secret
 //! of the device.
 use crate::fixture::opened;
-use crate::issuer::Deployment;
-use crate::lab::Lab;
-use crate::world::{Case, Check, Fail, World, case, refused, same};
+use crate::issuer::{Deployment, ORIGIN};
+use crate::lab::{App, Lab};
+use crate::world::{Case, Check, Fail, Fault, Faulty, World, case, refused, same};
 use futures_util::future::{join, join_all};
-use platform_identity::{Error, Requested};
-use platform_store::{Row, Value};
+use platform_identity::{Error, Host, Requested, WebRequest};
+use platform_store::{Row, StoreError, Value};
 
 pub fn cases() -> Vec<Case> {
     vec![
@@ -14,6 +14,7 @@ pub fn cases() -> Vec<Case> {
         case!(recovery_helps_the_person_and_not_the_finder),
         case!(a_code_works_once, without "version"),
         case!(time_that_runs_out_during_a_request_counts, without "before"),
+        case!(a_lost_reply_uses_up_no_code),
     ]
 }
 const LOCKED: Error = Error::Forbidden("approval");
@@ -254,4 +255,107 @@ async fn time_that_runs_out_during_a_request_counts(w: &World<'_>) -> Check {
     visited?;
     refused("a code that came too late", session.map(drop), &LOCKED)?;
     Ok(String::new())
+}
+
+/// The commit arrives and its reply does not, the next read fails as well, or the commit arrives
+/// late. Whoever gave the code gets what it opens, once.
+async fn a_lost_reply_uses_up_no_code(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let root = lab.root().await?;
+    for fault in [Fault::Lose, Fault::Cut, Fault::Hold] {
+        let (name, other) = (format!("ann-{fault:?}"), format!("bob-{fault:?}"));
+        let (_, ann) = lab.person(&root, &name).await?;
+        let faulty = Faulty::new(w.store);
+        let host = Host {
+            db: &faulty,
+            ..lab.host()
+        };
+        // A late copy must find that its work is done.
+        let settled = async |what: &str| -> Result<(), Fail> {
+            same(what, &faulty.over(), &true)?;
+            if fault == Fault::Hold && faulty.deliver().await.is_ok() {
+                return Err(Fail::Violation(format!("{what}: the late copy counts too")));
+            }
+            Ok(())
+        };
+        let what = format!("{fault:?}");
+        let got = |error: Error| Fail::Violation(format!("{what}: {error}"));
+        // The windows of the address and of the person come before the commit in question.
+        let third = [Fault::None, Fault::None, fault];
+
+        faulty.plan([fault]);
+        let recovery = lab.identity.recovery_code(&host, &ann, None).await;
+        let recovery = recovery.map_err(got)?;
+        settled("a recovery code").await?;
+        let lost = lab.register(&name, None).await?;
+        lab.identity
+            .remove_device(&lab.host(), &ann, &lost.id, true)
+            .await?;
+
+        let assertion = lab.assertion(&name);
+        let request = WebRequest {
+            assertion: assertion.as_deref(),
+            origin: Some(ORIGIN),
+            ..WebRequest::default()
+        };
+        faulty.plan(third);
+        let (address, code) = (lab.address(), Some(recovery.expose()));
+        let session = lab.identity.open_session(&host, &request, &address, code);
+        let session = session.await.map_err(got)?;
+        settled("a session").await?;
+        let back = lab
+            .visit(&Lab::browser(&session, assertion.clone()))
+            .await?;
+        refused(
+            "the recovery code again",
+            lab.sign_in(&name, code).await.map(drop),
+            &LOCKED,
+        )?;
+
+        faulty.plan([fault]);
+        let approval = lab.identity.approve(&host, &back).await.map_err(got)?;
+        settled("an approval").await?;
+        faulty.plan(third);
+        let (token, code) = (lab.app_token(&name), Some(approval.expose()));
+        let made = lab
+            .identity
+            .register_device(&host, Some(&token), &lab.address(), "phone", code)
+            .await
+            .map_err(got)?;
+        settled("a device").await?;
+        lab.call(&App {
+            token,
+            credential: made.credential.expose().into(),
+            id: made.id,
+        })
+        .await?;
+        let listed = lab.identity.devices(&lab.host(), &back).await?;
+        same("devices", &listed.len(), &1)?;
+        refused(
+            "the approval again",
+            lab.register(&name, code).await.map(drop),
+            &LOCKED,
+        )?;
+
+        // An administrator locks somebody out and hands over a code.
+        let (_, bob) = lab.person(&root, &other).await?;
+        faulty.plan([fault]);
+        let code = lab.identity.approve_for(&host, &root, bob.id()).await;
+        let code = code.map_err(got)?;
+        settled("an approval for somebody").await?;
+        lab.sign_in(&other, Some(code.expose())).await?;
+
+        // Nothing arrived, so the person tries again with the same code.
+        let code = lab.identity.approve(&lab.host(), &back).await?;
+        faulty.plan([Fault::None, Fault::None, Fault::Refuse]);
+        let (address, code) = (lab.address(), Some(code.expose()));
+        let offline = lab.identity.open_session(&host, &request, &address, code);
+        refused(
+            "a session without a database",
+            offline.await.map(drop),
+            &Error::Store(StoreError::Unavailable("offline".into())),
+        )?;
+        lab.sign_in(&name, code).await?;
+    }
+    Ok("6 commits, 3 ways".into())
 }
