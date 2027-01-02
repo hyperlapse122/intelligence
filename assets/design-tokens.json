@@ -1,0 +1,308 @@
+{
+  "primitive": {
+    "color": {
+      "primary": {
+        "50": {
+          "$value": "#E7EDFA",
+          "$type": "color"
+        },
+        "100": {
+          "$value": "#CFDBF4",
+          "$type": "color"
+        },
+        "200": {
+          "$value": "#9FB6E9",
+          "$type": "color"
+        },
+        "300": {
+          "$value": "#7092DF",
+          "$type": "color"
+        },
+        "400": {
+          "$value": "#406DD4",
+          "$type": "color"
+        },
+        "500": {
+          "$value": "#1049C9",
+          "$type": "color"
+        },
+        "600": {
+          "$value": "#0B379B",
+          "$type": "color"
+        },
+        "700": {
+          "$value": "#0B338D",
+          "$type": "color"
+        },
+        "800": {
+          "$value": "#09286F",
+          "$type": "color"
+        },
+        "900": {
+          "$value": "#061D50",
+          "$type": "color"
+        }
+      },
+      "secondary": {
+        "50": {
+          "$value": "#E8E8E8",
+          "$type": "color"
+        },
+        "100": {
+          "$value": "#D0D1D2",
+          "$type": "color"
+        },
+        "200": {
+          "$value": "#A2A3A5",
+          "$type": "color"
+        },
+        "300": {
+          "$value": "#737477",
+          "$type": "color"
+        },
+        "400": {
+          "$value": "#45464A",
+          "$type": "color"
+        },
+        "500": {
+          "$value": "#16181D",
+          "$type": "color"
+        },
+        "600": {
+          "$value": "#131419",
+          "$type": "color"
+        },
+        "700": {
+          "$value": "#0F1114",
+          "$type": "color"
+        },
+        "800": {
+          "$value": "#0C0D10",
+          "$type": "color"
+        },
+        "900": {
+          "$value": "#090A0C",
+          "$type": "color"
+        }
+      },
+      "accent": {
+        "50": {
+          "$value": "#FDFEED",
+          "$type": "color"
+        },
+        "100": {
+          "$value": "#FBFCDC",
+          "$type": "color"
+        },
+        "200": {
+          "$value": "#F7FAB8",
+          "$type": "color"
+        },
+        "300": {
+          "$value": "#F4F795",
+          "$type": "color"
+        },
+        "400": {
+          "$value": "#F0F571",
+          "$type": "color"
+        },
+        "500": {
+          "$value": "#ECF24E",
+          "$type": "color"
+        },
+        "600": {
+          "$value": "#C9CE42",
+          "$type": "color"
+        },
+        "700": {
+          "$value": "#A5A937",
+          "$type": "color"
+        },
+        "800": {
+          "$value": "#82852B",
+          "$type": "color"
+        },
+        "900": {
+          "$value": "#5E611F",
+          "$type": "color"
+        }
+      }
+    }
+  },
+  "role": {
+    "light": {
+      "background": {
+        "$value": "#FFFFFF",
+        "$type": "color"
+      },
+      "surface": {
+        "$value": "#F3F4F2",
+        "$type": "color"
+      },
+      "text": {
+        "$value": "#16181D",
+        "$type": "color"
+      },
+      "text-muted": {
+        "$value": "#585D67",
+        "$type": "color"
+      },
+      "action": {
+        "$value": "#1049C9",
+        "$type": "color"
+      },
+      "action-hover": {
+        "$value": "#0B379B",
+        "$type": "color"
+      },
+      "on-action": {
+        "$value": "#FFFFFF",
+        "$type": "color"
+      },
+      "evidence": {
+        "$value": "#ECF24E",
+        "$type": "color"
+      },
+      "on-evidence": {
+        "$value": "#16181D",
+        "$type": "color"
+      },
+      "control": {
+        "$value": "#858A94",
+        "$type": "color"
+      },
+      "rule": {
+        "$value": "#D9DBD6",
+        "$type": "color"
+      },
+      "success": {
+        "$value": "#1B7040",
+        "$type": "color"
+      },
+      "warning": {
+        "$value": "#9A4B00",
+        "$type": "color"
+      },
+      "error": {
+        "$value": "#B9232B",
+        "$type": "color"
+      }
+    },
+    "dark": {
+      "background": {
+        "$value": "#16181D",
+        "$type": "color"
+      },
+      "surface": {
+        "$value": "#20232A",
+        "$type": "color"
+      },
+      "text": {
+        "$value": "#F1F2EF",
+        "$type": "color"
+      },
+      "text-muted": {
+        "$value": "#A9AEB8",
+        "$type": "color"
+      },
+      "action": {
+        "$value": "#8DB0FF",
+        "$type": "color"
+      },
+      "action-hover": {
+        "$value": "#B3CAFF",
+        "$type": "color"
+      },
+      "on-action": {
+        "$value": "#16181D",
+        "$type": "color"
+      },
+      "evidence": {
+        "$value": "#45480F",
+        "$type": "color"
+      },
+      "on-evidence": {
+        "$value": "#F5F8A8",
+        "$type": "color"
+      },
+      "control": {
+        "$value": "#737986",
+        "$type": "color"
+      },
+      "rule": {
+        "$value": "#343841",
+        "$type": "color"
+      },
+      "success": {
+        "$value": "#7BD39A",
+        "$type": "color"
+      },
+      "warning": {
+        "$value": "#FFB36B",
+        "$type": "color"
+      },
+      "error": {
+        "$value": "#FF9A9A",
+        "$type": "color"
+      }
+    }
+  },
+  "font": {
+    "body": {
+      "web": {
+        "$value": [
+          "Pretendard",
+          "Noto Sans KR",
+          "Noto Sans CJK KR",
+          "sans-serif"
+        ],
+        "$type": "fontFamily"
+      },
+      "windows": {
+        "$value": [
+          "Pretendard",
+          "Noto Sans KR",
+          "Noto Sans CJK KR",
+          "sans-serif"
+        ],
+        "$type": "fontFamily"
+      },
+      "linux": {
+        "$value": [
+          "Pretendard",
+          "Noto Sans KR",
+          "Noto Sans CJK KR",
+          "sans-serif"
+        ],
+        "$type": "fontFamily"
+      },
+      "ios": {
+        "$value": [
+          "system"
+        ],
+        "$type": "fontFamily"
+      },
+      "macos": {
+        "$value": [
+          "system"
+        ],
+        "$type": "fontFamily"
+      },
+      "android": {
+        "$value": [
+          "system"
+        ],
+        "$type": "fontFamily"
+      }
+    },
+    "quote": {
+      "$value": [
+        "Noto Serif KR",
+        "Noto Serif CJK KR",
+        "AppleMyungjo",
+        "serif"
+      ],
+      "$type": "fontFamily"
+    }
+  }
+}

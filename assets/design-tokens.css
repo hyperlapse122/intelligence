@@ -1,0 +1,63 @@
+/* Values from docs/brand-guidelines.md. Keep design-tokens.json in step. */
+:root {
+  color-scheme: light;
+  --color-background: #ffffff;
+  --color-surface: #f3f4f2;
+  --color-text: #16181d;
+  --color-text-muted: #585d67;
+  --color-action: #1049c9;
+  --color-action-hover: #0b379b;
+  --color-on-action: #ffffff;
+  --color-evidence: #ecf24e;
+  --color-on-evidence: #16181d;
+  --color-control: #858a94;
+  --color-rule: #d9dbd6;
+  --color-success: #1b7040;
+  --color-warning: #9a4b00;
+  --color-error: #b9232b;
+
+  /* Web, Windows and Linux. Apple and Android use the system font for body text. */
+  --font-heading: "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --font-body: "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  /* Verbatim source quotes, on every platform. */
+  --font-quote: "Noto Serif KR", "Noto Serif CJK KR", AppleMyungjo, serif;
+  --font-mono: ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-background: #16181d;
+    --color-surface: #20232a;
+    --color-text: #f1f2ef;
+    --color-text-muted: #a9aeb8;
+    --color-action: #8db0ff;
+    --color-action-hover: #b3caff;
+    --color-on-action: #16181d;
+    --color-evidence: #45480f;
+    --color-on-evidence: #f5f8a8;
+    --color-control: #737986;
+    --color-rule: #343841;
+    --color-success: #7bd39a;
+    --color-warning: #ffb36b;
+    --color-error: #ff9a9a;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-background: #16181d;
+  --color-surface: #20232a;
+  --color-text: #f1f2ef;
+  --color-text-muted: #a9aeb8;
+  --color-action: #8db0ff;
+  --color-action-hover: #b3caff;
+  --color-on-action: #16181d;
+  --color-evidence: #45480f;
+  --color-on-evidence: #f5f8a8;
+  --color-control: #737986;
+  --color-rule: #343841;
+  --color-success: #7bd39a;
+  --color-warning: #ffb36b;
+  --color-error: #ff9a9a;
+}
