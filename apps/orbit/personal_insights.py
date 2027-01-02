@@ -406,13 +406,32 @@ def _health_batch(state, records, items, legacy_ids, body):
                 for row, old in zip(items, prior, strict=True)
             ],
         }
+    separate = body.get("keep_separate", False)
+    receipts = state.get("health_link_receipts", {})
+
+    def receipt():
+        generations = state.get("deleted_personal_ids", {})
+        sources = [
+            [
+                key,
+                legacy,
+                health.get(legacy),
+                generations.get(digest(["health", legacy]), 0),
+                generations.get(digest(["health", key]), 0),
+            ]
+            for key, legacy in sorted(legacy_ids.items())
+        ]
+        return digest([body["version"], separate, sources])
+
     if "version" in body and body["version"] != version:
-        if prior == items:
+        if prior == items and (
+            not legacy_ids or {receipts.get(k) for k in legacy_ids} == {receipt()}
+        ):
             return {"items": items}
         raise FileExistsError("Preview outdated")
     if legacy_ids != matches:
         raise FileExistsError("Preview outdated")
-    if not body.get("keep_separate", False):
+    if not separate:
         for legacy in matches.values():
             del health[legacy]
             marker = digest(["health", legacy])
@@ -420,6 +439,10 @@ def _health_batch(state, records, items, legacy_ids, body):
                 deleted.get(marker, 0) + 1
             )
             state.get("personal_delete_receipts", {}).pop(marker, None)
+    if matches:
+        state.setdefault("health_link_receipts", {}).update(
+            dict.fromkeys(matches, receipt())
+        )
     if "version" not in body:
         for old, new in zip(prior, items, strict=True):
             if old is None and digest([new["kind"], new["id"]]) in deleted:
