@@ -27,7 +27,7 @@ pub enum End {
     Answered(Value),
     /// The model ran, but it declined, was cut off or broke the protocol.
     Rejected(String),
-    /// No model ran.
+    /// An error status that does not speak of an answer.
     Failed(String),
     /// No model ran, but another one may.
     Busy(String),
@@ -226,7 +226,7 @@ impl Provider {
                 if let Some(kind) = kind {
                     reason += &format!(" ({kind})");
                 }
-                // A server error of any other status may come from a model that ran.
+                // After any other server error a model may have run.
                 match status {
                     429 | 503 | 529 => End::Busy(reason),
                     _ => End::Failed(reason),
