@@ -1,5 +1,7 @@
 # The crates of this repository that each crate may use.
 [crates]
+harness-client = ["harness-protocol"]
+harness-protocol = []
 intelligence-core = []
 intelligence-database = ["intelligence-core"]
 intelligence-integrations = ["intelligence-database", "intelligence-operator", "intelligence-tools", "intelligence-voice"]

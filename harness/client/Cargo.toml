@@ -1,0 +1,27 @@
+[package]
+name = "harness-client"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+reqwest = ["dep:reqwest"]
+
+[dependencies]
+base64ct = { version = "1.8", features = ["alloc"] }
+getrandom = "0.4"
+harness-protocol.workspace = true
+http = "1"
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+js-sys = "0.3"
+
+[dev-dependencies]
+ed25519-dalek = "3.0"
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true
