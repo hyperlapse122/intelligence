@@ -4,6 +4,7 @@
 pub mod feature;
 pub mod goal;
 pub mod limit;
+pub mod merge;
 pub mod search;
 pub mod text;
 pub mod time;
