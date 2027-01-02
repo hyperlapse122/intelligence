@@ -6,7 +6,7 @@ each scope. Team members do not share a queue.
 
 | Operation | Fields | Effect |
 | --- | --- | --- |
-| `create` | `query`, optional `budget` and `horizon_days` | Queue a plan. Defaults are 16 units and 30 days. Limits are 100 units and 365 days. |
+| `create` | `query`, optional `budget` and `horizon_days` | Queue a plan. Defaults are up to 16 units and 30 days. New plans are capped at the lower of the account budget and 100 units, with a maximum of 365 days. |
 | `list` | None | Return visible goals and their recommendations. |
 | `get` | `id` | Return a goal with its steps and results. |
 | `run` | `id` | Attempt one ready step. |
@@ -55,3 +55,5 @@ IDs allow intentionally identical research. A client acting on an existing
 goal sends `expected: [revision, spent, status]`. A stale command returns
 409 before reserving more budget. Reload the goal before another action.
 Older callers without these fields retain the original invocation semantics.
+
+If a source changes before a step starts, the worker releases its reservation and pauses the plan for replanning. Failures after execution begins still count against the budget. Refresh always reads current state.

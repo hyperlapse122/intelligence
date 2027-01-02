@@ -8,6 +8,7 @@ from uuid import uuid4
 import life_ai
 import life_policy
 import life_store
+import limits
 from advanced import REQUIRED
 from life import digest, identifier
 
@@ -214,7 +215,11 @@ def dispatch(app, team, body):
             )
             key = digest([scope, request_id])[:32]
             query = _text(body["query"])
-            budget = _number(body.get("budget", 16), 100)
+            ceiling = min(100, limits.get(app.config)["budget"])
+            default_budget = plans[key]["budget"] if key in plans else min(16, ceiling)
+            budget = _number(
+                body.get("budget", default_budget), 100 if key in plans else ceiling
+            )
             horizon = _number(body.get("horizon_days", 30), 365)
             if key in plans:
                 prior = plans[key]
@@ -262,11 +267,16 @@ def dispatch(app, team, body):
             goal = plans[key]
             _recover(goal, now)
             status = goal["status"]
-            if "expected" in body and body["expected"] != [
-                goal["revision"],
-                goal["spent"],
-                status,
-            ]:
+            if (
+                op != "get"
+                and "expected" in body
+                and body["expected"]
+                != [
+                    goal["revision"],
+                    goal["spent"],
+                    status,
+                ]
+            ):
                 raise FileExistsError("Research plan changed")
             if op == "cancel":
                 goal.update(
@@ -337,8 +347,10 @@ def dispatch(app, team, body):
     if token is None:
         return _view(app, team, goal)
     denied = False
+    started = False
     try:
         _validate(app, team, goal)
+        started = True
         result = _execute(app, team, goal, step, config, followups)
         if config:
             app.guard("ai", team)
@@ -354,7 +366,18 @@ def dispatch(app, team, body):
             raise GoalMissing("Unknown goal")
         _recover(current, time.time())
         if current.get("lease", {}).get("token") == token:
-            if goal is None:
+            if not started:
+                # Only the worker that still holds the lease can release the
+                # reservation. No model call or retrieval has started.
+                pending = _next(current)
+                pending["cost"] -= cost
+                pending["attempts"] -= 1
+                pending["status"] = "pending"
+                current["spent"] -= cost
+                current["revision"] += 1
+                current.pop("lease")
+                current["status"] = "paused"
+            elif goal is None:
                 _failure(current, _next(current))
                 if denied and current["status"] == "ready":
                     current["status"] = "paused"

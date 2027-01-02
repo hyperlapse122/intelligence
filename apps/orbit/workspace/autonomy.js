@@ -19,10 +19,11 @@ async function autonomy() {
     reviewer: "검토",
     advisor: "추천",
   };
+  const ceiling = Math.min(100, state.limits.budget);
   const { goals } = await api("autonomy", { op: "list" });
   view.innerHTML = `<details ${goals.length ? "" : "open"} id="newGoal"><summary>연구 목표 만들기</summary>
  <form id="research" class="stack"><label>조사할 질문<textarea name="query" maxlength="1024" required></textarea></label>
- <label>예산 (단위)<input name="budget" type="number" min="1" max="100" value="16" required></label>
+ <label>예산 (단위)<input name="budget" type="number" min="1" max="${ceiling}" value="${Math.min(16, ceiling)}" required></label>
  <label>기간 (일)<input name="horizon_days" type="number" min="1" max="365" value="30" required></label>
  <small>실행을 시도할 때마다 예산을 사용합니다. 모델을 사용하면 질문과 의견이 설정된 서비스로 전송됩니다.</small>
  <button class="primary">목표 만들기</button></form></details><div id="researchList"></div><section id="researchDetail"></section>`;
@@ -62,7 +63,9 @@ async function autonomy() {
     else goals[index] = g;
     list();
     const change = async (op, fields = {}) => {
-      const next = await api("autonomy", { op, id: g.id, expected: [g.revision, g.spent, g.status], ...fields });
+      const args = { op, id: g.id, ...fields };
+      if (op !== "get") args.expected = [g.revision, g.spent, g.status];
+      const next = await api("autonomy", args);
       display(next);
       announce("현재 상태 · " + names[next.status]);
     };
