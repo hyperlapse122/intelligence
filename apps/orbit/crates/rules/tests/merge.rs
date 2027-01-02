@@ -5,7 +5,7 @@ use orbit_rules::{
     text::{MAX_DRAFT, fits},
 };
 use orbit_types::{Pick, Resolution};
-use proptest::{collection::vec, prelude::*, sample::select};
+use proptest::{collection::vec, prelude::*, sample::select, test_runner::RngSeed};
 use std::collections::BTreeSet;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -186,14 +186,17 @@ fn swapped(result: Merge) -> Merge {
     }
 }
 
-/// `PROPTEST_CASES` asks for a longer run.
+/// The same cases every time. `PROPTEST_CASES` asks for a longer run, which gets new ones.
 fn config() -> ProptestConfig {
-    let cases = std::env::var("PROPTEST_CASES").map_or(500, |cases| cases.parse().unwrap());
-    ProptestConfig {
-        cases,
+    let mut config = ProptestConfig {
         failure_persistence: None,
         ..ProptestConfig::default()
+    };
+    if std::env::var("PROPTEST_CASES").is_err() {
+        config.cases = 500;
+        config.rng_seed = RngSeed::Fixed(10);
     }
+    config
 }
 
 proptest! {
@@ -675,6 +678,93 @@ mod reworded {
                     for line in base {
                         let (found, wanted) = (versions(&text, number(line)), versions(own, number(line)));
                         prop_assert_eq!(found, wanted, "{} in {:?}", line, text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Drafts with lines that are there more than once, and lines without a letter.
+mod repeated {
+    use super::*;
+
+    const LINES: [&str; 8] = [
+        "- [ ] 확인",
+        "금액: 100원",
+        "---",
+        "👍",
+        "→",
+        "우유",
+        "빵",
+        "",
+    ];
+
+    /// Most edits copy, move or delete a line.
+    fn ops() -> impl Strategy<Value = Vec<Edit>> {
+        let at = 0..64usize;
+        let op = prop_oneof![
+            2 => (at.clone(), select(&LINES[..])).prop_map(|(at, line)| Edit::Insert(at, line)),
+            2 => at.clone().prop_map(Edit::Delete),
+            1 => (at.clone(), select(&LINES[..])).prop_map(|(at, line)| Edit::Replace(at, line)),
+            3 => (at.clone(), at).prop_map(|(from, to)| Edit::Move(from, to)),
+        ];
+        vec(op, 0..4)
+    }
+
+    fn count(text: &str, line: &str) -> usize {
+        lines(text).iter().filter(|own| *own == line).count()
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn a_line_is_there_as_often_as_a_side_wrote_it(
+            base in vec(select(&LINES[..]), 0..7), mine in ops(), theirs in ops(),
+            picks in vec(any::<bool>(), 10),
+        ) {
+            let base = base.join("\n");
+            let (mine, theirs) = (apply(&base, &mine), apply(&base, &theirs));
+            let result = merge(&base, &mine, &theirs).unwrap();
+            let choices: Vec<&Segment> = match &result {
+                Merge::Merged(_) => Vec::new(),
+                Merge::Conflicted(conflict) => {
+                    let all = conflict.segments.iter();
+                    all.filter(|segment| matches!(segment, Segment::Choice { .. })).collect()
+                }
+            };
+            let is_asked = |line: &str| choices.iter().any(|choice| match choice {
+                Segment::Choice { base, mine, theirs, .. } => {
+                    [base, mine, theirs].into_iter().flatten().any(|own| own == line)
+                }
+                Segment::Agreed { .. } => false,
+            });
+            let mixed: Vec<Pick> = picks[..choices.len()]
+                .iter()
+                .map(|is_mine| if *is_mine { Pick::Mine } else { Pick::Theirs })
+                .collect();
+            let answers = [vec![Pick::Mine; choices.len()], vec![Pick::Theirs; choices.len()], mixed];
+            for (at, picks) in answers.into_iter().enumerate() {
+                let text = match &result {
+                    Merge::Merged(merged) => merged.text.clone(),
+                    Merge::Conflicted(conflict) => {
+                        let picks = Resolution::Picks(picks);
+                        resolve(Some(conflict), &mine, &theirs, &picks).unwrap().text
+                    }
+                };
+                for line in LINES.iter().filter(|line| !line.is_empty()) {
+                    let [base, mine, theirs, found] =
+                        [&base, &mine, &theirs, &text].map(|text| count(text, line));
+                    prop_assert!(
+                        (mine.min(theirs)..=mine.max(theirs)).contains(&found),
+                        "{line} {found} times in {text:?}"
+                    );
+                    // Only one side changed the number. An answer for the other side can undo that.
+                    let is_undone = |expected_in: usize| is_asked(line) && (at == 2 || at == expected_in);
+                    if (theirs == base && !is_undone(1)) || (mine == base && !is_undone(0)) {
+                        let changed = if theirs == base { mine } else { theirs };
+                        prop_assert!(found == changed, "{line} {found} times in {text:?}");
                     }
                 }
             }

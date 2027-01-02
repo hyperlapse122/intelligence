@@ -15,6 +15,13 @@
 //! - Both sides took the line away, and one of them added a new line elsewhere. Nothing is lost
 //!   when they merge, and the list shows it. Two people who tick off the same item must not be
 //!   asked each time. Only a new line that looks like the old one asks.
+//!
+//! A line can be in a draft more than once. Whatever the answers are, the result has it at most as
+//! often as the draft that has it most, and at least as often as the draft that has it least. When
+//! one side kept the number of the base, the result has the number of the other side. Places that
+//! could break this together become one choice, and then the line is there as often as in the draft
+//! of the chosen side. This holds for every line that is more than white space. Blank lines move
+//! freely.
 
 mod diff;
 mod ending;

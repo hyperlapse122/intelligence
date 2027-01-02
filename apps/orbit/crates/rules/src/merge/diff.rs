@@ -45,7 +45,7 @@ struct Hunk {
     new: Range<usize>,
 }
 
-/// Gives equal keys equal numbers and remembers which units hold a letter or digit.
+/// Gives equal keys equal numbers and remembers which units are more than white space.
 #[derive(Default)]
 pub struct Numbering {
     numbers: HashMap<String, u32>,
@@ -56,7 +56,7 @@ impl Numbering {
     pub fn number(&mut self, key: &str) -> u32 {
         let key: String = key.nfc().collect();
         let next = self.has_content.len() as u32;
-        let has_content = key.contains(char::is_alphanumeric);
+        let has_content = !key.trim().is_empty();
         *self.numbers.entry(key).or_insert_with(|| {
             self.has_content.push(has_content);
             next
@@ -288,7 +288,7 @@ pub fn join_moves(
 ) {
     loop {
         let region_of = regions_of(regions);
-        let mut spans = split_moves(regions, units, has_content);
+        let mut spans = miscounted(regions, units, has_content);
         spans.extend(contradicted_orders(
             regions,
             &region_of,
@@ -344,7 +344,9 @@ pub fn has_unclear_move(regions: &[Region], units: &Units, has_content: &[bool])
         })
 }
 
-fn split_moves(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(usize, usize)> {
+/// The regions of each unit that an answer, or the merge itself, could leave too often or not often
+/// enough. In one conflict the unit is there as often as in the draft of the chosen side.
+fn miscounted(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(usize, usize)> {
     let [base, mine, theirs] = counts(units, has_content.len());
     // How often each unit is in the result: at least and at most, whatever the answer to each
     // conflict is.
@@ -364,13 +366,14 @@ fn split_moves(regions: &[Region], units: &Units, has_content: &[bool]) -> Vec<(
     }
     let is_broken = |unit: u32| {
         let unit = unit as usize;
+        let allowed = match (base[unit], mine[unit], theirs[unit]) {
+            // Only one side changed the number.
+            (base, mine, theirs) if mine == base => [theirs; 2],
+            (base, mine, theirs) if theirs == base => [mine; 2],
+            (_, mine, theirs) => [mine.min(theirs), mine.max(theirs)],
+        };
         let [least, most] = left_of[unit];
-        let (base, mine, theirs) = (base[unit], mine[unit], theirs[unit]);
-        has_content[unit]
-            && (most > mine.max(theirs)
-                || (mine == base && most > theirs)
-                || (theirs == base && most > mine)
-                || (mine >= base && theirs >= base && least < mine.min(theirs)))
+        has_content[unit] && (least < allowed[0] || most > allowed[1])
     };
     let mut spans: HashMap<u32, (usize, usize)> = HashMap::new();
     for (index, region) in regions.iter().enumerate() {
@@ -504,7 +507,7 @@ fn places(
 
 /// Turns each span of regions into one conflict. Returns whether anything changed.
 fn join(regions: &mut Vec<Region>, mut spans: Vec<(usize, usize)>) -> bool {
-    spans.retain(|(first, last)| first < last);
+    spans.retain(|(first, last)| first < last || regions[*first].outcome != Outcome::Conflict);
     spans.sort_unstable();
     let mut joined: Vec<(usize, usize)> = Vec::new();
     for (first, last) in spans {

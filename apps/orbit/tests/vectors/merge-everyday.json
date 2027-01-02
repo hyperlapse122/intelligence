@@ -3968,17 +3968,7 @@
       "output": {
         "ok": {
           "conflicted": {
-            "segments": [
-              {"choice": {"base": [], "mine": ["- 빵"], "theirs": ["- 빵", "- 빵"]}},
-              {
-                "agreed": {
-                  "lines": ["라"],
-                  "notices": [
-                    {"after": "", "before": "- 빵", "change": "deleted", "line": 1, "lines": 0, "origin": "both"}
-                  ]
-                }
-              }
-            ]
+            "segments": [{"choice": {"base": ["라", "- 빵"], "mine": ["- 빵", "라"], "theirs": ["- 빵", "- 빵", "라"]}}]
           }
         }
       }
@@ -4051,17 +4041,17 @@
       "name": "empty-lines-move-freely",
       "rows": ["AND-024"],
       "call": "merge",
-      "input": {"base": "가\n\n*", "mine": "\n가", "theirs": "가\n*\n"},
+      "input": {"base": "가\n  \n나\n다", "mine": "  \n가\n나\n다", "theirs": "가\n나\n  \n다"},
       "output": {
         "ok": {
           "merged": {
             "notices": [
-              {"after": "", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
-              {"after": "*", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"},
-              {"after": "", "before": "", "change": "deleted", "line": 3, "lines": 0, "origin": "mine"},
-              {"after": "", "before": "*", "change": "deleted", "line": 3, "lines": 0, "origin": "both"}
+              {"after": "  ", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"},
+              {"after": "나", "before": "", "change": "inserted", "line": 2, "lines": 1, "origin": "theirs"},
+              {"after": "", "before": "  ", "change": "deleted", "line": 3, "lines": 0, "origin": "mine"},
+              {"after": "", "before": "나", "change": "deleted", "line": 3, "lines": 0, "origin": "theirs"}
             ],
-            "text": "\n가\n*"
+            "text": "  \n가\n나\n다"
           }
         }
       }
@@ -4636,6 +4626,267 @@
           }
         }
       }
+    },
+    {
+      "name": "deleted-separator-vs-moved",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "가\n\n*", "mine": "\n가", "theirs": "가\n*\n"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "agreed": {
+                  "lines": ["", "가"],
+                  "notices": [
+                    {"after": "", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"}
+                  ]
+                }
+              },
+              {"choice": {"base": ["", "*"], "mine": [], "theirs": ["*", ""]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "deleted-separator-vs-moved/mine",
+      "call": "resolve",
+      "input": {"base": "가\n\n*", "mine": "\n가", "theirs": "가\n*\n", "resolution": {"picks": ["mine"]}},
+      "output": {
+        "ok": {
+          "notices": [{"after": "", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"}],
+          "text": "\n가"
+        }
+      }
+    },
+    {
+      "name": "deleted-separator-vs-moved/theirs",
+      "call": "resolve",
+      "input": {"base": "가\n\n*", "mine": "\n가", "theirs": "가\n*\n", "resolution": {"picks": ["theirs"]}},
+      "output": {
+        "ok": {
+          "notices": [{"after": "", "before": "", "change": "inserted", "line": 0, "lines": 1, "origin": "mine"}],
+          "text": "\n가\n*\n"
+        }
+      }
+    },
+    {
+      "name": "line-moved-up-and-changed-vs-another-line-deleted",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "우유 사기\n회의실 예약 확인", "mine": "회의실 예약 취소\n우유 사기", "theirs": "회의실 예약 확인"},
+      "output": {
+        "ok": {
+          "merged": {
+            "text": "회의실 예약 취소",
+            "notices": [
+              {"origin": "mine", "change": "inserted", "line": 0, "lines": 1, "before": "", "after": "회의실 예약 취소"},
+              {"origin": "theirs", "change": "deleted", "line": 1, "lines": 0, "before": "우유 사기", "after": ""},
+              {"origin": "mine", "change": "deleted", "line": 1, "lines": 0, "before": "회의실 예약 확인", "after": ""}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "moved-copy-vs-a-line-break-at-the-end",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "확인 필요\n확인 필요\n계약서 검토", "mine": "계약서 검토\n확인 필요", "theirs": "확인 필요\n확인 필요\n계약서 검토\n"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["확인 필요", "확인 필요", "계약서 검토"],
+                  "mine": ["계약서 검토", "확인 필요"],
+                  "theirs": ["확인 필요", "확인 필요", "계약서 검토", ""]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "moved-copy-vs-a-line-break-at-the-end/mine",
+      "call": "resolve",
+      "input": {
+        "base": "확인 필요\n확인 필요\n계약서 검토",
+        "mine": "계약서 검토\n확인 필요",
+        "theirs": "확인 필요\n확인 필요\n계약서 검토\n",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "계약서 검토\n확인 필요"}}
+    },
+    {
+      "name": "moved-copy-vs-a-line-break-at-the-end/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "확인 필요\n확인 필요\n계약서 검토",
+        "mine": "계약서 검토\n확인 필요",
+        "theirs": "확인 필요\n확인 필요\n계약서 검토\n",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "확인 필요\n확인 필요\n계약서 검토\n"}}
+    },
+    {
+      "name": "line-break-at-the-end-removed-vs-moved-copy",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {
+        "base": "장보기\n금액: 100원\n금액: 100원\n청소\n",
+        "mine": "장보기\n금액: 100원\n금액: 100원\n청소",
+        "theirs": "장보기\n빨래\n청소\n금액: 100원"
+      },
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"agreed": {"lines": ["장보기"]}},
+              {
+                "choice": {
+                  "base": ["금액: 100원", "금액: 100원", "청소", ""],
+                  "mine": ["금액: 100원", "금액: 100원", "청소"],
+                  "theirs": ["빨래", "청소", "금액: 100원"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "line-break-at-the-end-removed-vs-moved-copy/mine",
+      "call": "resolve",
+      "input": {
+        "base": "장보기\n금액: 100원\n금액: 100원\n청소\n",
+        "mine": "장보기\n금액: 100원\n금액: 100원\n청소",
+        "theirs": "장보기\n빨래\n청소\n금액: 100원",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "장보기\n금액: 100원\n금액: 100원\n청소"}}
+    },
+    {
+      "name": "line-break-at-the-end-removed-vs-moved-copy/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "장보기\n금액: 100원\n금액: 100원\n청소\n",
+        "mine": "장보기\n금액: 100원\n금액: 100원\n청소",
+        "theirs": "장보기\n빨래\n청소\n금액: 100원",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "장보기\n빨래\n청소\n금액: 100원"}}
+    },
+    {
+      "name": "added-copy-vs-moved-line",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "우유 사기\n- [ ] 확인", "mine": "- [ ] 확인\n우유 사기\n- [ ] 확인", "theirs": "- [ ] 확인\n우유 사기"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {
+                "choice": {
+                  "base": ["우유 사기", "- [ ] 확인"],
+                  "mine": ["- [ ] 확인", "우유 사기", "- [ ] 확인"],
+                  "theirs": ["- [ ] 확인", "우유 사기"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "added-copy-vs-moved-line/mine",
+      "call": "resolve",
+      "input": {
+        "base": "우유 사기\n- [ ] 확인",
+        "mine": "- [ ] 확인\n우유 사기\n- [ ] 확인",
+        "theirs": "- [ ] 확인\n우유 사기",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "- [ ] 확인\n우유 사기\n- [ ] 확인"}}
+    },
+    {
+      "name": "added-copy-vs-moved-line/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "우유 사기\n- [ ] 확인",
+        "mine": "- [ ] 확인\n우유 사기\n- [ ] 확인",
+        "theirs": "- [ ] 확인\n우유 사기",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "- [ ] 확인\n우유 사기"}}
+    },
+    {
+      "name": "each-deletes-another-copy",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "확인\n우유 사기\n확인", "mine": "우유 사기\n확인", "theirs": "확인\n우유 사기"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["확인", "우유 사기", "확인"], "mine": ["우유 사기", "확인"], "theirs": ["확인", "우유 사기"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "each-deletes-another-copy/mine",
+      "call": "resolve",
+      "input": {
+        "base": "확인\n우유 사기\n확인",
+        "mine": "우유 사기\n확인",
+        "theirs": "확인\n우유 사기",
+        "resolution": {"picks": ["mine"]}
+      },
+      "output": {"ok": {"text": "우유 사기\n확인"}}
+    },
+    {
+      "name": "each-deletes-another-copy/theirs",
+      "call": "resolve",
+      "input": {
+        "base": "확인\n우유 사기\n확인",
+        "mine": "우유 사기\n확인",
+        "theirs": "확인\n우유 사기",
+        "resolution": {"picks": ["theirs"]}
+      },
+      "output": {"ok": {"text": "확인\n우유 사기"}}
+    },
+    {
+      "name": "emoji-line-moved-vs-changed",
+      "rows": ["AND-024"],
+      "call": "merge",
+      "input": {"base": "👍\n우유\n빵", "mine": "우유\n빵\n👍", "theirs": "👍👍\n우유\n빵"},
+      "output": {
+        "ok": {
+          "conflicted": {
+            "segments": [
+              {"choice": {"base": ["👍", "우유", "빵"], "mine": ["우유", "빵", "👍"], "theirs": ["👍👍", "우유", "빵"]}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "emoji-line-moved-vs-changed/mine",
+      "call": "resolve",
+      "input": {"base": "👍\n우유\n빵", "mine": "우유\n빵\n👍", "theirs": "👍👍\n우유\n빵", "resolution": {"picks": ["mine"]}},
+      "output": {"ok": {"text": "우유\n빵\n👍"}}
+    },
+    {
+      "name": "emoji-line-moved-vs-changed/theirs",
+      "call": "resolve",
+      "input": {"base": "👍\n우유\n빵", "mine": "우유\n빵\n👍", "theirs": "👍👍\n우유\n빵", "resolution": {"picks": ["theirs"]}},
+      "output": {"ok": {"text": "👍👍\n우유\n빵"}}
     }
   ]
 }
