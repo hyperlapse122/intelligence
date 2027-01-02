@@ -25,6 +25,7 @@ pub struct Access<'a> { /* private: actor, space, credential, features, guards *
 impl Access<'_> {
     pub async fn read(&self, selects: Vec<Select>) -> Result<Rows, Error>;
     pub async fn commit(&self, plan: Plan, intent: Intent) -> Result<Receipt, Error>;
+    pub fn vault(&self) -> Result<&Vault, Error>;   // a person seals for this space only
 }
 pub async fn open<'a>(db: &'a Db, who: Principal, space: Requested, need: Feature) -> Result<Access<'a>, Error>;
 ```

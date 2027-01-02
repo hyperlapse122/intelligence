@@ -4,7 +4,7 @@ use platform_store::{
     Table, Value,
     staged::{self, Collection, SetMove, What},
 };
-use platform_vault::VaultError;
+use platform_vault::{Vault, VaultError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -149,6 +149,13 @@ impl<'a> Access<'a> {
     }
     pub fn space(&self) -> &Space {
         &self.space
+    }
+    /// The open data key of this space, to seal what a person saves. A job has none.
+    pub fn vault(&self) -> Result<&Vault, Error> {
+        match &self.who {
+            Principal::Person { ledger, .. } => Ok(&ledger.vault),
+            _ => Err(Error::Forbidden("vault")),
+        }
     }
     fn actor(&self) -> String {
         match &self.who {

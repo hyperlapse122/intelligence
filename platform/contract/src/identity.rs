@@ -9,6 +9,7 @@ use platform_store::{
     Guard, Key, Keyed, Plan, Row, StoreError, Value,
     staged::{Query, What},
 };
+use platform_vault::VaultError;
 
 pub fn cases() -> Vec<Case> {
     vec![
@@ -17,6 +18,7 @@ pub fn cases() -> Vec<Case> {
         case!(a_disabled_person_is_out_everywhere),
         case!(a_right_that_ends_after_the_read_stops_the_commit, without "access"),
         case!(a_person_reads_only_as_themselves),
+        case!(a_person_seals_for_one_space),
         case!(an_edit_and_its_audit_entry_are_one_commit),
         case!(parallel_edits_all_reach_the_audit, without "audit"),
         case!(a_changed_audit_stops_reading_and_writing),
@@ -310,6 +312,25 @@ async fn a_person_reads_only_as_themselves(w: &World<'_>) -> Check {
         refused("a page as ann", sources.staged(page(reader)).await, &no)?;
     }
     Ok("rows, guards and staged pages".into())
+}
+
+async fn a_person_seals_for_one_space(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let root = lab.root().await?;
+    let (_, ann) = lab.person(&root, "ann").await?;
+    let own = lab.open(&ann, &Requested::Personal).await?;
+    let foreign = lab.open(&root, &Requested::Personal).await?;
+    let sealed = own.vault()?.seal("note", &["a"], 1, b"draft", w.entropy)?;
+    // A later request opens the same key.
+    let later = lab.open(&ann, &Requested::Personal).await?;
+    let plain = later.vault()?.open("note", &["a"], 1, &sealed);
+    same("the text", &plain, &Ok(b"draft".to_vec()))?;
+    let stolen = foreign.vault()?.open("note", &["a"], 1, &sealed);
+    same("another space", &stolen, &Err(VaultError::Open))?;
+    let job = w.rights(&w.space("sealed")).await?;
+    let none = job.open(w.store, NOTES).vault().err();
+    same("a job", &none, &Some(Error::Forbidden("vault")))?;
+    Ok("one space opens it".into())
 }
 
 async fn an_edit_and_its_audit_entry_are_one_commit(w: &World<'_>) -> Check {
