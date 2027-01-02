@@ -117,8 +117,14 @@ def _save(app, team, body, key, token):
         base = body.get("base_draft")
         if base is not None and (not isinstance(base, str) or len(base) > 4096):
             raise ValueError("Invalid base")
-        intent = digest([key, request_id, body["revision"], draft, base])
-        if current.get("intent") == intent:
+        fields = [key, request_id, body["revision"], draft]
+        intent = digest([*fields, base])
+        # Receipts predating conflict resolution did not include a base draft.
+        if current.get("intent") == intent or (
+            base is None
+            and current.get("request_id") == request_id
+            and current.get("intent") == digest(fields)
+        ):
             return {"revision": current["revision"], "draft": current["draft"]}
         if current.get("request_id") == request_id:
             raise FileExistsError("Request changed")
