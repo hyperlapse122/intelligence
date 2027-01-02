@@ -1,9 +1,9 @@
 //! Stored runs on both hosts. Each change is one statement that checks the version, the lease and
 //! the end of the run, so no lock or connection is held while a model answers.
 use crate::{
-    entities::run::{
-        deleted_runs::{self, Column as D},
-        runs::{self, Column as R},
+    entities::{
+        inbox,
+        run::{Column as R, Entity},
     },
     inbox::Inbox,
     seal::Seal,
@@ -12,10 +12,7 @@ use intelligence_core::{Command, Run, Status};
 use sea_orm::{
     DbBackend,
     prelude::*,
-    sea_query::{
-        Alias, Cond, InsertStatement, OnConflict, Query, SelectStatement, SimpleExpr,
-        UpdateStatement,
-    },
+    sea_query::{Alias, Cond, OnConflict, Query, SimpleExpr, UpdateStatement},
 };
 
 /// Longer than every call of one step together. A step that takes longer shows as unknown and
@@ -23,8 +20,8 @@ use sea_orm::{
 const LEASE_SECONDS: u32 = 300;
 /// A run that nobody changes for this long is abandoned.
 const KEEP_SECONDS: u32 = 24 * 60 * 60;
-/// How long the id of a deleted run stays used.
-const KEEP_DELETED_SECONDS: u32 = 30 * KEEP_SECONDS;
+/// How long the id of a run that is over stays used.
+const KEEP_USED_SECONDS: u32 = 30 * KEEP_SECONDS;
 
 pub struct Runs<'a, C> {
     db: &'a C,
@@ -34,7 +31,6 @@ pub struct Runs<'a, C> {
 pub struct Saved {
     pub version: i64,
     pub run: Run,
-    pub session: Option<String>,
 }
 
 /// The right to save the result of one started step. It holds the version that the start gave the
@@ -47,6 +43,18 @@ pub enum Created {
     Exists,
     /// A run with this id was deleted or expired.
     Deleted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Removed {
+    Run,
+    /// The turn of this conversation still holds content of the run.
+    Turn {
+        session: String,
+    },
+    /// The run has another version, and nothing was changed.
+    Changed,
+    Missing,
 }
 
 #[derive(Debug)]
@@ -84,24 +92,8 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
         session: Option<&str>,
     ) -> Result<Created, DbErr> {
         let state = self.close(id, 0, seal, run)?;
-        let deleted = Query::select()
-            .expr(Expr::val(1))
-            .from(deleted_runs::Entity)
-            .and_where(D::Tenant.eq(self.tenant))
-            .and_where(D::Id.eq(id))
-            .to_owned();
-        // The literals keep PostgreSQL from reading the numbers of a SELECT list as text.
-        let row = Query::select()
-            .expr(Expr::val(self.tenant))
-            .expr(Expr::val(id))
-            .expr(Expr::cust("0"))
-            .expr(Expr::val(state))
-            .expr(self.after(KEEP_SECONDS))
-            .expr(Expr::val(session))
-            .cond_where(Expr::exists(deleted).not())
-            .to_owned();
         let insert = Query::insert()
-            .into_table(runs::Entity)
+            .into_table(Entity)
             .columns([
                 R::Tenant,
                 R::Id,
@@ -110,8 +102,14 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
                 R::Expires,
                 R::Session,
             ])
-            .select_from(row)
-            .map_err(|error| DbErr::Custom(error.to_string()))?
+            .values_panic([
+                self.tenant.into(),
+                id.into(),
+                0_i64.into(),
+                state.into(),
+                self.after(KEEP_SECONDS),
+                session.into(),
+            ])
             .on_conflict(
                 OnConflict::columns([R::Tenant, R::Id])
                     .do_nothing()
@@ -122,23 +120,26 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
         if self.version_of(&insert).await?.is_some() {
             return Ok(Created::New);
         }
-        let mut live = self.live(id);
-        live.column(R::Version);
-        let backend = self.db.get_database_backend();
-        let live = self.db.query_one(backend.build(&live)).await?;
-        Ok(live.map_or(Created::Deleted, |_| Created::Exists))
+        Ok(match self.is_open(id).await? {
+            true => Created::Exists,
+            false => Created::Deleted,
+        })
     }
 
     /// Reads a run. A started step whose host is gone counts as lost here.
     pub async fn load(&self, id: &str, seal: Option<&Seal>) -> Result<Option<Saved>, Unreadable> {
         let now = self.now();
-        let mut query = self.live(id);
-        query.columns([R::Version, R::State, R::Session]).expr_as(
-            Expr::cust(format!(
-                "CAST(CASE WHEN lease_until > {now} THEN 1 ELSE 0 END AS bigint)"
-            )),
-            Alias::new("leased"),
-        );
+        let query = Query::select()
+            .columns([R::Version, R::State])
+            .expr_as(
+                Expr::cust(format!(
+                    "CAST(CASE WHEN lease_until > {now} THEN 1 ELSE 0 END AS bigint)"
+                )),
+                Alias::new("leased"),
+            )
+            .from(Entity)
+            .cond_where(self.open(id))
+            .to_owned();
         let backend = self.db.get_database_backend();
         let Some(row) = self.db.query_one(backend.build(&query)).await? else {
             return Ok(None);
@@ -158,11 +159,7 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
         if matches!(run.status, Status::Running) && row.try_get::<i64>("", "leased")? == 0 {
             run.apply(Command::Lose).map_err(DbErr::Type)?;
         }
-        Ok(Some(Saved {
-            version,
-            run,
-            session: row.try_get("", "session")?,
-        }))
+        Ok(Some(Saved { version, run }))
     }
 
     /// Saves a change of a run that still has `version` and that no host works on.
@@ -209,36 +206,66 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
         self.version_of(&change).await
     }
 
-    /// Removes a run and its messages in one statement, also while a step is in flight.
-    pub async fn delete(&self, id: &str, version: i64) -> Result<bool, DbErr> {
-        let this = Cond::all()
-            .add(R::Tenant.eq(self.tenant))
-            .add(R::Id.eq(id))
-            .add(R::Version.eq(version));
-        // First, so that no moment exists in which the id could start again. If the process stops
-        // here, the run is still whole.
-        bury(self.db, this.clone()).await?;
-        let delete = Query::delete()
-            .from_table(runs::Entity)
-            .cond_where(this)
-            .returning_col(R::Version)
-            .to_owned();
-        Ok(self.version_of(&delete).await?.is_some())
+    /// Ends a run with one statement, also while a step is in flight, and then removes its messages.
+    /// A repeated call finishes one that stopped in between.
+    pub async fn delete(&self, id: &str, version: i64) -> Result<Removed, DbErr> {
+        let expired = Expr::col(R::Expires).lte(Expr::cust(self.now()));
+        let allowed = Cond::any().add(R::Version.eq(version)).add(expired);
+        let mut end = end(self.db, self.unerased(id).add(allowed));
+        let ended = self.version_of(end.returning_col(R::Version)).await?;
+        if ended.is_none() && self.is_open(id).await? {
+            return Ok(Removed::Changed);
+        }
+        inbox::Entity::delete_many()
+            .filter(inbox::Column::Tenant.eq(self.tenant))
+            .filter(inbox::Column::RunId.eq(id))
+            .exec(self.db)
+            .await?;
+        let row = Entity::find_by_id((self.tenant.to_owned(), id.to_owned()))
+            .one(self.db)
+            .await?;
+        Ok(match (row.and_then(|row| row.session), ended) {
+            (Some(session), _) => Removed::Turn { session },
+            (None, Some(_)) => Removed::Run,
+            (None, None) => Removed::Missing,
+        })
     }
 
+    /// Keeps a run for its full time. `false` means that it is over.
+    pub(crate) async fn renew(&self, id: &str) -> Result<bool, DbErr> {
+        let renew = Query::update()
+            .table(Entity)
+            .value(R::Expires, self.after(KEEP_SECONDS))
+            .cond_where(self.open(id))
+            .returning_col(R::Version)
+            .to_owned();
+        Ok(self.version_of(&renew).await?.is_some())
+    }
+
+    /// The row of a run that is not over. Every change of a run requires it.
+    pub(crate) fn open(&self, id: &str) -> Cond {
+        self.unerased(id)
+            .add(Expr::col(R::Expires).gt(Expr::cust(self.now())))
+    }
+    fn unerased(&self, id: &str) -> Cond {
+        Cond::all()
+            .add(R::Tenant.eq(self.tenant))
+            .add(R::Id.eq(id))
+            .add(R::State.is_not_null())
+    }
+    pub(crate) async fn is_open(&self, id: &str) -> Result<bool, DbErr> {
+        let open = Query::select()
+            .column(R::Version)
+            .from(Entity)
+            .cond_where(self.open(id))
+            .to_owned();
+        Ok(self.version_of(&open).await?.is_some())
+    }
     fn now(&self) -> &'static str {
         now(self.db)
     }
     fn after(&self, seconds: u32) -> SimpleExpr {
         after(self.db, seconds)
-    }
-    fn live(&self, id: &str) -> SelectStatement {
-        Query::select()
-            .from(runs::Entity)
-            .and_where(R::Tenant.eq(self.tenant))
-            .and_where(R::Id.eq(id))
-            .and_where(Expr::col(R::Expires).gt(Expr::cust(self.now())))
-            .to_owned()
     }
     fn free(&self) -> Cond {
         Cond::any()
@@ -256,14 +283,11 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
             .checked_add(1)
             .ok_or_else(|| DbErr::Custom("Run version overflow".into()))?;
         Ok(Query::update()
-            .table(runs::Entity)
+            .table(Entity)
             .value(R::Version, next)
             .value(R::State, self.close(id, next, seal, run)?)
             .value(R::Expires, self.after(KEEP_SECONDS))
-            .and_where(R::Tenant.eq(self.tenant))
-            .and_where(R::Id.eq(id))
-            .and_where(R::Version.eq(version))
-            .and_where(Expr::col(R::Expires).gt(Expr::cust(self.now())))
+            .cond_where(self.open(id).add(R::Version.eq(version)))
             .returning_col(R::Version)
             .to_owned())
     }
@@ -294,42 +318,39 @@ impl<'a, C: ConnectionTrait> Runs<'a, C> {
     }
 }
 
-/// Deletes the abandoned runs of all spaces.
+/// Ends the abandoned runs of all spaces and forgets the ids that were used long ago.
 pub async fn expire(db: &impl ConnectionTrait) -> Result<(), DbErr> {
-    let over = || Expr::cust(now(db));
-    bury(db, Cond::all().add(Expr::col(R::Expires).lte(over()))).await?;
-    runs::Entity::delete_many()
-        .filter(Expr::col(R::Expires).lte(over()))
+    let over = || Expr::col(R::Expires).lte(Expr::cust(now(db)));
+    let build = db.get_database_backend();
+    let abandoned = Cond::all().add(R::State.is_not_null()).add(over());
+    db.execute(build.build(&end(db, abandoned))).await?;
+    let ended = Query::select()
+        .expr(Expr::val(1))
+        .from(Entity)
+        .and_where(Expr::col((Entity, R::Tenant)).equals((inbox::Entity, inbox::Column::Tenant)))
+        .and_where(Expr::col((Entity, R::Id)).equals((inbox::Entity, inbox::Column::RunId)))
+        .and_where(R::State.is_null())
+        .to_owned();
+    inbox::Entity::delete_many()
+        .filter(Expr::exists(ended))
         .exec(db)
         .await?;
-    deleted_runs::Entity::delete_many()
-        .filter(Expr::col(D::Expires).lte(over()))
+    Entity::delete_many()
+        .filter(R::State.is_null())
+        .filter(over())
         .exec(db)
         .await?;
     Ok(())
 }
 
-/// Marks the ids of the given runs as used.
-async fn bury(db: &impl ConnectionTrait, these: Cond) -> Result<(), DbErr> {
-    let ids = Query::select()
-        .columns([R::Tenant, R::Id])
-        .expr(after(db, KEEP_DELETED_SECONDS))
-        .from(runs::Entity)
+/// Erases the content of runs. The rows stay, so that their ids cannot start again.
+fn end(db: &impl ConnectionTrait, these: Cond) -> UpdateStatement {
+    Query::update()
+        .table(Entity)
+        .value(R::State, Option::<String>::None)
+        .value(R::Expires, after(db, KEEP_USED_SECONDS))
         .cond_where(these)
-        .to_owned();
-    let insert: InsertStatement = Query::insert()
-        .into_table(deleted_runs::Entity)
-        .columns([D::Tenant, D::Id, D::Expires])
-        .select_from(ids)
-        .map_err(|error| DbErr::Custom(error.to_string()))?
-        .on_conflict(
-            OnConflict::columns([D::Tenant, D::Id])
-                .update_column(D::Expires)
-                .to_owned(),
-        )
-        .to_owned();
-    db.execute(db.get_database_backend().build(&insert)).await?;
-    Ok(())
+        .to_owned()
 }
 
 /// The database clock, because the clocks of several hosts differ.

@@ -78,7 +78,7 @@ pub(super) async fn create(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 pub(super) async fn validate(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     use crate::entities::{
         access::{app_keys, app_requests, apps},
-        run::{deleted_runs, runs},
+        run,
     };
     use sea_orm::{EntityTrait, QuerySelect};
     let db = manager.get_connection();
@@ -89,8 +89,7 @@ pub(super) async fn validate(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .limit(0)
         .all(db)
         .await?;
-    runs::Entity::find().limit(0).all(db).await?;
-    deleted_runs::Entity::find().limit(0).all(db).await?;
+    run::Entity::find().limit(0).all(db).await?;
     intelligence_memory::Entity::find().limit(0).all(db).await?;
     intelligence_artifacts::Entity::find()
         .limit(0)

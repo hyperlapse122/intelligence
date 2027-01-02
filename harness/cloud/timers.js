@@ -46,7 +46,7 @@ export class ConversationTimer extends Agent {
     await this.arm();
   }
 
-  // The run is being deleted, and its content here goes with it.
+  // The run is deleted, and its content here goes with it.
   async forget(run) {
     this.init();
     this.sql`UPDATE turns SET state='deleted',input='',goal=NULL,answer=NULL,"grant"=NULL WHERE run=${run}`;

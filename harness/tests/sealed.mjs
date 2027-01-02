@@ -49,6 +49,11 @@ export function sealedRunTests(host) {
     return read.value;
   }
   const only = id => `tenant='writer_desk' AND id='${id}'`;
+  const inbox = id => `run_inbox WHERE tenant='writer_desk' AND run_id='${id}'`;
+  async function queue(who, id, message, more) {
+    const body = JSON.stringify({ message_id: message, content: 'message ' + message });
+    assert.equal((await act(who, id, 'enqueue', undefined, { body, ...more })).status, 202);
+  }
   // As if the time that a step may take had passed.
   const lapse = id => host.sql(`UPDATE runs SET lease_until=1 WHERE ${only(id)}`);
 
@@ -205,9 +210,16 @@ export function sealedRunTests(host) {
   check('stored content does not open in another app, space, run or version', async () => {
     const key = await runKey(writer, 'origin');
     await start(writer, 'origin');
+    await queue(writer, 'origin', 'm1', { key });
     const places = [[reader, 'origin'], [{ ...writer, space: 'other' }, 'origin'], [writer, 'elsewhere']];
     for (const [who, id] of places) {
-      await create(who, id, 'other goal', { key });
+      const goal = HELD + who.app + who.space + id;
+      await create(who, id, goal, { key });
+      await queue(who, id, 'm1', { key });
+      await host.sql(`UPDATE run_inbox SET content=(SELECT content FROM ${inbox('origin')})
+        WHERE tenant='${who.app}_${who.space}' AND run_id='${id}'`);
+      assert.ok((await act(who, id, 'step', 0, { key })).status >= 500);
+      assert.equal(model.count(goal), 0);
       assert.equal((await send(who, id, { key })).status, 200);
       await host.sql(`UPDATE runs SET state=(SELECT state FROM runs WHERE ${only('origin')})
         WHERE tenant='${who.app}_${who.space}' AND id='${id}'`);
@@ -215,6 +227,21 @@ export function sealedRunTests(host) {
     }
     await host.sql(`UPDATE runs SET version=1 WHERE ${only('origin')}`);
     assert.equal((await send(writer, 'origin')).status, 403);
+  });
+
+  check('a stored message opens only at its position and under its message ID', async () => {
+    for (const [id, change] of [
+      ['moved', `DELETE FROM ${inbox('moved')} AND position=0;
+        UPDATE run_inbox SET position=0 WHERE tenant='writer_desk' AND run_id='moved'`],
+      ['renamed', `UPDATE run_inbox SET message_id='m3' WHERE tenant='writer_desk' AND run_id='renamed' AND position=0`],
+    ]) {
+      await start(writer, id);
+      for (const message of ['m1', 'm2']) await queue(writer, id, message);
+      await host.sql(change);
+      assert.ok((await act(writer, id, 'step', 0)).status >= 500);
+      assert.equal(model.count(HELD + id), 0);
+      assert.equal((await view(writer, id)).run.status, 'Ready');
+    }
   });
 
   check('storage and logs never show content and a delete during a step leaves none', async () => {
@@ -233,18 +260,31 @@ export function sealedRunTests(host) {
     await clean();
     assert.equal((await remove(writer, 'secret', 1)).status, 204);
     const left = async table => Number(await host.value(`SELECT count(*) FROM ${table}`));
-    assert.equal(await left(`runs WHERE ${only('secret')}`), 0);
+    assert.equal(await left(`runs WHERE ${only('secret')} AND state IS NOT NULL`), 0);
     assert.equal(await left("run_inbox WHERE tenant='writer_desk' AND run_id='secret'"), 0);
     model.answer(goal, secrets[2]);
     assert.equal((await step).status, 409);
     assert.equal((await send(writer, 'secret')).status, 404);
-    assert.equal(await left(`runs WHERE ${only('secret')}`), 0);
+    assert.equal(await left(`runs WHERE ${only('secret')} AND state IS NOT NULL`), 0);
     await clean();
     // The same checks do find the content of a background run, which the host must be able to read.
     const open = JSON.stringify({ goal: 'public-goal-7f3a', background: true });
     assert.equal((await send(writer, 'open', { method: 'POST', body: open, key: null })).status, 201);
     assert.match(await host.dump(), /public-goal-7f3a/);
     assert.match(host.logs(), /effect\.completed/);
+  });
+
+  check('an accepted message keeps its run for another day', async () => {
+    await start(writer, 'followed');
+    const expires = async () => Number(await host.value(`SELECT expires FROM runs WHERE ${only('followed')}`));
+    const soon = Math.floor(Date.now() / 1000) + 600;
+    // The app repeats a message when the reply got lost.
+    for (const message of ['m1', 'm1', 'm2']) {
+      await host.sql(`UPDATE runs SET expires=${soon} WHERE ${only('followed')}`);
+      await queue(writer, 'followed', message);
+      assert.ok(await expires() > soon + 82800);
+    }
+    assert.equal((await view(writer, 'followed')).version, 0);
   });
 
   check('an abandoned run is gone at its end and then removed with its messages', async () => {
@@ -261,7 +301,7 @@ export function sealedRunTests(host) {
     assert.equal((await act(writer, 'abandoned', 'step', 0)).status, 404);
     assert.equal((await create(writer, 'abandoned')).status, 410);
     await host.expire();
-    const rows = id => host.value(`SELECT (SELECT count(*) FROM runs WHERE ${only(id)}) +
+    const rows = id => host.value(`SELECT (SELECT count(state) FROM runs WHERE ${only(id)}) +
       (SELECT count(*) FROM run_inbox WHERE tenant='writer_desk' AND run_id='${id}')`);
     await until(async () => Number(await rows('abandoned')) === 0, 'the removal');
     assert.equal(Number(await rows('active')), 2);

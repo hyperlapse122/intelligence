@@ -197,6 +197,33 @@ export function runtimeTests(host) {
     host.model.answer("held third","third answer");
     await until(path+"third",v=>v.answer==="third answer");
     assert.equal((await request(path+"second")).state,"expired");
+    await request("/runs/"+expired.run,{method:"DELETE",version:0,status:204});
+    assert.equal((await request(path+"second")).state,"deleted");
+  });
+
+  const answered=async(session)=>{
+    const turn="/conversations/"+session+"/timers/only";
+    const {run}=await request(turn,{method:"PUT",body:{input:"held "+session,due:1}});
+    host.model.answer("held "+session,"the answer");
+    await until(turn,v=>v.answer==="the answer");
+    return {turn,run:"/runs/"+run,version:(await request("/runs/"+run)).version};
+  };
+
+  test("a change of a timer run cannot overtake its deletion", async () => {
+    const {turn,run,version}=await answered("overtaken");
+    await request(run,{method:"DELETE",version,status:204});
+    await request(run,{status:404});
+    assert.equal((await request(turn)).state,"deleted");
+  });
+
+  test("a repeated delete finishes one that stopped before the turn was cleared", async () => {
+    const {turn,run,version}=await answered("interrupted");
+    await assert.rejects(request(run,{method:"DELETE",version}),/Simulated stop/);
+    await request(run,{status:404});
+    assert.equal((await request(turn)).state,"completed");
+    await request(run,{method:"DELETE",version,status:204});
+    const {state,answer}=await request(turn);
+    assert.deepEqual([state,answer],["deleted",null]);
   });
 
   test("deleting the run of a stopped timer clears its turn", async () => {

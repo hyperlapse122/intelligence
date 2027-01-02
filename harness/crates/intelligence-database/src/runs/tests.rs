@@ -1,7 +1,7 @@
 //! What the stored rows of a run give away and who can change them. Both hosts run `sealed.mjs`
 //! for the same rules over HTTP.
 use super::*;
-use sea_orm::{Database, DatabaseConnection, Statement};
+use sea_orm::{Database, DatabaseConnection, ExecResult, QueryResult, Statement};
 use serde_json::json;
 
 async fn database() -> DatabaseConnection {
@@ -180,8 +180,13 @@ async fn a_deleted_run_leaves_only_its_id_and_cannot_come_back() {
     assert!(!content.contains("secret"));
 
     let claim = runs.claim("one", 0, key, &ready).await.unwrap().unwrap();
-    assert!(!runs.delete("one", 0).await.unwrap());
-    assert!(runs.delete("one", 1).await.unwrap());
+    assert_eq!(runs.delete("one", 0).await.unwrap(), Removed::Changed);
+    assert!(text(&db, "SELECT content FROM run_inbox").await.is_some());
+    assert_eq!(runs.delete("one", 1).await.unwrap(), Removed::Run);
+    let left = "SELECT state FROM runs WHERE version=1 AND session IS NULL";
+    assert!(text(&db, left).await.is_none());
+    assert_eq!(runs.delete("one", 1).await.unwrap(), Removed::Missing);
+    assert_eq!(runs.delete("two", 1).await.unwrap(), Removed::Missing);
     ready.apply(answer("late")).unwrap();
     assert_eq!(
         runs.complete("one", &claim, key, &ready).await.unwrap(),
@@ -189,12 +194,8 @@ async fn a_deleted_run_leaves_only_its_id_and_cannot_come_back() {
     );
     assert!(runs.load("one", key).await.unwrap().is_none());
     assert!(text(&db, "SELECT content FROM run_inbox").await.is_none());
-    assert!(
-        runs.inbox()
-            .enqueue("one", "m2", "late", key)
-            .await
-            .is_err()
-    );
+    let late = runs.inbox().enqueue("one", "m2", "late", key).await;
+    assert_eq!(late.unwrap(), None);
     assert_eq!(
         runs.create("one", key, &ready, None).await.unwrap(),
         Created::Deleted
@@ -231,7 +232,7 @@ async fn abandoned_runs_expire_and_used_ones_stay() {
     assert_eq!(runs.edit("left", 0, key, &ready).await.unwrap(), None);
     expire(&db).await.unwrap();
     for table in [
-        "SELECT group_concat(id) FROM runs",
+        "SELECT group_concat(id) FROM runs WHERE state IS NOT NULL",
         "SELECT group_concat(run_id) FROM run_inbox",
     ] {
         assert_eq!(text(&db, table).await.as_deref(), Some("used"));
@@ -240,4 +241,154 @@ async fn abandoned_runs_expire_and_used_ones_stay() {
         runs.create("left", key, &ready, None).await.unwrap(),
         Created::Deleted
     );
+}
+
+/// Ends one more run after each statement, as if its time had come between two of them.
+struct Ending<'a> {
+    db: &'a DatabaseConnection,
+    ended: std::sync::atomic::AtomicUsize,
+}
+impl Ending<'_> {
+    async fn end_next(&self) {
+        let next = self
+            .ended
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sql = format!("UPDATE runs SET expires=1 WHERE id='run{next}'");
+        self.db.execute_unprepared(&sql).await.unwrap();
+    }
+}
+#[async_trait::async_trait]
+impl ConnectionTrait for Ending<'_> {
+    fn get_database_backend(&self) -> DbBackend {
+        self.db.get_database_backend()
+    }
+    async fn execute(&self, statement: Statement) -> Result<ExecResult, DbErr> {
+        let result = self.db.execute(statement).await;
+        self.end_next().await;
+        result
+    }
+    async fn execute_unprepared(&self, sql: &str) -> Result<ExecResult, DbErr> {
+        self.db.execute_unprepared(sql).await
+    }
+    async fn query_one(&self, statement: Statement) -> Result<Option<QueryResult>, DbErr> {
+        self.db.query_one(statement).await
+    }
+    async fn query_all(&self, statement: Statement) -> Result<Vec<QueryResult>, DbErr> {
+        self.db.query_all(statement).await
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_ends_during_a_removal_keeps_its_id_used() {
+    let db = database().await;
+    let runs = Runs::new(&db, "notes_alice");
+    let key = seal("A");
+    let ids: Vec<String> = (0..6).map(|index| format!("run{index}")).collect();
+    for id in &ids {
+        let created = runs.create(id, Some(&key), &run("goal"), None).await;
+        assert_eq!(created.unwrap(), Created::New);
+    }
+    let ending = Ending {
+        db: &db,
+        ended: 0.into(),
+    };
+    for _ in 0..3 {
+        expire(&ending).await.unwrap();
+    }
+    db.execute_unprepared("UPDATE runs SET expires=1 WHERE expires<unixepoch()+100000")
+        .await
+        .unwrap();
+    for id in &ids {
+        let again = runs.create(id, Some(&key), &run("goal"), None).await;
+        assert_eq!(again.unwrap(), Created::Deleted, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn an_accepted_message_keeps_its_run_and_a_late_one_is_refused() {
+    let db = database().await;
+    let runs = Runs::new(&db, "notes_alice");
+    let key = Some(seal("A"));
+    let key = key.as_ref();
+    runs.create("one", key, &run("goal"), None).await.unwrap();
+    let end = async |sql: &str| {
+        let sql = format!("UPDATE runs SET expires={sql}");
+        db.execute_unprepared(&sql).await.unwrap();
+    };
+    let hours = "SELECT CAST((expires-unixepoch()+30)/3600 AS text) FROM runs";
+    // A repeated message is accepted again.
+    for _ in 0..2 {
+        end("unixepoch()+60").await;
+        let accepted = runs.inbox().enqueue("one", "m1", "message", key).await;
+        assert_eq!(accepted.unwrap(), Some(0));
+        assert_eq!(text(&db, hours).await.as_deref(), Some("24"));
+    }
+    end("unixepoch()+60").await;
+    let refused = runs.inbox().enqueue("one", "m1", "changed", key).await;
+    assert_eq!(refused.unwrap(), None);
+    assert_eq!(text(&db, hours).await.as_deref(), Some("0"));
+
+    end("1").await;
+    for message in ["m1", "m2"] {
+        let late = runs.inbox().enqueue("one", message, "message", key).await;
+        assert_eq!(late.unwrap(), None);
+    }
+    let messages = "SELECT CAST(count(*) AS text) FROM run_inbox";
+    assert_eq!(text(&db, messages).await.as_deref(), Some("1"));
+}
+
+#[tokio::test]
+async fn a_used_id_is_free_again_after_its_time() {
+    let db = database().await;
+    let runs = Runs::new(&db, "notes_alice");
+    let ready = run("goal");
+    runs.create("one", None, &ready, None).await.unwrap();
+    runs.delete("one", 0).await.unwrap();
+    let days = "SELECT CAST((expires-unixepoch()+30)/86400 AS text) FROM runs";
+    assert_eq!(text(&db, days).await.as_deref(), Some("30"));
+    expire(&db).await.unwrap();
+    let again = runs.create("one", None, &ready, None).await;
+    assert_eq!(again.unwrap(), Created::Deleted);
+    db.execute_unprepared("UPDATE runs SET expires=1")
+        .await
+        .unwrap();
+    expire(&db).await.unwrap();
+    let again = runs.create("one", None, &ready, None).await;
+    assert_eq!(again.unwrap(), Created::New);
+}
+
+#[tokio::test]
+async fn a_delete_that_stopped_early_is_finished_by_another_one() {
+    let db = database().await;
+    let runs = Runs::new(&db, "notes_alice");
+    let ready = run("goal");
+    let messages = "SELECT CAST(count(*) AS text) FROM run_inbox";
+    for id in ["one", "two"] {
+        runs.create(id, None, &ready, Some("chat")).await.unwrap();
+        let queued = runs.inbox().enqueue(id, "m1", "message", None).await;
+        assert_eq!(queued.unwrap(), Some(0));
+    }
+    db.execute_unprepared("UPDATE runs SET state=NULL")
+        .await
+        .unwrap();
+    let turn = Removed::Turn {
+        session: "chat".into(),
+    };
+    assert_eq!(runs.delete("one", 0).await.unwrap(), turn);
+    assert_eq!(text(&db, messages).await.as_deref(), Some("1"));
+    // Nobody repeats the other one.
+    expire(&db).await.unwrap();
+    assert_eq!(text(&db, messages).await.as_deref(), Some("0"));
+}
+
+#[tokio::test]
+async fn a_delete_erases_an_expired_run_at_once() {
+    let db = database().await;
+    let runs = Runs::new(&db, "notes_alice");
+    runs.create("one", None, &run("goal"), None).await.unwrap();
+    db.execute_unprepared("UPDATE runs SET expires=1, version=3")
+        .await
+        .unwrap();
+    assert_eq!(runs.delete("one", 0).await.unwrap(), Removed::Run);
+    assert!(text(&db, "SELECT state FROM runs").await.is_none());
 }

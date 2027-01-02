@@ -37,7 +37,8 @@ The [Worker adapter](src/d1/proxy.rs) implements SeaORM's ProxyDatabaseTrait.
 Build the Worker with the d1 feature alone to keep SQLx and the migration
 runner out of Wasm. The [store](src/d1/mod.rs) binds one space.
 It requires no interactive transaction. Both hosts share one [run store](src/runs.rs). Each change
-of a run is one conditional statement that checks the version, the lease and the expiry.
+of a run is one conditional statement that checks the version, the lease and the expiry. The
+row of a deleted or expired run stays for 30 days without content, so that its ID cannot start again.
 
 Run `pnpm run db:generate` in harness/cloud. The host tool renders the D1
 tables of each version into an ignored, numbered Cloudflare migration file.

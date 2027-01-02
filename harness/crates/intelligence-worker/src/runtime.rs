@@ -15,7 +15,7 @@ use intelligence_database::{
     access::{Access, Denied, Registry},
     d1::{Store, connect},
     orm::DatabaseConnection,
-    runs::{Claim, Created, Saved, Unreadable, expire},
+    runs::{Claim, Created, Removed, Saved, Unreadable, expire},
     seal::Seal,
 };
 use worker::{Context, Env, Method, Request, Response, Result, event, wasm_bindgen::JsValue};
@@ -123,11 +123,15 @@ async fn route(mut request: Request, env: &Env, trace: &TraceId) -> Result<Respo
     if (request.method(), action) == (Method::Post, None) {
         return create_run(&body, env, &runs, caller).await;
     }
+    let loaded = runs.load().await;
+    // A run that is over may still wait for the end of its deletion.
+    if request.method() == Method::Delete && action.is_none() && loaded.is_ok() {
+        return delete_run(&runs, &access, version).await;
+    }
     let Saved {
         version: saved,
         mut run,
-        session,
-    } = match runs.load().await {
+    } = match loaded {
         Ok(Some(saved)) => saved,
         Ok(None) => return error_response(404, "Run not found"),
         Err(Unreadable::Key) => return error_response(403, "Wrong run key"),
@@ -153,7 +157,10 @@ async fn route(mut request: Request, env: &Env, trace: &TraceId) -> Result<Respo
                 .await
                 .map_err(storage_error)?
             else {
-                return error_response(409, "Invalid, conflicting or full inbox");
+                return error_response(
+                    409,
+                    "Run is over, or the message is invalid, conflicting or too much",
+                );
             };
             return Ok(Response::from_json(&json!({"position":position}))?.with_status(202));
         }
@@ -166,30 +173,13 @@ async fn route(mut request: Request, env: &Env, trace: &TraceId) -> Result<Respo
             }
             return grant_response(&access);
         }
-        (Method::Delete, None) | (Method::Post, Some(_)) => {}
+        (Method::Post, Some(_)) => {}
         _ => return error_response(404, "Route not found"),
     }
 
     let Some(version) = version.map(i64::from) else {
         return error_response(428, "If-Match is required");
     };
-    if request.method() == Method::Delete {
-        if version != saved {
-            return error_response(412, "Run version changed");
-        }
-        // The timer also keeps the input and the answer. `entry.js` clears it and comes back.
-        if let (Some(session), true) = (session, property(env, "GRANT")?.is_undefined()) {
-            let grant = serde_json::to_string(access.grant())?;
-            return Response::from_json(
-                &json!({ "space": access.space(), "grant": grant, "session": session }),
-            );
-        }
-        return match store.runs().delete(id, version).await {
-            Ok(true) => Ok(Response::empty()?.with_status(204)),
-            Ok(false) => error_response(412, "Run version changed"),
-            Err(error) => Err(storage_error(error)),
-        };
-    }
     if matches!(run.status, Status::Running) {
         return conflict();
     }
@@ -383,6 +373,22 @@ async fn create_run(
         Created::New => run_response(&run, 0, 201),
         Created::Exists => error_response(409, "Run already exists"),
         Created::Deleted => error_response(410, "Run was deleted"),
+    }
+}
+
+async fn delete_run(runs: &Runs<'_>, access: &Access, version: Option<u32>) -> Result<Response> {
+    let Some(version) = version else {
+        return error_response(428, "If-Match is required");
+    };
+    let removed = runs.db.runs().delete(runs.id, version.into()).await;
+    match removed.map_err(storage_error)? {
+        Removed::Run => Ok(Response::empty()?.with_status(204)),
+        // `entry.js` clears the turn before it answers.
+        Removed::Turn { session } => {
+            Response::from_json(&json!({ "space": access.space(), "session": session }))
+        }
+        Removed::Changed => error_response(412, "Run version changed"),
+        Removed::Missing => error_response(404, "Run not found"),
     }
 }
 

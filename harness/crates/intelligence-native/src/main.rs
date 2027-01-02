@@ -27,7 +27,7 @@ use intelligence_core::{routing::Catalog, space::revision};
 use intelligence_database::{
     access::{Access, Denied, Registry},
     orm::{DatabaseConnection, DbErr, TransactionTrait},
-    runs::{Created, Runs, Saved, Unreadable, expire},
+    runs::{Created, Removed, Runs, Saved, Unreadable, expire},
     seal::Seal,
     service_store::Store,
 };
@@ -377,7 +377,7 @@ async fn load(app: &App, caller: &Caller, id: &str) -> Result<Saved, ApiError> {
         .runs(&app.db)
         .load(id, caller.seal())
         .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))
+        .ok_or_else(not_found)
 }
 
 async fn read(
@@ -396,11 +396,15 @@ async fn remove(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let expected = expected_version(&headers)?;
-    load(&app, &caller, &id).await?;
-    if !caller.runs(&app.db).delete(&id, expected).await? {
-        return Err(version_changed());
+    validate_run_id(&id)?;
+    let runs = caller.runs(&app.db);
+    // Only for the key. A run that is over may still wait for the end of its deletion.
+    runs.load(&id, caller.seal()).await?;
+    match runs.delete(&id, expected).await? {
+        Removed::Run | Removed::Turn { .. } => Ok(StatusCode::NO_CONTENT),
+        Removed::Changed => Err(version_changed()),
+        Removed::Missing => Err(not_found()),
     }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 struct Advance {
@@ -468,6 +472,9 @@ async fn advance(
         .into_response())
 }
 
+fn not_found() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Run not found".into())
+}
 fn version_changed() -> ApiError {
     ApiError(
         StatusCode::PRECONDITION_FAILED,
@@ -507,7 +514,9 @@ impl App {
                 .inbox()
                 .enqueue(&id, &msg.message_id, &msg.content, caller.seal())
                 .await?
-                .ok_or_else(|| conflict("Invalid, conflicting or full inbox"))?;
+                .ok_or_else(|| {
+                    conflict("Run is over, or the message is invalid, conflicting or too much")
+                })?;
             return Ok((StatusCode::ACCEPTED, Json(json!({"position":position}))).into_response());
         }
         let expected = expected_version(&headers)?;

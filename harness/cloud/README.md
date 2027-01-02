@@ -102,9 +102,10 @@ withdraws a scheduled or stopped input. Changed terms under an existing ID retur
 The default route handles these turns. Use the existing run controls to
 resolve approval waits, unknown results and external receipts. The runs of timers
 are background runs, and the turns keep their input and answer as context for
-later turns. Deleting the run of a turn clears that turn. Later turns that already
-quoted it keep the quote until their own runs are deleted. A turn whose run
-expires ends as `expired`, and the next turn can start.
+later turns. Deleting the run of a turn clears that turn, also after the run expired.
+Repeat a delete that ended with an error, because the turn may still be there. Later
+turns that already quoted it keep the quote until their own runs are deleted. A turn
+whose run expires ends as `expired`, and the next turn can start.
 
 A session Agent stores inputs, pinned goals and results in SQLite. It arms
 the earliest deadline, polls active runs at roughly ten-second intervals
@@ -143,7 +144,7 @@ database created before the SeaORM baseline.
 
 ## Scheduled work
 
-A schedule every five minutes removes expired runs.
+A schedule every five minutes erases expired runs.
 
 Set `INDEX_REPAIR_CRON` in the build environment to a Cloudflare cron expression
 such as `*/5 * * * *` to repair the index as well from the next deployment on.

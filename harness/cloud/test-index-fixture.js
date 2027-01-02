@@ -1,6 +1,20 @@
 // Miniflare-only entrypoint. Requests reach only the model in the process of the tests.
-import Harness from "./index.js";
-export { RunDriver, ConversationTimer } from "./index.js";
+import Harness, { ConversationTimer as Timer } from "./index.js";
+export { RunDriver } from "./index.js";
+
+/** The name of a session chooses what happens to a deletion before it reaches the turn. */
+export class ConversationTimer extends Timer {
+  async forget(run) {
+    if (this.name.endsWith("/overtaken")) {
+      await this.env.STATE.prepare("UPDATE runs SET version=version+1 WHERE id=?").bind(run).run();
+    }
+    if (this.name.endsWith("/interrupted") && !this.interrupted) {
+      this.interrupted = true;
+      throw new Error("Simulated stop");
+    }
+    return super.forget(run);
+  }
+}
 
 const network = globalThis.fetch;
 // `model` is the address of the model in the process of the tests.

@@ -98,16 +98,15 @@ export default class Intelligence extends WorkerEntrypoint {
     const timer = /^\/conversations\/([a-zA-Z0-9_-]{1,64})\/timers\/([a-zA-Z0-9_-]{1,64})$/.exec(pathname);
     if (timer) return timerRequest(request,env,ctx,timer);
     const match = /^\/runs\/([a-zA-Z0-9_-]{1,64})\/drive$/.exec(pathname);
-    const version = request.headers.get("If-Match");
     const work = rustFetch(request, env, ctx);
     // The answer of a model is saved even when the caller is gone.
     ctx.waitUntil(work);
     const response = await work;
     if (request.method === "DELETE" && response.status === 200) {
-      const {space,session,grant} = await response.json();
+      const {space,session} = await response.json();
       const timer = await getAgentByName(ctx.exports.ConversationTimer, space + "/" + session);
       await timer.forget(pathname.slice("/runs/".length));
-      return rustFetch(new Request(request.url,{method:"DELETE",headers:{"If-Match":version}}),{...env,GRANT:grant},ctx);
+      return new Response(null, { status: 204, headers: { "X-Trace-Id": response.headers.get("X-Trace-Id") } });
     }
     if (!match || request.method !== "POST" || !response.ok) return response;
     const {space,grant} = await response.json();

@@ -15,6 +15,7 @@ const identities = {};
 const calls = [];
 const held = heldModel();
 const arrived = deferred(), release = deferred();
+const indexing = deferred(), indexed = deferred();
 function tool(name, args, id = name) {
   return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
 }
@@ -36,6 +37,7 @@ function reply(goal, messages) {
       tool('memory_search', { query: 'flower' }),
     ] };
   }
+  if (first && goal === 'remember late') return { tool_calls: [tool('memory_put', { key: 'late', value: 'late orchid' })] };
   if (['remember', 'question'].includes(goal)) return { content: messages.at(-1).content };
   return { content: 'answer to ' + goal };
 }
@@ -46,6 +48,7 @@ const provider = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const data = JSON.parse(body);
   if (req.url.endsWith('/embeddings')) {
+    if (data.input.includes('late orchid')) { indexing.resolve(); await indexed.promise; }
     return res.end(JSON.stringify({ data: [{ embedding: [0.1, 0.8] }] }));
   }
   const { model, messages, max_tokens } = data;
@@ -139,10 +142,9 @@ sealedRunTests(host);
 
 async function request(id, {
   app = 'alpha', space, goal, route = 'default', action, version, receipt,
-  expected = goal ? 201 : 200,
+  method = action || goal ? 'POST' : 'GET', expected = goal ? 201 : 200,
 } = {}) {
   const path = '/runs/' + id + (action ? '/' + action : '');
-  const method = action || goal ? 'POST' : 'GET';
   const body = goal ? JSON.stringify({ goal, route }) : receipt;
   const headers = {
     Authorization: await authorization(identities[app], { method, path, version, body }),
@@ -156,7 +158,7 @@ async function request(id, {
   });
   const text = await response.text();
   assert.equal(response.status, expected, path + ' ' + text);
-  if (response.ok) return JSON.parse(text);
+  if (text && response.ok) return JSON.parse(text);
 }
 
 async function drive(id, view) {
@@ -451,4 +453,71 @@ test('inbox accepts retries during inference and survives a restart', async () =
     assert.equal(saved.run.messages.at(-1).content,text);
   }
   await request('queued',{action:'step',version:saved.version,expected:409});
+});
+
+// How many statements wait for a lock, those of `hold` included.
+const waiting = async () => Number(await psql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"));
+
+// Holds every insert into a table after PostgreSQL took the view of the data that it works with.
+async function hold(t, table) {
+  const sql = session(t);
+  await sql(`CREATE FUNCTION hold() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN PERFORM pg_advisory_xact_lock(7); RETURN NEW; END $$`);
+  await sql(`CREATE TRIGGER hold BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION hold()`);
+  await sql('SELECT pg_advisory_lock(7)');
+  return async () => {
+    await sql('SELECT pg_advisory_unlock(7)');
+    await sql('DROP FUNCTION hold CASCADE');
+  };
+}
+
+test('a create that overlaps a delete does not bring the run back', async t => {
+  await request('overlapped', { goal: 'first' });
+  const free = await hold(t, 'runs');
+  const repeated = request('overlapped', { goal: 'first', expected: 410 });
+  await eventually(waiting, 'the create');
+  await request('overlapped', { method: 'DELETE', version: 0, expected: 204 });
+  await free();
+  await repeated;
+  await request('overlapped', { expected: 404 });
+});
+
+test('a message that overlaps a delete leaves nothing behind', async t => {
+  await request('messaged', { goal: 'first' });
+  const free = await hold(t, 'run_inbox');
+  const receipt = JSON.stringify({ message_id: 'm1', content: 'late' });
+  // Its answer depends on which of both comes first.
+  const queued = request('messaged', { action: 'enqueue', receipt }).catch(() => null);
+  await eventually(waiting, 'the message');
+  let deleted = false;
+  const removal = request('messaged', { method: 'DELETE', version: 0, expected: 204 }).then(() => { deleted = true; });
+  await eventually(async () => deleted || await waiting() > 1, 'the delete');
+  await free();
+  await Promise.all([queued, removal]);
+  assert.equal(await psql("SELECT count(*) FROM run_inbox WHERE run_id = 'messaged'"), '0');
+});
+
+test('a tool writes nothing when its run was deleted in the meantime', async () => {
+  const waiting = await drive('unwanted', await request('unwanted', { goal: 'remember late' }));
+  const { version } = await request('unwanted', { action: 'approve', version: waiting.version });
+  const step = request('unwanted', { action: 'step', version, expected: 409 });
+  await indexing.promise;
+  await request('unwanted', { method: 'DELETE', version: version + 1, expected: 204 });
+  indexed.resolve();
+  await step;
+  assert.equal(await psql("SELECT count(*) FROM intelligence_memory WHERE key = 'late'"), '0');
+});
+
+test('a run that ends while another host removes expired runs keeps its ID used', async t => {
+  for (const id of ['over', 'ending']) await request(id, { goal: 'first' });
+  await psql("UPDATE runs SET expires = 1 WHERE id = 'over'");
+  const other = session(t);
+  await other('BEGIN');
+  await other("UPDATE runs SET state = NULL, expires = 9999999999 WHERE id = 'over'");
+  await restart();
+  await eventually(waiting, 'the removal');
+  await psql("UPDATE runs SET expires = 1 WHERE id = 'ending'");
+  await other('COMMIT');
+  await eventually(async () => await waiting() === 0, 'the end of the removal');
+  for (const id of ['over', 'ending']) await request(id, { goal: 'first', expected: 410 });
 });

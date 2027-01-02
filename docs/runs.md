@@ -44,6 +44,10 @@ controls include reject, cancel, retry and compact.
 
 For SQLite use `intelligence_local::Jobs` with a per-space workspace and
 budget. Use `Jobs::run` for one metered run and `Workspace::history` for the transcript. Submit a stable key, goals, summary objective and time limits.
+A job may last up to seven days, longer than the [24 hours](../harness/protocol/README.md#end-of-a-run)
+after which an unchanged run expires. The job saves the answer of each finished
+run and does not ask for it again. A run that expires or is deleted before its
+answer is saved gets the status `Expired`, and the job ends as `failed`.
 Use inspect, advance and control to manage the job. The local worker uses
 a cancellation token for shutdown. For PostgreSQL use
 [the distributed worker](../harness/deploy/README.md) and keep the same
@@ -155,7 +159,9 @@ const position = await client.enqueue(runId, "follow_01", "Include the tax break
 
 On the native host, POST JSON to the run's `/enqueue` action with
 `{"message_id":"follow_01","content":"Include the tax breakdown."}`.
-Enqueue does not require If-Match or modify the run version. The caller
+Enqueue does not require If-Match or modify the run version. An accepted
+message keeps the run for another 24 hours. A message for a run that is over
+gets 404 or 409 and is not stored. The caller
 continues the normal versioned step loop. When the stored inbox_cursor
 exceeds the accepted position, that message has entered the conversation.
 Check the run status separately for completion or retry.

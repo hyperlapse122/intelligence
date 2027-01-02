@@ -92,21 +92,18 @@ pub fn d1_migrations() -> Vec<(String, String)> {
             .map(|statement| format!("{statement};\n"))
             .collect::<String>()
     };
-    let tables = |tables: [TableCreateStatement; 3]| {
-        tables
-            .map(|table| table.to_string(SqliteQueryBuilder))
-            .to_vec()
+    let tables = |tables: &[TableCreateStatement]| {
+        let sql = tables.iter().map(|t| t.to_string(SqliteQueryBuilder));
+        sql.collect::<Vec<_>>()
     };
-    let baseline = tables(m20270101_000001_baseline::cloud_tables());
-    let mut apps = tables(m20270102_000001_apps::tables());
+    let baseline = tables(&m20270101_000001_baseline::cloud_tables());
+    let mut apps = tables(&m20270102_000001_apps::tables());
     apps.push(m20270102_000001_apps::index().to_string(SqliteQueryBuilder));
     let mut runs = m20270103_000001_sealed_runs::dropped("runs")
         .map(|table| table.to_string(SqliteQueryBuilder))
         .to_vec();
-    runs.extend(tables(m20270103_000001_sealed_runs::tables()));
-    runs.extend(
-        m20270103_000001_sealed_runs::indexes().map(|index| index.to_string(SqliteQueryBuilder)),
-    );
+    runs.extend(tables(&m20270103_000001_sealed_runs::tables()));
+    runs.push(m20270103_000001_sealed_runs::index().to_string(SqliteQueryBuilder));
     chain(Target::Cloud)
         .iter()
         .map(|version| version.name().to_owned())
@@ -140,8 +137,7 @@ fn cloud_models_match_the_staged_schema() {
     use crate::entities::{
         access::{app_keys, app_requests, apps},
         cloud::memory,
-        inbox,
-        run::{deleted_runs, runs},
+        inbox, run,
     };
     let schema = sea_orm::Schema::new(sea_orm::DbBackend::Sqlite);
     let expected = [
@@ -149,8 +145,7 @@ fn cloud_models_match_the_staged_schema() {
         schema.create_table_from_entity(apps::Entity),
         schema.create_table_from_entity(app_keys::Entity),
         schema.create_table_from_entity(app_requests::Entity),
-        schema.create_table_from_entity(runs::Entity),
-        schema.create_table_from_entity(deleted_runs::Entity),
+        schema.create_table_from_entity(run::Entity),
         schema.create_table_from_entity(inbox::Entity),
     ]
     .map(|table| table.to_string(SqliteQueryBuilder));

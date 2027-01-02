@@ -94,11 +94,13 @@ Its content is readable in the database until it is deleted or expires.
 
 ## End of a run
 
-`DELETE /runs/{id}` with the version in `If-Match` removes the run and its queued messages and answers 204. It works
-while a step is in progress. The answer of that step is then discarded. After a lost reply send it again and treat 404 as
-done. Delete a run as soon as the app has saved its result. A run that nobody changes for 24 hours expires, also one
-that waits for an approval. It is unreadable at once and removed within minutes. Backups of the database keep the
-sealed content until they end.
+`DELETE /runs/{id}` with the version in `If-Match` erases the run and its queued messages and answers 204. With another
+version it answers 412 and changes nothing. It works while a step is in progress. The answer of that step is then
+discarded. After a lost reply or an error send it again and treat 404 as done. Delete a run as soon as the app has saved
+its result. A run that nobody changes for 24 hours expires, also one that waits for an approval. An accepted message
+counts as a change. An expired run is unreadable at once and erased within minutes. Of an erased run the database keeps
+the id, the version, the times and the session of its timer for 30 days. Backups of the database keep the sealed content
+until they end.
 
 Memory and artifacts that a run wrote belong to the space. They are not sealed and stay after the run.
 
