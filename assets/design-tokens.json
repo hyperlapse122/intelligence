@@ -304,5 +304,43 @@
       ],
       "$type": "fontFamily"
     }
+  },
+  "radius": {
+    "control": {
+      "$value": "8px",
+      "$type": "dimension"
+    },
+    "card": {
+      "$value": "12px",
+      "$type": "dimension"
+    },
+    "dialog": {
+      "$value": "16px",
+      "$type": "dimension"
+    }
+  },
+  "space": {
+    "within": {
+      "$value": "8px",
+      "$type": "dimension"
+    },
+    "controls": {
+      "$value": "12px",
+      "$type": "dimension"
+    },
+    "card": {
+      "$value": "24px",
+      "$type": "dimension"
+    },
+    "group": {
+      "$value": "32px",
+      "$type": "dimension"
+    }
+  },
+  "size": {
+    "control": {
+      "$value": "40px",
+      "$type": "dimension"
+    }
   }
 }

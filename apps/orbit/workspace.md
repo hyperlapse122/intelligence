@@ -1,26 +1,28 @@
-# Intelligence Orbit 통합 작업 공간
+# Intelligence Orbit workspace
 
-[조직 모드와 Entra ID·Google Workspace 로그인](organization.md)
+[Organization mode with Entra ID and Google Workspace sign-in](organization.md)
 
-## 개인 모드
+The interface is in Korean. This guide gives each label in Korean with its meaning in English.
 
-개인용 컴퓨터에서 한 계정의 지식 검색, 관계 그래프, 일정, 승인, 목표와 권한을 관리합니다. 기존 [개인 서비스 설정](life.md)과 [설치 절차](../../deploy/sources/installation.md)를 사용합니다. 예약 작업을 실행하는 서비스와 같은 설정 파일과 환경 변수를 사용하세요.
+## Personal mode
 
-## 실행
+Use one account on a personal computer to manage knowledge search, the relationship graph, the calendar, approvals, goals and permissions. It uses the existing [personal service settings](life.md) and [installation steps](../../deploy/sources/installation.md). Use the same configuration file and environment variables as the service that runs scheduled work.
 
-설치 경로가 /srv/brain이고 계정이 ada인 경우 다음 명령을 실행하세요.
+## Run
+
+If the installation path is /srv/brain and the account is ada, run this command.
 
 ```sh
 /srv/brain/venv/bin/python -B /srv/brain/deploy/sources/workspace.py /srv/brain/ada/life.json
 ```
 
-터미널에 출력된 주소를 같은 컴퓨터의 브라우저에서 여세요. 주소는 한 번만 사용할 수 있습니다. 주소를 공유하거나 출력 내용을 공용 로그에 남기지 마세요. 로그아웃하면 새 주소가 터미널에 표시됩니다. 터미널에서 Ctrl+C를 누르면 서버가 종료됩니다. 브라우저 세션을 잃으면 서버를 다시 시작하세요.
+Open the address printed in the terminal in a browser on the same computer. The address works only once. Do not share it or leave the output in a shared log. After you sign out, a new address appears in the terminal. Press Ctrl+C in the terminal to stop the server. If you lose the browser session, restart the server.
 
-기본 주소는 127.0.0.1의 8765번 포트입니다. 외부 공개나 다중 사용자 호스팅에 사용하지 마세요. 개인 서비스의 토큰과 저장소 키는 서버에서만 읽습니다. 정책 파일을 제외한 계정 설정이나 팀 구성을 변경한 뒤에는 서버를 재시작하세요.
+The default address is port 8765 on 127.0.0.1. Do not use it for public access or for hosting several users. Only the server reads the tokens and storage keys of the personal service. After you change account settings or team membership, restart the server. A change to the policy file does not need a restart.
 
-## 선택 설정
+## Optional settings
 
-life.json 최상위에 다음 항목을 추가할 수 있습니다.
+You can add these entries at the top level of life.json.
 
 ```json
 {
@@ -29,30 +31,30 @@ life.json 최상위에 다음 항목을 추가할 수 있습니다.
 }
 ```
 
-계정 전용 디렉터리에 서비스 사용자가 쓸 수 있는 새 경로를 지정하세요. 중앙 정책이나 다른 파일과 경로를 공유하지 마세요. 파일에는 계정과 팀 식별자, 사용자가 끈 기능만 저장합니다. 경로를 생략하면 권한을 조회만 할 수 있습니다. 관리자가 제한한 기능은 사용자가 켤 수 없습니다. 권한 변경 감사 기록은 설정 파일 교체 전에 허용된 요청을 기록합니다. 디스크 오류가 발생하면 권한 화면을 다시 열어 적용 여부를 확인하세요.
+Set a new path that the service user can write to, in a directory used only by that account. Do not share the path with the central policy or another file. The file stores only account and team identifiers and the features the user turned off. If you omit the path, permissions are read-only. A user cannot turn on a feature that an administrator restricted. The audit log of permission changes records an allowed request before the settings file is replaced. If a disk error occurs, reopen the permissions screen to check whether the change applied.
 
-## 사용 흐름
+## Everyday use
 
-- 작업 공간 선택기에서 개인이나 소속 팀을 선택합니다. 전환하면 검색어와 결과가 지워집니다. 이미 서버에 제출한 작업은 계속될 수 있습니다.
-- 지식 검색에서 문서를 찾고 원문을 확인합니다. 관계 따라 찾기는 문서에서 추출한 이름을 기준으로 경로를 탐색합니다. 그래프에서 연결된 항목을 선택하면 중심이 이동합니다. AI를 설정했다면 허용된 문서와 질문이 해당 모델로 전달될 수 있습니다.
-- 내 일정에서 종료 시간을 비워 두면 할 일로 등록됩니다. 일정 추가, 할 일 완료와 일정 취소는 승인 요청에서 검토합니다. 외부 서비스 변경은 승인 후 별도의 예약 실행기가 전송합니다.
-- 에이전트 목표를 등록하고 지금 실행을 누르면 결과를 확인할 수 있습니다. 새로 고침으로 상태를 갱신합니다. 예약 실행에는 [타이머](../../deploy/sources/installation.md)가 필요합니다. 완료된 목표에 저장된 답변은 결과 보기에서 확인하세요.
-- 활동 기록은 선택한 범위에서 100건씩 조회합니다. 표시된 허용 기록은 해당 작업이 허가되었다는 의미입니다. 실제 전송 결과는 서비스의 전송 기록을 확인하세요.
+- Choose your personal space or one of your teams in the **작업 공간** (workspace) selector. Switching clears the search text and results. Work already submitted to the server may continue.
+- Find documents and check the source in **지식 검색** (knowledge search). **관계 따라 찾기** (follow relationships) explores paths through names extracted from the documents. Select a connected item in the graph to move the center to it. If AI is configured, permitted documents and your question may go to that model.
+- In **내 일정** (my calendar), leave the end time empty to create a to-do. Review added events, completed to-dos and canceled events in **승인 요청** (approval requests). After approval, a separate scheduled worker sends changes to outside services.
+- Register a goal in **에이전트 목표** (agent goals) and select **지금 실행** (run now) to see the result. Select **새로 고침** (refresh) to update the status. Scheduled runs need a [timer](../../deploy/sources/installation.md). Open the saved answer of a completed goal with **결과 보기** (view result).
+- **활동 기록** (activity log) lists 100 entries at a time for the selected scope. An allowed entry means that the action was permitted. Check the service's own delivery record for the actual result.
 
-## 워크플로 스튜디오
+## Workflow Studio
 
-개인 또는 팀을 선택하고 워크플로 스튜디오를 여세요. “Atlas의 담당자를 정리하고 관련 자료를 추천해 줘”처럼 질문을 입력합니다. 초안에서 단계를 직접 옮기거나 “추천 단계를 빼 줘”라고 요청할 수 있습니다.
+Choose your personal space or a team and open **워크플로 스튜디오** (Workflow Studio). Enter a request such as “Atlas의 담당자를 정리하고 관련 자료를 추천해 줘” (list the owners of Atlas and recommend related material). In the draft, move the steps yourself or ask for a change, such as “추천 단계를 빼 줘” (remove the recommendation step).
 
-개인 캘린더가 연결돼 있다면 “내일 오후 3시부터 4시까지 기획 회의 일정 추가해 줘”라고 입력한 뒤 “오후 5시부터 6시까지로 바꿔 줘”라고 수정해 보세요. 검토 화면에서 대상과 시간대를 확인하고 등록하세요. 한 번에 최대 21개까지 제안할 수 있습니다. 팀에서는 조회만 할 수 있습니다.
+If your personal calendar is connected, enter “내일 오후 3시부터 4시까지 기획 회의 일정 추가해 줘” (add a planning meeting tomorrow from 3 to 4 p.m.). Then revise it with “오후 5시부터 6시까지로 바꿔 줘” (change it to 5 to 6 p.m.). Check the target and the time zone on the review screen, then register it. You can propose up to 21 at once. In a team you can only look up information.
 
-여러 일정을 제안할 때는 “내일 오후 3시부터 4시까지 기획 회의, 모레 15:00~16:00 독서 일정 추가해 줘”처럼 쉼표나 줄바꿈으로 구분하세요. 날짜나 시간이 불분명하면 안내에 따라 전체 일정을 다시 입력하세요. 초안에서 각 일정을 직접 고치거나 삭제하고, 일정 하나 더 추가를 눌러 새 일정을 입력할 수 있습니다.
+To propose several events, separate them with commas or line breaks, such as “내일 오후 3시부터 4시까지 기획 회의, 모레 15:00~16:00 독서 일정 추가해 줘” (add a planning meeting tomorrow from 3 to 4 p.m. and reading the day after from 15:00 to 16:00). If a date or time is unclear, follow the prompt and enter all the events again. In the draft, you can edit or delete each event, or select **일정 하나 더 추가** (add another event) to enter a new one.
 
-실행 계획 검토에서 모든 일정을 확인한 뒤 워크플로 등록을 누르세요. 실행이 끝나면 승인 요청에서 일정마다 별도로 승인하거나 거절할 수 있습니다. 승인한 일정만 외부 캘린더에 전송합니다. 자동 실행으로 저장된 답변과 근거는 실행 기록의 결과 보기에서 확인하세요.
+Check every event in **실행 계획 검토** (review the run plan), then select **워크플로 등록** (register workflow). When the run ends, approve or reject each event separately in **승인 요청**. Only approved events go to the outside calendar. Open the answers and evidence saved by automatic runs with **결과 보기** in **실행 기록** (run history).
 
-## 개인 기기 연결
+## Connect a personal device
 
-개인 공간의 기능 권한에서 연결 코드 발급을 누르세요. 5분 안에 연결하려는 기기에 코드를 입력하세요. 코드를 공유하지 마세요. 새 코드를 발급하면 이전 코드는 만료됩니다. 새로 고침으로 연결된 기기를 확인하고, 더 이상 사용하지 않는 기기는 연결 해제를 누르세요.
+In your personal space, open **기능 권한** (feature permissions) and select **연결 코드 발급** (issue a connection code). Enter the code on the device within 5 minutes. Do not share the code. A new code invalidates the previous one. Select **새로 고침** to see the connected devices, and select **연결 해제** (disconnect) for a device you no longer use.
 
-## 그래프 내보내기
+## Export the graph
 
-그래프 내보내기는 브라우저에서 파일 저장 위치 선택을 지원할 때 표시됩니다. 원본 자료가 일부만 포함된 경우 저장 후 안내가 나타납니다. 다른 환경에서는 [Python 스트림](graph_store.md)을 사용하세요.
+**그래프 내보내기** (export graph) appears when the browser can ask where to save a file. If the export holds only part of the source material, a notice appears after saving. In other environments, use the [Python stream](graph_store.md).

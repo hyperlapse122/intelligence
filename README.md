@@ -180,4 +180,4 @@ and [booking evidence](docs/voice.md#booking-evidence).
 
 See [scoped reasoning](apps/orbit/advanced.md) and [worker installation](deploy/sources/installation.md).
 
-[Intelligence Orbit 통합 작업 공간 실행 방법](apps/orbit/workspace.md)
+[How to run the Intelligence Orbit workspace](apps/orbit/workspace.md)
