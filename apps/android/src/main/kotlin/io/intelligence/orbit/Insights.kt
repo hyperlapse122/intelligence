@@ -46,6 +46,16 @@ private fun ConfirmRemoval(label: String, detail: String, enabled: Boolean, acce
 }
 
 @Composable
+private fun SourceButton(m: OrbitModel, citation: Obj) {
+    var source by remember(citation) { mutableStateOf<String?>(null) }
+    TextButton({
+        if (source != null) source = null
+        else m.online("resolve", obj("citation" to citation), { it.getString("text") }) { source = it }
+    }, enabled = !m.busy) { Text(if (source == null) "출처 보기" else "출처 접기") }
+    source?.let { SelectionContainer { Text(it) } }
+}
+
+@Composable
 internal fun ResearchPanel(m: OrbitModel) {
     var goals by remember { mutableStateOf<List<Obj>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -95,6 +105,21 @@ internal fun ResearchPanel(m: OrbitModel) {
                     else -> "추천"
                 }
                 Text("$stage · ${goalState(it.getString("status"))} · ${it.getString("query")}")
+                it.optJSONArray("result")?.strings()?.forEach { question -> Text(question) }
+                it.optJSONObject("result")?.let { result ->
+                    result.optString("answer").takeIf { answer -> answer.isNotBlank() }?.let { answer ->
+                        SelectionContainer { Text(answer) }
+                    }
+                    result.list("memories").objects().forEach { memory ->
+                        Text(listOf("subject", "predicate", "object").joinToString(" → ") { key -> memory.optString(key) })
+                    }
+                    for (field in listOf("evidence", "suggestions")) {
+                        result.list(field).objects().forEach { item ->
+                            Text(item.optString("quote", item.optString("evidence")))
+                            item.optJSONObject("citation")?.let { citation -> SourceButton(m, citation) }
+                        }
+                    }
+                }
             }
             goal.list("recommendations").strings().forEach { Text("추천 · $it") }
             if (state == "ready" && !goal.optBoolean("stale")) {
@@ -172,12 +197,7 @@ internal fun TeamPanel(m: OrbitModel) {
             Text(if (policy) if (body == "Allowed") "허용" else "차단" else body)
             if (row.optString("kind") == "synthesis") Text("AI 요약")
             row.optJSONObject("citation")?.let { citation ->
-                var source by remember(row) { mutableStateOf<String?>(null) }
-                TextButton({
-                    if (source != null) source = null
-                    else m.online("resolve", obj("citation" to citation), { it.getString("text") }) { source = it }
-                }, enabled = !m.busy) { Text(if (source == null) "출처 보기" else "출처 접기") }
-                source?.let { SelectionContainer { Text(it) } }
+                SourceButton(m, citation)
             }
             HorizontalDivider()
         }
