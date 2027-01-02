@@ -1,0 +1,227 @@
+import os
+import secrets
+import unittest
+from datetime import UTC, datetime
+from unittest.mock import patch
+
+import personal_insights
+import psycopg
+import workspace_api
+from life import Personal
+
+
+@unittest.skipUnless(
+    os.environ.get("TEST_POSTGRES_DSN") and os.environ.get("LIFE_HOST"),
+    "requires PostgreSQL and Rust life_host",
+)
+class PersonalInsightsTests(unittest.TestCase):
+    def setUp(self):
+        dsn = os.environ["TEST_POSTGRES_DSN"]
+        self.db = self.enterContext(psycopg.connect(dsn, autocommit=True))
+        schema = "test_insights_" + secrets.token_hex(8)
+        self.db.execute(f"CREATE SCHEMA {schema}")
+        self.addCleanup(self.db.execute, f"DROP SCHEMA {schema} CASCADE")
+        self.db.execute(f"SET search_path TO {schema}")
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "INSIGHTS_TEST_DB": psycopg.conninfo.make_conninfo(
+                        dsn, options=f"-c search_path={schema}"
+                    ),
+                    "INSIGHTS_TEST_KEY": secrets.token_hex(32),
+                    "INSIGHTS_TEST_TOKEN": secrets.token_hex(32),
+                },
+            )
+        )
+        self.config = {
+            "person": "ada",
+            "zone": "Asia/Seoul",
+            "host": os.environ["LIFE_HOST"],
+            "postgres_env": "INSIGHTS_TEST_DB",
+            "key_env": "INSIGHTS_TEST_KEY",
+            "token_env": "INSIGHTS_TEST_TOKEN",
+            "teams": {"work": {"members": ["ada"]}},
+            "permissions": {"ai": False, "recommend": False},
+        }
+        self.auth = "Bearer " + os.environ["INSIGHTS_TEST_TOKEN"]
+        self.app = Personal(self.config, self.auth)
+
+    def call(self, op, *, app=None, team=None, **fields):
+        return personal_insights.dispatch(app or self.app, team, {"op": op, **fields})
+
+    def save(self, kind, id_, **fields):
+        return self.call("save", record={"kind": kind, "id": id_, **fields})
+
+    def test_encrypted_records_and_access_scope(self):
+        contact = self.save(
+            "contact", "oma", name="A private name", relationship="family"
+        )
+        self.assertEqual(
+            self.call("list", kind="contact", app=Personal(self.config, self.auth)),
+            {"items": [contact]},
+        )
+        cipher = self.db.execute(
+            "SELECT state FROM intelligence_life_state WHERE person = 'ada'"
+        ).fetchone()[0]
+        self.assertNotIn(b"A private name", cipher)
+        self.assertEqual(
+            self.call("list", app=Personal(dict(self.config, person="bob"), self.auth)),
+            {"items": []},
+        )
+        with self.assertRaises(PermissionError):
+            self.call("list", team="work")
+        for feature in ("read", "local"):
+            with self.subTest(feature=feature), self.assertRaises(PermissionError):
+                self.call(
+                    "list",
+                    app=Personal(
+                        dict(self.config, permissions={feature: False}), self.auth
+                    ),
+                )
+        with self.assertRaises(PermissionError):
+            self.call(
+                "summary",
+                app=Personal(
+                    dict(self.config, permissions={"analyze": False}), self.auth
+                ),
+            )
+        self.assertEqual(
+            self.call("delete", kind="contact", id="oma"), {"deleted": True}
+        )
+        self.assertEqual(self.call("list"), {"items": []})
+
+    def test_patterns_renewals_and_spending_windows(self):
+        self.save("habit", "read", name="Read before bed")
+        for number, day in enumerate(
+            ("2027-03-04", "2027-03-10", "2027-03-11", "2027-03-11")
+        ):
+            self.save("habit_log", f"log-{number}", habit_id="read", date=day)
+        for id_, amount, currency, day in (
+            ("music", "0.10", "USD", "2027-03-11"),
+            ("book", "0.20", "USD", "2027-03-11"),
+            ("bus", 1400, "KRW", "2027-03-01"),
+            ("past", 3000, "KRW", "2027-02-28"),
+            ("future", 5000, "KRW", "2027-03-12"),
+        ):
+            self.save(
+                "expense", id_, name=id_, amount=amount, currency=currency, date=day
+            )
+        self.save(
+            "subscription",
+            "paper",
+            name="Newspaper",
+            amount="9.00",
+            currency="USD",
+            cadence="monthly",
+            next_date="2027-01-31",
+        )
+        summary = self.call("summary", date="2027-03-11")
+        habit = summary["habits"][0]
+        self.assertTrue(habit["completed_today"])
+        self.assertEqual(habit["streak"], 2)
+        self.assertEqual(habit["completed_last_7_days"], 2)
+        self.assertEqual(habit["weekday_counts"], [0, 0, 1, 2, 0, 0, 0])
+        self.assertEqual(summary["spending"], {"USD": "0.30", "KRW": "1400"})
+        self.assertEqual(summary["subscriptions"][0]["renewal_date"], "2027-03-31")
+        with self.assertRaises(ValueError):
+            self.call("delete", kind="habit", id="read")
+
+    def test_health_import_validation_replay_and_summary(self):
+        health = {
+            "kind": "health",
+            "id": "step-1",
+            "date": "2027-03-09",
+            "metric": "steps",
+            "value": 2000,
+            "unit": "steps",
+        }
+        exercise = {
+            "kind": "exercise",
+            "id": "walk-1",
+            "date": "2027-03-11",
+            "activity": "Walk",
+            "minutes": 40,
+        }
+        with self.assertRaises(ValueError):
+            self.call("import_health", records=[exercise, dict(health, value="2000")])
+        self.assertEqual(self.call("list"), {"items": []})
+        latest = dict(health, id="step-2", date="2027-03-11", value=3000)
+        for _ in range(2):
+            self.call("import_health", records=[health, exercise, latest])
+        self.assertEqual(self.call("list", kind="exercise"), {"items": [exercise]})
+        self.assertEqual(self.call("list", kind="health"), {"items": [health, latest]})
+        summary = self.call("summary", date="2027-03-11")
+        self.assertEqual(summary["health"], [latest])
+        self.assertEqual(summary["exercise"], {"sessions": [exercise], "minutes": 40})
+        self.assertEqual(
+            self.call("summary", date="2027-03-18")["exercise"]["minutes"], 0
+        )
+
+    def test_travel_plan_stages_exact_goal_action_until_life_approval(self):
+        self.save(
+            "trip",
+            "nyc",
+            location="New York",
+            zone="America/New_York",
+            start_date="2027-03-12",
+            end_date="2027-03-16",
+        )
+        with self.assertRaises(ValueError):
+            self.save(
+                "trip",
+                "other",
+                location="Toronto",
+                zone="America/Toronto",
+                start_date="2027-03-16",
+                end_date="2027-03-18",
+            )
+        self.save(
+            "goal",
+            "language",
+            name="Learn French",
+            action="Practice French",
+            target_date="2027-12-31",
+        )
+        day = "2027-03-14"
+        with self.assertRaises(ValueError):
+            self.call("plan", goal_id="language", date=day, time="02:30")
+        fields = {
+            "goal_id": "language",
+            "date": day,
+            "time": "09:00",
+            "operation": "french",
+        }
+        plan = self.call("plan", **fields)
+        start = int(datetime(2027, 3, 14, 13, tzinfo=UTC).timestamp())
+        change = {
+            "Create": {
+                "title": "Practice French",
+                "start": start,
+                "end": start + 1800,
+                "repeat": "Once",
+                "zone": "America/New_York",
+            }
+        }
+        self.assertEqual(plan["change"], change)
+        self.assertEqual(plan["location"], "New York")
+        self.assertEqual(self.call("plan", **fields), plan)
+        with self.assertRaises(ValueError):
+            self.call("plan", **dict(fields, minutes=60))
+        pending = self.app.pending()["local"]
+        self.assertEqual(pending, {"french": change})
+        approval = {
+            "action": "decide",
+            "team": None,
+            "kind": "local",
+            "id": "french",
+            "expected": change,
+            "approve": True,
+        }
+        with patch("life.time.time", return_value=start):
+            self.assertEqual(self.app.report()["agenda"], [])
+            workspace_api.dispatch(self.app, approval)
+            self.assertEqual(self.app.report()["agenda"][0]["title"], "Practice French")
+        self.assertEqual(self.call("plan", **fields), plan)
+        self.assertEqual(self.app.pending()["local"], {})
+        self.assertEqual(self.call("summary", date=day)["plans"], [plan])

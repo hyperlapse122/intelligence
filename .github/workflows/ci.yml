@@ -66,17 +66,17 @@ jobs:
           persist-credentials: false
       - run: dotnet build dotnet/Intelligence.sln -c Release --artifacts-path "$RUNNER_TEMP/mip" -p:EnableSourceControlManagerQueries=false
   apple:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts -p test_apple_destination.py
+      - name: Select Xcode and an eligible iOS simulator
+        working-directory: packages/IntelligenceApple
+        run: python3 ../../scripts/apple_destination.py
       - working-directory: packages/IntelligenceApple
-        run: |
-          xcodebuild -scheme IntelligenceApple -showdestinations > "$RUNNER_TEMP/destinations"
-          device=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.*id:([A-Fa-f0-9-]{36}).*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
-          test -n "$device"
-          xcodebuild test -scheme IntelligenceApple -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/apple"
+        run: xcodebuild test -scheme IntelligenceApple -sdk iphonesimulator -destination "platform=iOS Simulator,id=$APPLE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/apple"
       - name: Build Intelligence Orbit for iOS and macOS and check offline drafts
         run: |
           command -v xcodegen || brew install xcodegen

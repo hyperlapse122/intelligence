@@ -436,3 +436,12 @@ class DeviceTests(unittest.TestCase):
             self.post(phone, "autonomy", team="lab", op="list")["goals"], []
         )
         self.post(phone, "autonomy", op="cancel", id=plan["id"])
+
+    def test_personal_records_stay_out_of_team_scope(self):
+        phone = self.enroll("phone")
+        record = {"kind": "habit", "id": "walk", "name": "Walk"}
+        self.post(phone, "personal_insights", op="save", record=record)
+        self.assertEqual(self.local("personal_insights", op="list")["items"], [record])
+        self.post(phone, "personal_insights", op="list", team="lab", status=403)
+        self.app.config["permissions"] = {"local": False}
+        self.post(phone, "personal_insights", op="list", status=403)
