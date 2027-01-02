@@ -93,7 +93,8 @@ extension Store {
     }
 
     func enqueue(_ args: Object) throws {
-        guard let s = account, let snapshot, Offline.valid(snapshot), authorized,
+        guard let s = account, let snapshot, authorized,
+              lifetime == 0 ? online : Offline.valid(snapshot),
               args["writes"] == nil || team == nil else { throw Problem.invalid }
         var items = try s.loadJSON(team,"queue")["items"] as? [Object] ?? []
         var item = args

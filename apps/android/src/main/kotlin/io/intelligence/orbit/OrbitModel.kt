@@ -173,16 +173,12 @@ internal class OrbitModel(app: Application) : AndroidViewModel(app) {
     }
     fun refresh() = perform()
     fun queue(title: String, query: String, writes: JSONArray, saved: () -> Unit) {
-        var queued = false
-        perform(onSynced = { if (!queued) saved() }) { root, state ->
+        perform { root, state ->
             check((state.valid(System.currentTimeMillis()) || state.lease() == 0L) &&
                 "goals" in state.list("features").strings())
             state.stage(title, query, writes)
-            if (state.lease() > 0L) {
-                save(root)
-                queued = true
-                viewModelScope.launch { saved() }
-            }
+            save(root)
+            viewModelScope.launch { saved() }
         }
     }
     fun discard(id: String) = perform(false) { root, state ->

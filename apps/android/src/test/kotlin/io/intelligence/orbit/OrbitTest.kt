@@ -107,6 +107,29 @@ class OrbitTest {
         assertEquals(3, current().eventLimit())
     }
 
+    @Test fun onlineOnlyRetryReusesReceiptAfterLostResponse() {
+        offlineSeconds = 0
+        val requests = mutableListOf<String>()
+        val client = Orbit(vault, { url, body, token ->
+            if (body.getString("action") == "submit") {
+                val id = body.getString("request_id")
+                requests.add(id)
+                if (requests.size == 1) throw IOException()
+                obj("id" to id)
+            } else server(url, body, token)
+        }) {}
+        val root = initial()
+        client.sync(root, "")
+        root.child("scopes").child("").stage("Atlas", "Question")
+        client.save(root)
+        assertThrows(IOException::class.java) { client.sync(vault.load(), "") }
+        assertEquals(1, current().list("outbox").length())
+        client.sync(vault.load(), "")
+        assertEquals(2, requests.size)
+        assertEquals(requests.first(), requests.last())
+        assertFalse(current().has("outbox"))
+    }
+
     @Test fun zeroLeaseRetainsPendingWritesAcrossDisconnectUntilAcknowledgedOrRevoked() {
         var goals = true
         val client = Orbit(vault, { url, body, token ->
@@ -146,13 +169,14 @@ class OrbitTest {
         scopes.child("").stage("Personal", "Question")
         scopes.child("ops").stage("Team", "Question")
         scopes.child("eng")
+        var personalStatus = 400
         val client = Orbit(vault, { url, body, token ->
             val team = body.optString("team", "")
             when (body.getString("action")) {
                 "delta" -> server(url, Obj(body.toString()).put("team", Obj.NULL), token)
                     .put("teams", JSONArray(listOf("ops", "eng")))
                     .put("features", JSONArray(listOf("goals")))
-                "submit" -> throw Rejected(if (team.isEmpty()) 400 else 409)
+                "submit" -> throw Rejected(if (team.isEmpty()) personalStatus else 409)
                 else -> error("unexpected request")
             }
         }) {}
@@ -164,6 +188,11 @@ class OrbitTest {
             assertTrue(stored.getJSONObject(team).has("validated"))
             assertEquals(1, stored.getJSONObject(team).list("outbox").length())
         }
+        personalStatus = 403
+        draft = "after denial"
+        client.refreshPairedScopes(vault.load())
+        assertEquals("after denial", vault.load().child("scopes").child("eng").getString("draft"))
+        assertEquals(1, current().list("outbox").length())
         accountDenied = true
         assertEquals(403, assertThrows(Rejected::class.java) { client.refreshPairedScopes(vault.load()) }.status)
         assertEquals("{}", vault.json)
