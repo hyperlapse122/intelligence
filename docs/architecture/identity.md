@@ -16,7 +16,9 @@ as local mocks, on PostgreSQL and in workerd. Real accounts were not used.
 
 Tokens must be signed with RS256 by a published key of the one provider, for the audience of the hostname they came to.
 Clocks may differ by 30 seconds. Keys are kept for at most an hour. An unknown key id asks the provider again, at most
-once a minute, so a new key can take a minute to work.
+once a minute in each process, whatever the provider answers. Requests that come meanwhile wait for the same answer. So a
+new key can take a minute to work, and a provider that fails once is asked again after a minute. Tokens with a known key
+do not wait and work until that hour is over.
 
 The personal deployment has two Access applications, because the token of an app and a browser sign-in look the same to
 our server. The web hostname accepts browser sign-in only. Managed OAuth is switched on for the API hostname only, and

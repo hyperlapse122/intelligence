@@ -1,8 +1,10 @@
 //! Checks of the tokens of the one issuer of a deployment.
 use crate::{Error, Host, HttpRequest, Secret};
+use futures_util::future::{FutureExt, Shared};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::Deserialize;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The one source of sign-ins of a deployment. Tokens of any other are refused.
 #[derive(Debug)]
@@ -65,43 +67,67 @@ struct Claims {
 const SKEW: i64 = 30;
 /// A key that the issuer withdraws stops working here after this many seconds.
 const KEYS_LAST: i64 = 3_600;
-/// Keys this young are not asked for again, so that made-up key ids cannot flood the issuer.
+/// The issuer is asked for its keys at most once in this many seconds, whatever it answers. Anyone
+/// can send a token with a made-up key id, and it must not cause more.
 const KEYS_PAUSE: i64 = 60;
 
-/// The public keys of the issuer, and when they came.
+/// An answer that every request waits for. None of them owns it: when the one that asked goes away,
+/// the next one goes on with the same answer.
+type Answer = Shared<Pin<Box<dyn Future<Output = Result<Arc<JwkSet>, Error>> + Send>>>;
 #[derive(Default)]
-pub(crate) struct Keys(Mutex<Option<(JwkSet, i64)>>);
+struct Known {
+    /// The last good answer, and when it was asked for.
+    keys: Option<(Arc<JwkSet>, i64)>,
+    asked: Option<(Answer, i64)>,
+}
+/// The public keys of the issuer.
+#[derive(Default)]
+pub(crate) struct Keys(Mutex<Known>);
 impl Keys {
-    fn cached(&self) -> MutexGuard<'_, Option<(JwkSet, i64)>> {
+    fn known(&self) -> MutexGuard<'_, Known> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
     async fn find(&self, host: &Host<'_>, url: &str, kid: &str) -> Result<DecodingKey, Error> {
         let key = |set: &JwkSet| DecodingKey::from_jwk(set.find(kid)?).ok();
-        if let Some((set, at)) = &*self.cached()
-            && host.now - at < KEYS_LAST
-        {
-            if let Some(key) = key(set) {
+        let (answer, at) = {
+            let mut known = self.known();
+            if let Some((set, at)) = &known.keys
+                && host.now - at < KEYS_LAST
+                && let Some(key) = key(set)
+            {
                 return Ok(key);
             }
-            if host.now - at < KEYS_PAUSE {
-                return Err(Error::SignIn("key"));
+            match &known.asked {
+                Some((answer, at)) if host.now - at < KEYS_PAUSE => (answer.clone(), *at),
+                _ => {
+                    let answer = ask(host, url)?.boxed().shared();
+                    known.asked = Some((answer.clone(), host.now));
+                    (answer, host.now)
+                }
             }
-        }
-        let set = fetch(host, url).await?;
+        };
+        let set = answer.await?;
         let found = key(&set).ok_or(Error::SignIn("key"));
-        *self.cached() = Some((set, host.now));
+        self.known().keys = Some((set, at));
         found
     }
 }
-async fn fetch(host: &Host<'_>, url: &str) -> Result<JwkSet, Error> {
+fn ask(
+    host: &Host<'_>,
+    url: &str,
+) -> Result<impl Future<Output = Result<Arc<JwkSet>, Error>> + Send + 'static, Error> {
     let broken = Error::Issuer("keys");
     let mut request = HttpRequest::new(Vec::new());
     *request.uri_mut() = url.parse().map_err(|_| broken.clone())?;
-    let response = host.http.send(request).await.map_err(|_| broken.clone())?;
-    if response.status().as_u16() != 200 {
-        return Err(broken);
-    }
-    serde_json::from_slice(response.body()).map_err(|_| broken)
+    let response = host.http.send(request);
+    Ok(async move {
+        let response = response.await.map_err(|_| broken.clone())?;
+        if response.status().as_u16() != 200 {
+            return Err(broken);
+        }
+        let set = serde_json::from_slice(response.body()).map_err(|_| broken)?;
+        Ok(Arc::new(set))
+    })
 }
 
 impl Issuer {

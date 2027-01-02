@@ -1,11 +1,16 @@
 //! What a deployment accepts from its issuer.
-use crate::issuer::{API, Deployment, NOW, TENANT, TestKey, WEB, token, with};
+use crate::issuer::{API, Deployment, MockIssuer, NOW, TENANT, TestKey, WEB, token, with};
 use crate::lab::{Lab, settings};
-use crate::world::{Case, Check, Fail, World, case, refused, same};
+use crate::world::{Case, Check, Fail, Future, World, case, refused, same};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
-use platform_identity::{ApiRequest, Error, Identity, Issuer, WebRequest};
+use futures_util::future::{Either, join, join_all, select};
+use platform_identity::{
+    ApiRequest, Error, Host, Http, HttpRequest, HttpResponse, Identity, Issuer, Unreachable,
+    WebRequest,
+};
 use platform_vault::Keyring;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub fn cases() -> Vec<Case> {
     vec![
@@ -14,6 +19,7 @@ pub fn cases() -> Vec<Case> {
         case!(an_id_token_belongs_to_one_sign_in),
         case!(keys_of_the_issuer_rotate),
         case!(wrong_settings_do_not_start),
+        case!(unknown_keys_ask_the_issuer_once_a_minute),
     ]
 }
 
@@ -265,7 +271,7 @@ async fn keys_of_the_issuer_rotate(w: &World<'_>) -> Check {
         let late = api(&lab, NOW + 60 + 3_600, Some(&new)).await;
         refused("keys of an hour ago", late, &Error::Issuer("keys"))?;
         lab.issuer.set_down(false);
-        api(&lab, NOW + 60 + 3_600, Some(&new)).await?;
+        api(&lab, NOW + 60 + 3_660, Some(&new)).await?;
     }
     Ok(String::new())
 }
@@ -302,4 +308,101 @@ async fn wrong_settings_do_not_start(w: &World<'_>) -> Check {
         }
     }
     Ok(String::new())
+}
+
+/// An issuer that takes its time, as a real one does.
+struct Slow<'a> {
+    w: &'a World<'a>,
+    issuer: &'a MockIssuer,
+    asked: AtomicUsize,
+}
+impl Http for Slow<'_> {
+    fn send(&self, request: HttpRequest) -> Future<'static, Result<HttpResponse, Unreachable>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let (wait, answer) = ((self.w.pause)(300), self.issuer.send(request));
+        Box::pin(async move {
+            wait.await;
+            answer.await
+        })
+    }
+}
+async fn unknown_keys_ask_the_issuer_once_a_minute(w: &World<'_>) -> Check {
+    for deployment in Deployment::BOTH {
+        let lab = Lab::new(w, deployment).await?;
+        let slow = Slow {
+            w,
+            issuer: &lab.issuer,
+            asked: AtomicUsize::new(0),
+        };
+        let claims = with(
+            lab.issuer.app_claims(&lab.subject("root")),
+            &json!({"exp": NOW + 10_000}),
+        );
+        let good = lab.issuer.sign(&claims);
+        let made_up: Vec<_> = (0..10)
+            .map(|i| token(TestKey::Stranger, &format!("made-up-{i}"), &claims))
+            .collect();
+        let ask = async |now: i64, token: &str| {
+            let host = Host {
+                http: &slow,
+                now,
+                ..lab.host()
+            };
+            let request = ApiRequest {
+                token: Some(token),
+                device: None,
+            };
+            match lab.identity.device(&host, &request).await {
+                Err(Error::Forbidden("device")) => Ok(()),
+                other => other.map(drop),
+            }
+        };
+        let no = Error::SignIn("key");
+        let down = Error::Issuer("keys");
+        let asked = |n: usize| same("requests", &slow.asked.load(Ordering::SeqCst), &n);
+
+        // The first requests of a new process wait for one answer.
+        let (right, wrong) = join(
+            join_all((0..10).map(|_| ask(NOW, &good))),
+            join_all(made_up.iter().map(|token| ask(NOW, token))),
+        )
+        .await;
+        asked(1)?;
+        for answer in right {
+            answer?;
+        }
+        for answer in wrong {
+            refused("a made-up key", answer, &no)?;
+        }
+        let minute = NOW + 60;
+        join_all(made_up.iter().map(|token| ask(minute, token))).await;
+        asked(2)?;
+
+        // A good token does not wait for the question that a made-up one started.
+        let minute = NOW + 120;
+        let fake = Box::pin(ask(minute, &made_up[0]));
+        let answered = match select(fake, Box::pin(ask(minute, &good))).await {
+            Either::Left(_) => false,
+            Either::Right((answer, _)) => answer.is_ok(),
+        };
+        same("the good token came first", &answered, &true)?;
+        // Whoever asked has left by now, and the next one gets the answer to that question.
+        refused("a made-up key", ask(minute, &made_up[1]).await, &no)?;
+        asked(3)?;
+
+        // No answer counts as well, and the known key goes on.
+        lab.issuer.set_down(true);
+        for token in &made_up {
+            let answer = ask(NOW + 180, token).await;
+            refused("no answer", answer, &down)?;
+        }
+        ask(NOW + 180, &good).await?;
+        asked(4)?;
+        lab.issuer.set_down(false);
+        refused("too soon", ask(NOW + 239, &made_up[0]).await, &down)?;
+        asked(4)?;
+        refused("a made-up key", ask(NOW + 240, &made_up[0]).await, &no)?;
+        asked(5)?;
+    }
+    Ok("10 unknown keys at a time".into())
 }

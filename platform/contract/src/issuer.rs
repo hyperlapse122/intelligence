@@ -248,9 +248,10 @@ impl MockIssuer {
     }
 }
 impl Http for MockIssuer {
-    fn send(&self, request: HttpRequest) -> Future<'_, Result<HttpResponse, Unreachable>> {
+    fn send(&self, request: HttpRequest) -> Future<'static, Result<HttpResponse, Unreachable>> {
+        let answer = self.answer(&request);
         Box::pin(async move {
-            let (status, body) = self.answer(&request)?;
+            let (status, body) = answer?;
             let mut response = HttpResponse::new(body.to_string().into_bytes());
             *response.status_mut() = status.try_into().map_err(|_| Unreachable)?;
             let json = "application/json".try_into().map_err(|_| Unreachable)?;

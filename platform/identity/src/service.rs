@@ -23,11 +23,15 @@ impl std::error::Error for Unreachable {}
 
 /// Requests to the issuer. An implementation must use TLS, must not follow redirects and must not
 /// log: a request can hold the client secret, and a response holds tokens.
+///
+/// Several requests of a process can wait for one answer, and the one that asked may end first. So
+/// the answer must come without it: a Worker passes the request to `waitUntil`. It must also come in
+/// bounded time, as an error if need be.
 pub trait Http: Send + Sync {
     fn send(
         &self,
         request: HttpRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<HttpResponse, Unreachable>> + Send + '_>>;
+    ) -> Pin<Box<dyn Future<Output = Result<HttpResponse, Unreachable>> + Send>>;
 }
 
 /// What a host brings to one request.
