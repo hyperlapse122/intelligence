@@ -64,7 +64,7 @@ _LABEL = re.compile(
 )
 _KOREAN_VERBS = ("이끈다", "이끕니다", "관리한다", "관리합니다")
 _KOREAN = re.compile(
-    r"("
+    r"\b("
     + _NAME
     + r")(?:은|는|이|가)\s+("
     + _NAME
@@ -99,6 +99,14 @@ def _claim(document, field, subject, predicate, obj, quote, method):
             match[3].strip(),
         ):
             return None
+    # A pipe label names the role held by the right-hand person.
+    # Use the source spelling even when the model normalized it to "leads".
+    if (
+        "|" in quote
+        and (pipe := _PIPE.fullmatch(quote))
+        and pipe[2].strip().casefold() == "lead"
+    ):
+        subject, obj = obj, subject
     start = len(text[:index].encode("utf-8"))
     return {
         "subject": subject,
@@ -183,8 +191,7 @@ def extract(config, documents):
         for field in ("text", "title"):
             text = doc[field]
             for pattern in (_PIPE, _LABEL, _ENGLISH, _KOREAN):
-                # The unanchored subject pattern can scan every suffix of a
-                # long capitalized token. Most lines contain no matching verb.
+                # Avoid the grammar scan when the field has no matching verb.
                 if pattern is _KOREAN and not any(
                     verb in text for verb in _KOREAN_VERBS
                 ):
