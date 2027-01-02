@@ -10,6 +10,21 @@ class ReplicaTest {
             "pending" to JSONArray(), "targets" to JSONArray(), "revision" to "v1", "draft" to "",
             "upserts" to JSONArray(), "deleted" to JSONArray())
 
+    @Test fun sharedDraftCountsEmojiAsOneScalar() {
+        val original = "a".repeat(4090) + "🎯".repeat(6)
+        val shorter = original.dropLast(2)
+        val state = obj("draft" to original, "revision" to "v1")
+        assertTrue(original.fitsDraft())
+        assertTrue("🎯".repeat(4096).fitsDraft())
+        assertFalse(original.dropLast(1).fitsDraft())
+        state.editDraft(shorter, "v1")
+        val edit = state.getJSONObject("edit")
+        assertEquals(original, edit.getString("base_draft"))
+        assertEquals(shorter, edit.getString("draft"))
+        assertThrows(IllegalArgumentException::class.java) { state.editDraft(original + "a", "v1") }
+        assertSame(edit, state.getJSONObject("edit"))
+    }
+
     @Test fun onlySecureOrigins() {
         assertEquals("https://example.org:123/native", endpoint("https://example.org:123/"))
         for (origin in listOf("http://example.org", "https://x@y", "https://x/path", "https://x?q=1")) {
