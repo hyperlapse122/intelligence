@@ -82,6 +82,20 @@ export function memoryTests(host) {
     assert.ok((await search('changed', 'hammer')).includes('tool'));
   });
 
+  check('vectors of another model or space take no place among the nearest', async () => {
+    const entries = value => Object.fromEntries(Array.from({ length: 7 }, (_, i) => ['other' + i, value]));
+    const flower = { flower: 'the orchid is on the balcony' };
+    await use('model-a');
+    await save('mixed', entries('soup'));
+    await use('model-b');
+    await save('mixed', flower);
+    // No entry has this word, so only its vector finds the flower.
+    assert.ok((await search('mixed', 'orchids')).includes('flower'));
+    await save('neighbor', entries('orchid'));
+    await save('quiet', flower);
+    assert.deepEqual(await search('quiet', 'orchids'), ['flower']);
+  });
+
   if (host.freeWidth) check('a model with another width leaves older entries to their words', async () => {
     width = 3;
     await use('model-a');

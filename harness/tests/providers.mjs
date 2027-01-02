@@ -117,9 +117,10 @@ const raw = {
     stream: (text, stop_reason) => sse([
       { type: 'message_start', message: { model: 'dated', usage: { ...reported.anthropic, output_tokens: 1 } } },
       { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-      // The documentation allows several of these. Only the last one has to name a reason.
-      { type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 2 } },
-      { type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 3 } },
+      // The documentation allows several of these. One without a reason takes none back.
+      { type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 1 } },
+      { type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 2 } },
+      { type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 3 } },
     ]),
     end: sse([{ type: 'message_stop' }]),
     refused: 'refusal', truncated: 'max_tokens', done: 'end_turn',
@@ -131,6 +132,7 @@ const raw = {
       { model: 'dated', choices: [{ delta: { content }, finish_reason: null }] },
       { model: 'dated', choices: [{ delta: { content: '' }, finish_reason }] },
       { model: 'dated', choices: [{ delta: { content: '' }, finish_reason }], usage: reported.openrouter },
+      { model: 'dated', choices: [{ delta: { content: '' }, finish_reason: null }] },
     ]),
     end: sse(['[DONE]']),
     refused: 'content_filter', truncated: 'length', done: 'stop',

@@ -296,6 +296,11 @@ mod tests {
             .await;
         assert!(result.is_err());
         assert_eq!(calls, 1);
+        store
+            .remember_indexed(CURRENT, "memo", "stale", async |_| {
+                store.remember("memo", "current").await.map(|_| ())
+            })
+            .await?;
         let (key, value, id) = store.pending_index(CURRENT).await?.unwrap();
         assert_eq!(value, "current");
         store
