@@ -52,6 +52,21 @@ class AutonomyTests(unittest.TestCase):
     def call(self, op, **args):
         return autonomy.dispatch(self.app, None, dict(op=op, **args))
 
+    def test_completed_results_survive_revision_deadline(self):
+        goal = self.call("create", query="Alice", horizon_days=1, budget=16)
+        for _ in range(4):
+            goal = self.call("run", id=goal["id"])
+        self.assertEqual(goal["status"], "completed")
+        self.assertTrue(goal["can_revise"])
+        with patch("autonomy.time.time", return_value=goal["deadline"]):
+            result = self.call("get", id=goal["id"])
+            self.assertFalse(result["can_revise"])
+            self.assertEqual(result["steps"], goal["steps"])
+            self.assertEqual(result["status"], "completed")
+            for op in ("replan", "feedback"):
+                with self.assertRaisesRegex(ValueError, "Goal closed"):
+                    self.call(op, id=goal["id"], text="follow up")
+
     def test_restore_and_revalidate(self):
         self.app.knowledge(
             {

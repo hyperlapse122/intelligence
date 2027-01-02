@@ -3,6 +3,8 @@ import CryptoKit
 
 @main struct Checks {
     @MainActor static func main() async throws {
+        precondition(!canReviseResearch(["status":"completed","spent":1,"budget":2,"can_revise":false]))
+        precondition(!canReviseResearch(["status":"completed","spent":1,"budget":2,"deadline":1.0]))
         for status in ["expired", "cancelled", "exhausted"] {
             precondition(!canReviseResearch(["status":status,"spent":1,"budget":2]))
         }

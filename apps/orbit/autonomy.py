@@ -191,9 +191,18 @@ def _checkpoint(goal, step, result, enabled):
         goal["status"] = "exhausted"
 
 
+def _can_revise(goal, now):
+    return (
+        goal["status"] not in {"cancelled", "expired", "exhausted"}
+        and now < goal["deadline"]
+        and goal["spent"] < goal["budget"]
+    )
+
+
 def _view(app, team, goal):
     valid = _validate(app, team, goal, allow_stale=True)
     view = {k: v for k, v in goal.items() if k != "lease"}
+    view["can_revise"] = _can_revise(goal, int(time.time()))
     if not valid:
         view.update(stale=True, steps=[], recommendations=[])
     elif "recommend" not in life_policy.enabled(app.config, team):
@@ -295,11 +304,7 @@ def dispatch(app, team, body):
                     "ready" if goal["spent"] < goal["budget"] else "exhausted"
                 )
             elif op in ("feedback", "replan"):
-                if (
-                    status == "cancelled"
-                    or now >= goal["deadline"]
-                    or goal["spent"] >= goal["budget"]
-                ):
+                if not _can_revise(goal, now):
                     raise ValueError("Goal closed")
                 if op == "feedback":
                     app.guard("feedback", team)

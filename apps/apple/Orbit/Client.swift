@@ -130,6 +130,8 @@ final class Transport: NSObject, URLSessionTaskDelegate {
 }
 
 func canReviseResearch(_ plan: Object) -> Bool {
+    if let allowed = plan["can_revise"] as? Bool { return allowed }
+    if let deadline = plan["deadline"] as? Double, deadline <= Date().timeIntervalSince1970 { return false }
     guard let status = plan["status"] as? String,
           let spent = plan["spent"] as? Int, let budget = plan["budget"] as? Int else { return false }
     return !["expired", "cancelled", "exhausted"].contains(status) && spent < budget
