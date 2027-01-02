@@ -101,12 +101,25 @@ model configurations and the permitted tools in the run.
 
 Each target names its `provider`, `anthropic` or `openrouter`, and a model ID of that
 provider. Set `reasoning_effort` to `low`, `medium` or `high` only when both the
-model and its optional fallback support it. Reasoning counts toward `max_tokens`.
+model and its optional fallback support it. Reasoning counts toward `max_tokens`, which
+can be up to 16384. A model call ends after two minutes, so a slow model with a high
+limit can end as `Unknown`.
 
 `fallback` is another model of the same provider. Only HTTP 429, 503 and 529 trigger
-it, because the first model did not run then. HTTP 408, 504, 524 and a lost reply
-make the run [`Unknown`](../harness/protocol/README.md#lost-model-calls) instead, because
-the model may have answered and charged for it. Delegates have no tools by default.
+it, because the first model did not run then. These make the run
+[`Unknown`](../harness/protocol/README.md#lost-model-calls) instead, because the model may
+have answered and charged for it:
+
+- HTTP 408, 504 and 524, and a timeout that the provider names under another status
+- an error inside an answer or a stream that began with HTTP 200
+- an answer that is lost or cut off
+
+Any other error status fails the run. Its message holds the status and a kind of error that
+the provider documents, and no other text of the provider. A refused or truncated answer
+also fails the run, and its tokens count. Delegates have no tools by default.
+
+`usage` lists each call. `cache_read_tokens` and `cache_write_tokens` are the parts of
+`prompt_tokens` that a provider bills at their own rates.
 
 The native service calls the provider directly with its own key. The Worker calls it
 through the intelligence AI Gateway, which adds the stored key. Every OpenRouter
@@ -140,10 +153,11 @@ Each line contains a provisional `delta` string or a final numeric `status`
 for the step. Always read the saved run to determine whether it completed.
 A successfully persisted Failed state can also return 200. Do not publish
 partial text as a completed answer. A stream requires a stop event and the
-end marker of the provider. It cannot switch models after emitting text.
+end marker of the provider, and nothing after the marker matters. It cannot switch
+models after emitting text.
 
-The reasoning of a tool loop goes back to the provider unchanged and is saved
-with the run. A change of earlier messages, such as a new instruction or a
+Text that a model writes beside a tool call stays in the history. The reasoning of a tool
+loop goes back to the same model unchanged and is saved with the run. A change of earlier messages, such as a new instruction or a
 compaction, drops all of it, because it is only valid after the original messages.
 
 To grant a delegate one read per delegation, set `"delegate_tools":["memory_get"]`
@@ -152,6 +166,18 @@ is `artifact_get`. Every child grant must also be available to the parent.
 The delegate receives the task and the single read result. The next delegate
 request repeats the tool list but forbids another call. Both requests use the delegate model and count toward
 the parent's budget. Changing either grant blocks checkpoint resumption.
+
+## Memory search
+
+Both hosts search memory in the same way. Each vector is stored with its model and width, and
+a search compares only vectors of the current ones. Entries without such a vector are found
+by their words, so memory stays searchable when you turn embeddings on or off or change the
+model. The Worker embeds waiting entries again, one in each search and one per space on its
+repair schedule. The native service embeds an entry when it is written.
+
+A result has up to five entries by meaning and five by words, in turns. A value above
+2 KiB is cut, and an entry that no longer fits into the tool output is left out.
+`memory_get` returns the whole value.
 
 ## Queue a follow-up during inference
 
