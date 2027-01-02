@@ -1,4 +1,13 @@
 id = "probe"
+# Files that other tools start from. CI fails when one is missing.
+entrypoints = [
+  "apple/Package.swift",
+  "apple/test.sh",
+  "kotlin/build.gradle.kts",
+  "kotlin/gradlew",
+  "kotlin/settings.gradle.kts",
+]
+
 # The crates of this repository that each crate may use.
 [crates]
 probe-notes = []
@@ -25,4 +34,21 @@ export WASM_BINDINGS="$RUNNER_TEMP/wasm"
 wasm-bindgen --target nodejs --out-dir "$WASM_BINDINGS" \
   "${CARGO_TARGET_DIR:-$PWD/target}/wasm32-unknown-unknown/debug/probe_wasm.wasm"
 node --test examples/probe/crates/wasm/tests/round-trip.test.mjs
+'''
+
+[jobs.kotlin]
+runs-on = "ubuntu-24.04"
+rust = true
+run = '''
+cd examples/probe/kotlin
+export JAVA_HOME="$JAVA_HOME_21_X64"
+./gradlew --no-daemon test
+'''
+
+[jobs.apple]
+runs-on = "xcode-27"
+rust = true
+run = '''
+examples/probe/apple/test.sh 2>&1 | tee "$RUNNER_TEMP/swift.txt"
+grep -q 'Test run with [1-9]' "$RUNNER_TEMP/swift.txt"
 '''
