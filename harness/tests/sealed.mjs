@@ -119,6 +119,7 @@ export function sealedRunTests(host) {
     await Promise.all(ids.map(id => model.arrived(HELD + id)));
     await start(writer, 'meanwhile');
     for (const id of ids) assert.equal((await view(writer, id)).run.status, 'Running');
+    assert.equal((await act(writer, ids[0], 'step', 0)).status, 409);
     for (const id of ids) model.answer(HELD + id, 'answer ' + id);
     for (const [index, step] of (await Promise.all(steps)).entries()) {
       assert.equal(step.value.run.status.Completed, 'answer ' + ids[index]);

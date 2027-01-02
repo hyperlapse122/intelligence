@@ -89,8 +89,9 @@ export function runtimeTests(host) {
     await host.db.prepare("UPDATE memory SET indexed=0,value='current' WHERE tenant='alpha_home' AND key='memo'").run();
     await host.db.prepare("UPDATE memory SET indexed=1 WHERE tenant='beta_home'").run();
     await host.db.prepare("INSERT INTO memory(tenant,key,value,indexed) VALUES('removed_home','memo','old',0)").run();
-    const publicCall=await host.send("/index-repair",{method:"POST"});
-    assert.equal(publicCall.status,401);
+    for (const path of ["/index-repair","/expire"]) {
+      assert.equal((await host.send(path,{method:"POST"})).status,401);
+    }
     const repair=await host.harness.scheduled({scheduledTime:new Date(),cron:"* * * * *"});
     assert.equal(repair.outcome,"ok");
     assert.equal((await host.db.prepare("SELECT indexed FROM memory WHERE tenant='removed_home'").first()).indexed,0);
