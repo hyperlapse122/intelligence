@@ -15,6 +15,7 @@ pub fn cases() -> Vec<Case> {
         case!(a_code_works_once, without "version"),
         case!(time_that_runs_out_during_a_request_counts, without "before"),
         case!(a_lost_reply_uses_up_no_code),
+        case!(a_code_counts_without_a_reported_loss),
     ]
 }
 const LOCKED: Error = Error::Forbidden("approval");
@@ -358,4 +359,45 @@ async fn a_lost_reply_uses_up_no_code(w: &World<'_>) -> Check {
         lab.sign_in(&name, code).await?;
     }
     Ok("6 commits, 3 ways".into())
+}
+
+/// A laptop with an open session is gone, and nobody reported it.
+async fn a_code_counts_without_a_reported_loss(w: &World<'_>) -> Check {
+    let lab = Lab::new(w, Deployment::Personal).await?;
+    let (host, laptop) = (lab.host(), lab.sign_in("root", None).await?);
+    let root = lab.visit(&laptop).await?;
+    let code = lab.identity.recovery_code(&host, &root, None).await?;
+    let code = Some(code.expose());
+    for wrong in ["", "wrong", "0000-0000-0000-0000-0000-0000"] {
+        let session = lab.sign_in("root", Some(wrong)).await.map(drop);
+        refused("a session with a wrong code", session, &LOCKED)?;
+        let device = lab.register("root", Some(wrong)).await.map(drop);
+        refused("a device with a wrong code", device, &LOCKED)?;
+    }
+    let device = lab.register("root", code).await.map(drop);
+    refused("a device with the recovery code", device, &LOCKED)?;
+    lab.visit(&laptop).await?;
+
+    let back = lab.sign_in("root", code).await?;
+    refused(
+        "the laptop",
+        lab.visit(&laptop).await.map(drop),
+        &Error::SignIn("session"),
+    )?;
+    let root = lab.visit(&back).await?;
+    let again = lab.sign_in("root", code).await.map(drop);
+    refused("the recovery code again", again, &LOCKED)?;
+    // The issuer alone is still enough, because nothing was reported.
+    lab.sign_in("root", None).await?;
+    lab.identity.recovery_code(&host, &root, None).await?;
+
+    let lab = Lab::new(w, Deployment::Company).await?;
+    let (host, root) = (lab.host(), lab.root().await?);
+    let code = lab.identity.approve(&host, &root).await?;
+    let wrong = lab.sign_in("root", Some("wrong")).await.map(drop);
+    refused("a wrong code in the company", wrong, &LOCKED)?;
+    lab.register("root", Some(code.expose())).await?;
+    let again = lab.register("root", Some(code.expose())).await.map(drop);
+    refused("the approval again", again, &LOCKED)?;
+    Ok(String::new())
 }

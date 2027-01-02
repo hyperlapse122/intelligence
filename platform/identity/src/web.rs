@@ -68,7 +68,8 @@ impl Identity {
     }
 
     /// Personal deployment: a browser that Access let in gets a session. `address` is the network
-    /// address of the visitor, `code` an approval or the recovery code after a device was lost.
+    /// address of the visitor, `code` an approval or the recovery code. Without a lost device it
+    /// needs none, but one that is given must be right and is used up.
     pub async fn open_session(
         &self,
         host: &Host<'_>,

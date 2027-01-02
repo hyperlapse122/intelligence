@@ -405,8 +405,9 @@ pub(crate) enum For {
 }
 /// Lets the issuer alone in, unless a device was lost. Then it takes a code: a live approval or, for
 /// a web session, the recovery code, which also ends every other session. A device cannot take it:
-/// it could not approve a session afterwards, and the person would be locked out. `live` has the
-/// row while its approval lasts.
+/// it could not approve a session afterwards, and the person would be locked out. A code that is
+/// given always counts: somebody who uses one without a reported loss expects the same of it.
+/// `live` has the row while its approval lasts.
 pub(crate) fn admission(
     id: &Id,
     sign_in: &[Row],
@@ -418,9 +419,7 @@ pub(crate) fn admission(
     let (key, version, mut epoch) = (sign_in_key(id), row.version()?, row.int("epoch")?);
     let mut guards = vec![Guard::Version(key.clone(), version)];
     let mut change = Row::new();
-    let guarded = row.int("guarded")? == 1;
-    if guarded {
-        let code = code.ok_or(Error::Forbidden("approval"))?;
+    if let Some(code) = code {
         let is = |column| row.text(column).is_ok_and(|digest| digest == code);
         if is("approval") && !live.is_empty() {
             guards.push(Guard::Before(key.clone(), "approval_until"));
@@ -434,11 +433,13 @@ pub(crate) fn admission(
         } else {
             return Err(Error::Forbidden("approval"));
         }
+    } else if row.int("guarded")? == 1 {
+        return Err(Error::Forbidden("approval"));
     }
     Ok(Admission {
         epoch,
         guards,
         update: Op::Update(key, version, change),
-        used: guarded,
+        used: code.is_some(),
     })
 }

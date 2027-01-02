@@ -61,7 +61,7 @@ fn id_of(row: &Row) -> Result<Id, Error> {
 
 impl Identity {
     /// Registers a device of a person who signed in at the issuer. `code` is an approval, which a
-    /// registration needs after a device was lost.
+    /// registration needs after a device was lost. One that is given must be right and is used up.
     pub async fn register_device(
         &self,
         host: &Host<'_>,
