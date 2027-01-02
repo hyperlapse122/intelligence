@@ -120,6 +120,8 @@ class LimitsTests(unittest.TestCase):
     def test_lower_budget_caps_studio_event_count_and_read_steps(self):
         app = Mock(person="ada", zone="Asia/Seoul")
         app.config = {
+            "person": "ada",
+            "teams": {"lab": {"members": ["ada"]}},
             "limits": {"events": 3, "budget": 2},
             "targets": {"home": {"owner": "person:ada", "calendar_id": "primary"}},
         }
