@@ -1,6 +1,6 @@
 /target/
 /harness/target/
-/node_modules/
+node_modules/
 __pycache__/
 .ruff_cache/
 .venv/

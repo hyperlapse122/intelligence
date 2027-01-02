@@ -1,0 +1,95 @@
+id = "orbit"
+# Files that other tools start from. CI fails when one is missing.
+entrypoints = [
+  "android/build.gradle.kts",
+  "android/gradlew",
+  "android/settings.gradle.kts",
+  "android/src/main/AndroidManifest.xml",
+  "apple/IntelligenceApple/Package.swift",
+  "apple/Orbit/App.swift",
+  "apple/Widget/OrbitWidget.swift",
+  "apple/project.yml",
+  "apple/verify.sh",
+  "dotnet/Intelligence.Mip/Intelligence.Mip.csproj",
+  "dotnet/Intelligence.sln",
+  "legacy/crates/intelligence-life-host/Cargo.toml",
+  "legacy/deploy/install.sh",
+  "legacy/pyproject.toml",
+  "legacy/uv.lock",
+  "legacy/workspace.py",
+]
+
+# The crates of this repository that each crate may use.
+[crates]
+intelligence = ["intelligence-core"]
+intelligence-life-host = ["intelligence"]
+
+# CI runs each job with bash in a checkout that holds only what this app may use.
+# `rust = true` adds the compiler cache and refuses a lockfile that would change.
+[jobs.rust]
+runs-on = "ubuntu-24.04"
+rust = true
+run = '''
+for script in apps/orbit/legacy/workspace/*.js; do node --check "$script"; done
+node --test apps/orbit/legacy/tests/test-*.mjs
+cargo fmt --all -- --check
+python3 -m venv "$RUNNER_TEMP/source-env"
+"$RUNNER_TEMP/source-env/bin/python" -m pip install -r apps/orbit/legacy/requirements.txt
+export PATH="$RUNNER_TEMP/source-env/bin:$(pg_config --bindir):$PATH"
+cargo build --locked -p intelligence-life-host
+export LIFE_HOST="${CARGO_TARGET_DIR:-$PWD/target}/debug/life_host"
+db="$(mktemp -d)"
+initdb -D "$db/data" -A trust -U postgres
+pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
+trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
+export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
+python3 -B -m unittest discover -s apps/orbit/legacy
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --all-features --locked
+rustup target add wasm32-unknown-unknown
+cargo clippy --locked --target wasm32-unknown-unknown -p intelligence -- -D warnings
+'''
+
+[jobs.installer]
+runs-on = "ubuntu-24.04"
+rust = true
+run = '''
+apps/orbit/legacy/deploy/install.sh "$RUNNER_TEMP/orbit"
+export PATH="$(pg_config --bindir):$PATH"
+db="$(mktemp -d)"
+initdb -D "$db/data" -A trust -U postgres
+pg_ctl -D "$db/data" -o "-h '' -k $db -p 55239" -l "$db/log" -w start
+trap 'pg_ctl -D "$db/data" -m fast -w stop' EXIT
+export TEST_POSTGRES_DSN="host=$db port=55239 user=postgres dbname=postgres"
+"$RUNNER_TEMP/orbit/venv/bin/python" -B "$RUNNER_TEMP/orbit/deploy/sources/smoke.py"
+'''
+
+[jobs.mip]
+runs-on = "ubuntu-24.04"
+run = '''
+dotnet build apps/orbit/dotnet/Intelligence.sln -c Release --artifacts-path "$RUNNER_TEMP/mip" -p:EnableSourceControlManagerQueries=false
+'''
+
+[jobs.apple]
+runs-on = "xcode-27"
+run = '''
+python3 -B -m unittest discover -s apps/orbit/apple -p test_apple_destination.py
+cd apps/orbit/apple/IntelligenceApple
+selected="$(mktemp)"
+python3 ../apple_destination.py "$selected"
+. "$selected"
+xcodebuild test -scheme IntelligenceApple -sdk iphonesimulator -destination "platform=iOS Simulator,id=$APPLE_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/apple"
+cd ..
+bash ./verify.sh
+'''
+
+[jobs.android]
+runs-on = "ubuntu-24.04"
+run = '''
+cd apps/orbit/android
+export JAVA_HOME="$JAVA_HOME_21_X64"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+'''

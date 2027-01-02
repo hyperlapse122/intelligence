@@ -1,5 +1,6 @@
 [workspace]
-members = ["apps/orbit/legacy/crates/*", "tools/*"]
+# One pattern for every app, because Cargo refuses a pattern without a match.
+members = ["apps/**/crates/*"]
 exclude = ["harness"]
 resolver = "3"
 

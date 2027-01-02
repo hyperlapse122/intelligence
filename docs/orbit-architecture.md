@@ -12,8 +12,8 @@ and which pull requests bring it.
 | [Apple apps](../apps/orbit/apple/README.md) | SwiftUI clients, encrypted drafts and background refresh | `bash apps/orbit/apple/verify.sh` on macOS with XcodeGen |
 | [IntelligenceApple](../apps/orbit/apple/IntelligenceApple/README.md) | Swift package for selected calendars, reminders, shared text and snapshot delivery | Run package tests on an iOS simulator and the [SwiftUI fixture](../apps/orbit/apple/ios-eventkit/Host.swift) on a separate simulator with access |
 | [Intelligence.sln](../apps/orbit/dotnet/README.md) | .NET 8 MIP File SDK wrapper and independent OAuth probe | `dotnet build apps/orbit/dotnet/Intelligence.sln -c Release` |
-| [Orbit installer](../apps/orbit/legacy/deploy/installation.md) | Installation script and service units | `python3 scripts/check-layout.py` and the isolated installation smoke test |
-| [Native service and job images](../harness/deploy/README.md) | Images, manifests and operator instructions | `python3 scripts/check-layout.py`, then `bash harness/tests/test-native.sh` and `bash harness/tests/test-distributed.sh` |
+| [Orbit installer](../apps/orbit/legacy/deploy/installation.md) | Installation script and service units | `python3 tools/repo-check check paths` and the isolated installation smoke test |
+| [Native service and job images](../harness/deploy/README.md) | Images, manifests and operator instructions | `python3 tools/repo-check check paths`, then `bash harness/tests/test-native.sh` and `bash harness/tests/test-distributed.sh` |
 
 For full Python integration tests set LIFE_HOST to the absolute path of the compiled life_host binary and TEST_POSTGRES_DSN to a disposable PostgreSQL database with schema creation privileges. The install script still produces `bin/life_host` and `deploy/sources` inside the installation prefix. This keeps existing service commands working. The repository stores the application under apps/orbit/legacy. Regenerate the pinned pip input from the project lock after changing dependencies.
 

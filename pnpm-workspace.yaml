@@ -1,5 +1,9 @@
 packages:
   - harness/cloud
+  - tools/repo-check
+  - apps/*/web
+  - apps/*/desktop
+  - apps/*/packages/*
 overrides:
   ws: 8.23.4
 allowBuilds:

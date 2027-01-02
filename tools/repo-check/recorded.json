@@ -1,0 +1,659 @@
+{
+ "apps/one/apple/One.xcodeproj/project.pbxproj": {
+  "archiveVersion": "1",
+  "classes": {},
+  "objectVersion": "77",
+  "objects": {
+   "0D40CB1C2683D30126F7244D": {
+    "buildSettings": {
+     "ALWAYS_SEARCH_USER_PATHS": "NO",
+     "CLANG_ANALYZER_NONNULL": "YES",
+     "CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION": "YES_AGGRESSIVE",
+     "CLANG_CXX_LANGUAGE_STANDARD": "gnu++14",
+     "CLANG_CXX_LIBRARY": "libc++",
+     "CLANG_ENABLE_MODULES": "YES",
+     "CLANG_ENABLE_OBJC_ARC": "YES",
+     "CLANG_ENABLE_OBJC_WEAK": "YES",
+     "CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING": "YES",
+     "CLANG_WARN_BOOL_CONVERSION": "YES",
+     "CLANG_WARN_COMMA": "YES",
+     "CLANG_WARN_CONSTANT_CONVERSION": "YES",
+     "CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS": "YES",
+     "CLANG_WARN_DIRECT_OBJC_ISA_USAGE": "YES_ERROR",
+     "CLANG_WARN_DOCUMENTATION_COMMENTS": "YES",
+     "CLANG_WARN_EMPTY_BODY": "YES",
+     "CLANG_WARN_ENUM_CONVERSION": "YES",
+     "CLANG_WARN_INFINITE_RECURSION": "YES",
+     "CLANG_WARN_INT_CONVERSION": "YES",
+     "CLANG_WARN_NON_LITERAL_NULL_CONVERSION": "YES",
+     "CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF": "YES",
+     "CLANG_WARN_OBJC_LITERAL_CONVERSION": "YES",
+     "CLANG_WARN_OBJC_ROOT_CLASS": "YES_ERROR",
+     "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "YES",
+     "CLANG_WARN_RANGE_LOOP_ANALYSIS": "YES",
+     "CLANG_WARN_STRICT_PROTOTYPES": "YES",
+     "CLANG_WARN_SUSPICIOUS_MOVE": "YES",
+     "CLANG_WARN_UNGUARDED_AVAILABILITY": "YES_AGGRESSIVE",
+     "CLANG_WARN_UNREACHABLE_CODE": "YES",
+     "CLANG_WARN__DUPLICATE_METHOD_MATCH": "YES",
+     "COPY_PHASE_STRIP": "NO",
+     "DEBUG_INFORMATION_FORMAT": "dwarf",
+     "ENABLE_STRICT_OBJC_MSGSEND": "YES",
+     "ENABLE_TESTABILITY": "YES",
+     "GCC_C_LANGUAGE_STANDARD": "gnu11",
+     "GCC_DYNAMIC_NO_PIC": "NO",
+     "GCC_NO_COMMON_BLOCKS": "YES",
+     "GCC_OPTIMIZATION_LEVEL": "0",
+     "GCC_PREPROCESSOR_DEFINITIONS": [
+      "$(inherited)",
+      "DEBUG=1"
+     ],
+     "GCC_WARN_64_TO_32_BIT_CONVERSION": "YES",
+     "GCC_WARN_ABOUT_RETURN_TYPE": "YES_ERROR",
+     "GCC_WARN_UNDECLARED_SELECTOR": "YES",
+     "GCC_WARN_UNINITIALIZED_AUTOS": "YES_AGGRESSIVE",
+     "GCC_WARN_UNUSED_FUNCTION": "YES",
+     "GCC_WARN_UNUSED_VARIABLE": "YES",
+     "MTL_ENABLE_DEBUG_INFO": "INCLUDE_SOURCE",
+     "MTL_FAST_MATH": "YES",
+     "ONLY_ACTIVE_ARCH": "YES",
+     "PRODUCT_NAME": "$(TARGET_NAME)",
+     "SDKROOT": "macosx",
+     "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG",
+     "SWIFT_OPTIMIZATION_LEVEL": "-Onone",
+     "SWIFT_VERSION": "5.0"
+    },
+    "isa": "XCBuildConfiguration",
+    "name": "Debug"
+   },
+   "1302C2E1DCB22970D1442E71": {
+    "isa": "XCLocalSwiftPackageReference",
+    "relativePath": "../../two/kit"
+   },
+   "22FFF29E8F40405996EF1A19": {
+    "buildSettings": {
+     "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+     "COMBINE_HIDPI_IMAGES": "YES",
+     "LD_RUNPATH_SEARCH_PATHS": [
+      "$(inherited)",
+      "@executable_path/../Frameworks"
+     ],
+     "SDKROOT": "macosx",
+     "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/../../two/Bridge.h"
+    },
+    "isa": "XCBuildConfiguration",
+    "name": "Debug"
+   },
+   "3E4877C14E60FEE4264B878F": {
+    "buildConfigurations": [
+     "22FFF29E8F40405996EF1A19",
+     "BAAD5EAC654589DF04B68745"
+    ],
+    "defaultConfigurationIsVisible": "0",
+    "defaultConfigurationName": "Debug",
+    "isa": "XCConfigurationList"
+   },
+   "40656BC0B569AC1B99A0C7F3": {
+    "children": [
+     "C20AB175454CA2D7CFC87079"
+    ],
+    "isa": "PBXGroup",
+    "name": "Packages",
+    "sourceTree": "<group>"
+   },
+   "47C3E376AB61C9E59CE399AF": {
+    "buildActionMask": "2147483647",
+    "files": [
+     "C18372F93C1A4A5635E2EE84"
+    ],
+    "isa": "PBXFrameworksBuildPhase",
+    "runOnlyForDeploymentPostprocessing": "0"
+   },
+   "50091C923FDB2EC458E7C045": {
+    "explicitFileType": "wrapper.application",
+    "includeInIndex": "0",
+    "isa": "PBXFileReference",
+    "path": "One.app",
+    "sourceTree": "BUILT_PRODUCTS_DIR"
+   },
+   "5017352404C901A97CB6A4C1": {
+    "fileRef": "FC19C010F410ADDF8556A1B2",
+    "isa": "PBXBuildFile"
+   },
+   "5C011A8CA2D706823B02179F": {
+    "children": [
+     "7248D68997B40D46FCD86E71",
+     "40656BC0B569AC1B99A0C7F3",
+     "E394908A66B29A99C52AA1F2",
+     "8EC650B74198568B9ECDA582"
+    ],
+    "isa": "PBXGroup",
+    "sourceTree": "<group>"
+   },
+   "6B220B998134D969EC992E1C": {
+    "buildConfigurationList": "3E4877C14E60FEE4264B878F",
+    "buildPhases": [
+     "903B6B0C11A5BD104EE62C37",
+     "47C3E376AB61C9E59CE399AF",
+     "8925B2FA4E3F72DDE62F475C"
+    ],
+    "buildRules": [],
+    "dependencies": [],
+    "isa": "PBXNativeTarget",
+    "name": "One",
+    "packageProductDependencies": [
+     "BC918C8316A9CC7F582D4126"
+    ],
+    "productName": "One",
+    "productReference": "50091C923FDB2EC458E7C045",
+    "productType": "com.apple.product-type.application"
+   },
+   "7248D68997B40D46FCD86E71": {
+    "children": [
+     "9DDCDBF3CEAB523AB804E7FE"
+    ],
+    "isa": "PBXGroup",
+    "path": "App",
+    "sourceTree": "<group>"
+   },
+   "8925B2FA4E3F72DDE62F475C": {
+    "buildActionMask": "2147483647",
+    "files": [],
+    "inputFileListPaths": [],
+    "inputPaths": [],
+    "isa": "PBXShellScriptBuildPhase",
+    "name": "Copy",
+    "outputFileListPaths": [],
+    "outputPaths": [],
+    "runOnlyForDeploymentPostprocessing": "0",
+    "shellPath": "/bin/sh",
+    "shellScript": "cp $SRCROOT/../../../harness/crates/core/kit/Package.swift ."
+   },
+   "8EC650B74198568B9ECDA582": {
+    "children": [
+     "50091C923FDB2EC458E7C045"
+    ],
+    "isa": "PBXGroup",
+    "name": "Products",
+    "sourceTree": "<group>"
+   },
+   "903B6B0C11A5BD104EE62C37": {
+    "buildActionMask": "2147483647",
+    "files": [
+     "E2150EF0CBC5946880647056",
+     "5017352404C901A97CB6A4C1"
+    ],
+    "isa": "PBXSourcesBuildPhase",
+    "runOnlyForDeploymentPostprocessing": "0"
+   },
+   "92BDC51FFFD3F216A4367AC0": {
+    "attributes": {
+     "BuildIndependentTargetsInParallel": "YES",
+     "LastUpgradeCheck": "1600",
+     "TargetAttributes": {}
+    },
+    "buildConfigurationList": "DDA39AAA93E64FD727B5A6B9",
+    "developmentRegion": "en",
+    "hasScannedForEncodings": "0",
+    "isa": "PBXProject",
+    "knownRegions": [
+     "Base",
+     "en"
+    ],
+    "mainGroup": "5C011A8CA2D706823B02179F",
+    "minimizedProjectReferenceProxies": "1",
+    "packageReferences": [
+     "1302C2E1DCB22970D1442E71"
+    ],
+    "preferredProjectObjectVersion": "77",
+    "productRefGroup": "8EC650B74198568B9ECDA582",
+    "projectDirPath": "",
+    "projectRoot": "",
+    "targets": [
+     "6B220B998134D969EC992E1C"
+    ]
+   },
+   "9DDCDBF3CEAB523AB804E7FE": {
+    "isa": "PBXFileReference",
+    "lastKnownFileType": "sourcecode.swift",
+    "path": "a.swift",
+    "sourceTree": "<group>"
+   },
+   "BAAD5EAC654589DF04B68745": {
+    "buildSettings": {
+     "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+     "COMBINE_HIDPI_IMAGES": "YES",
+     "LD_RUNPATH_SEARCH_PATHS": [
+      "$(inherited)",
+      "@executable_path/../Frameworks"
+     ],
+     "SDKROOT": "macosx",
+     "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/../../two/Bridge.h"
+    },
+    "isa": "XCBuildConfiguration",
+    "name": "Release"
+   },
+   "BC918C8316A9CC7F582D4126": {
+    "isa": "XCSwiftPackageProductDependency",
+    "productName": "apps_two"
+   },
+   "C18372F93C1A4A5635E2EE84": {
+    "isa": "PBXBuildFile",
+    "productRef": "BC918C8316A9CC7F582D4126"
+   },
+   "C20AB175454CA2D7CFC87079": {
+    "isa": "PBXFileReference",
+    "lastKnownFileType": "folder",
+    "name": "kit",
+    "path": "../../two/kit",
+    "sourceTree": "SOURCE_ROOT"
+   },
+   "DDA39AAA93E64FD727B5A6B9": {
+    "buildConfigurations": [
+     "0D40CB1C2683D30126F7244D",
+     "FBDEADA5F89B0A89E234E8F2"
+    ],
+    "defaultConfigurationIsVisible": "0",
+    "defaultConfigurationName": "Debug",
+    "isa": "XCConfigurationList"
+   },
+   "E2150EF0CBC5946880647056": {
+    "fileRef": "9DDCDBF3CEAB523AB804E7FE",
+    "isa": "PBXBuildFile"
+   },
+   "E394908A66B29A99C52AA1F2": {
+    "children": [
+     "FC19C010F410ADDF8556A1B2"
+    ],
+    "isa": "PBXGroup",
+    "name": "Shared",
+    "path": "../../two/Shared",
+    "sourceTree": "<group>"
+   },
+   "FBDEADA5F89B0A89E234E8F2": {
+    "buildSettings": {
+     "ALWAYS_SEARCH_USER_PATHS": "NO",
+     "CLANG_ANALYZER_NONNULL": "YES",
+     "CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION": "YES_AGGRESSIVE",
+     "CLANG_CXX_LANGUAGE_STANDARD": "gnu++14",
+     "CLANG_CXX_LIBRARY": "libc++",
+     "CLANG_ENABLE_MODULES": "YES",
+     "CLANG_ENABLE_OBJC_ARC": "YES",
+     "CLANG_ENABLE_OBJC_WEAK": "YES",
+     "CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING": "YES",
+     "CLANG_WARN_BOOL_CONVERSION": "YES",
+     "CLANG_WARN_COMMA": "YES",
+     "CLANG_WARN_CONSTANT_CONVERSION": "YES",
+     "CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS": "YES",
+     "CLANG_WARN_DIRECT_OBJC_ISA_USAGE": "YES_ERROR",
+     "CLANG_WARN_DOCUMENTATION_COMMENTS": "YES",
+     "CLANG_WARN_EMPTY_BODY": "YES",
+     "CLANG_WARN_ENUM_CONVERSION": "YES",
+     "CLANG_WARN_INFINITE_RECURSION": "YES",
+     "CLANG_WARN_INT_CONVERSION": "YES",
+     "CLANG_WARN_NON_LITERAL_NULL_CONVERSION": "YES",
+     "CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF": "YES",
+     "CLANG_WARN_OBJC_LITERAL_CONVERSION": "YES",
+     "CLANG_WARN_OBJC_ROOT_CLASS": "YES_ERROR",
+     "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "YES",
+     "CLANG_WARN_RANGE_LOOP_ANALYSIS": "YES",
+     "CLANG_WARN_STRICT_PROTOTYPES": "YES",
+     "CLANG_WARN_SUSPICIOUS_MOVE": "YES",
+     "CLANG_WARN_UNGUARDED_AVAILABILITY": "YES_AGGRESSIVE",
+     "CLANG_WARN_UNREACHABLE_CODE": "YES",
+     "CLANG_WARN__DUPLICATE_METHOD_MATCH": "YES",
+     "COPY_PHASE_STRIP": "NO",
+     "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
+     "ENABLE_NS_ASSERTIONS": "NO",
+     "ENABLE_STRICT_OBJC_MSGSEND": "YES",
+     "GCC_C_LANGUAGE_STANDARD": "gnu11",
+     "GCC_NO_COMMON_BLOCKS": "YES",
+     "GCC_WARN_64_TO_32_BIT_CONVERSION": "YES",
+     "GCC_WARN_ABOUT_RETURN_TYPE": "YES_ERROR",
+     "GCC_WARN_UNDECLARED_SELECTOR": "YES",
+     "GCC_WARN_UNINITIALIZED_AUTOS": "YES_AGGRESSIVE",
+     "GCC_WARN_UNUSED_FUNCTION": "YES",
+     "GCC_WARN_UNUSED_VARIABLE": "YES",
+     "MTL_ENABLE_DEBUG_INFO": "NO",
+     "MTL_FAST_MATH": "YES",
+     "PRODUCT_NAME": "$(TARGET_NAME)",
+     "SDKROOT": "macosx",
+     "SWIFT_COMPILATION_MODE": "wholemodule",
+     "SWIFT_OPTIMIZATION_LEVEL": "-O",
+     "SWIFT_VERSION": "5.0"
+    },
+    "isa": "XCBuildConfiguration",
+    "name": "Release"
+   },
+   "FC19C010F410ADDF8556A1B2": {
+    "isa": "PBXFileReference",
+    "lastKnownFileType": "sourcecode.swift",
+    "path": "b.swift",
+    "sourceTree": "<group>"
+   }
+  },
+  "rootObject": "92BDC51FFFD3F216A4367AC0"
+ },
+ "apps/one/kit": {
+  "cLanguageStandard": null,
+  "cxxLanguageStandard": null,
+  "defaultLocalization": null,
+  "dependencies": [
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/apps/two/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/examples/probe/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/harness/crates/core/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/platform/store/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/harness/client/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "name": "apps_one",
+  "packageKind": {
+   "root": [
+    "/repo/apps/one/kit"
+   ]
+  },
+  "pkgConfig": null,
+  "platforms": [],
+  "products": [],
+  "providers": null,
+  "swiftLanguageVersions": null,
+  "targets": [
+   {
+    "dependencies": [],
+    "exclude": [],
+    "name": "apps_one",
+    "packageAccess": true,
+    "resources": [],
+    "settings": [],
+    "type": "regular"
+   }
+  ],
+  "toolsVersion": {
+   "_version": "6.0.0"
+  },
+  "traits": []
+ },
+ "apps/two/kit": {
+  "cLanguageStandard": null,
+  "cxxLanguageStandard": null,
+  "defaultLocalization": null,
+  "dependencies": [],
+  "name": "apps_two",
+  "packageKind": {
+   "root": [
+    "/repo/apps/two/kit"
+   ]
+  },
+  "pkgConfig": null,
+  "platforms": [],
+  "products": [],
+  "providers": null,
+  "swiftLanguageVersions": null,
+  "targets": [
+   {
+    "dependencies": [],
+    "exclude": [],
+    "name": "apps_two",
+    "packageAccess": true,
+    "resources": [],
+    "settings": [],
+    "type": "regular"
+   }
+  ],
+  "toolsVersion": {
+   "_version": "6.0.0"
+  },
+  "traits": []
+ },
+ "examples/probe/kit": {
+  "cLanguageStandard": null,
+  "cxxLanguageStandard": null,
+  "defaultLocalization": null,
+  "dependencies": [
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/platform/store/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "name": "examples_probe",
+  "packageKind": {
+   "root": [
+    "/repo/examples/probe/kit"
+   ]
+  },
+  "pkgConfig": null,
+  "platforms": [],
+  "products": [],
+  "providers": null,
+  "swiftLanguageVersions": null,
+  "targets": [
+   {
+    "dependencies": [],
+    "exclude": [],
+    "name": "examples_probe",
+    "packageAccess": true,
+    "resources": [],
+    "settings": [],
+    "type": "regular"
+   }
+  ],
+  "toolsVersion": {
+   "_version": "6.0.0"
+  },
+  "traits": []
+ },
+ "harness/client/kit": {
+  "cLanguageStandard": null,
+  "cxxLanguageStandard": null,
+  "defaultLocalization": null,
+  "dependencies": [],
+  "name": "harness_client",
+  "packageKind": {
+   "root": [
+    "/repo/harness/client/kit"
+   ]
+  },
+  "pkgConfig": null,
+  "platforms": [],
+  "products": [],
+  "providers": null,
+  "swiftLanguageVersions": null,
+  "targets": [
+   {
+    "dependencies": [],
+    "exclude": [],
+    "name": "harness_client",
+    "packageAccess": true,
+    "resources": [],
+    "settings": [],
+    "type": "regular"
+   }
+  ],
+  "toolsVersion": {
+   "_version": "6.0.0"
+  },
+  "traits": []
+ },
+ "harness/crates/core/kit": {
+  "cLanguageStandard": null,
+  "cxxLanguageStandard": null,
+  "defaultLocalization": null,
+  "dependencies": [
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/apps/one/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/platform/store/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "name": "harness_crates_core",
+  "packageKind": {
+   "root": [
+    "/repo/harness/crates/core/kit"
+   ]
+  },
+  "pkgConfig": null,
+  "platforms": [],
+  "products": [],
+  "providers": null,
+  "swiftLanguageVersions": null,
+  "targets": [
+   {
+    "dependencies": [],
+    "exclude": [],
+    "name": "harness_crates_core",
+    "packageAccess": true,
+    "resources": [],
+    "settings": [],
+    "type": "regular"
+   }
+  ],
+  "toolsVersion": {
+   "_version": "6.0.0"
+  },
+  "traits": []
+ },
+ "platform/store/kit": {
+  "cLanguageStandard": null,
+  "cxxLanguageStandard": null,
+  "defaultLocalization": null,
+  "dependencies": [
+   {
+    "fileSystem": [
+     {
+      "identity": "kit",
+      "path": "/repo/apps/one/kit",
+      "productFilter": null,
+      "traits": [
+       {
+        "name": "default"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "name": "platform_store",
+  "packageKind": {
+   "root": [
+    "/repo/platform/store/kit"
+   ]
+  },
+  "pkgConfig": null,
+  "platforms": [],
+  "products": [],
+  "providers": null,
+  "swiftLanguageVersions": null,
+  "targets": [
+   {
+    "dependencies": [],
+    "exclude": [],
+    "name": "platform_store",
+    "packageAccess": true,
+    "resources": [],
+    "settings": [],
+    "type": "regular"
+   }
+  ],
+  "toolsVersion": {
+   "_version": "6.0.0"
+  },
+  "traits": []
+ }
+}

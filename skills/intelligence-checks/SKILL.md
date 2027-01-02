@@ -8,8 +8,11 @@ From the repository root, map every changed path to its owner in
 
 - For moved files, build files, CI workflows, Markdown links or changes under
   `harness/deploy/` or `apps/orbit/legacy/deploy/`, run
-  `python3 scripts/check-layout.py`. It reads tracked files, so `git add` new
+  `python3 tools/repo-check check paths`. It reads tracked files, so `git add` new
   files first.
+- For a new dependency, import, included file or symbolic link between folders,
+  run `python3 tools/repo-check check`. It needs Node.js, Java 21, the .NET SDK and
+  `pnpm install`. On a Mac, also run `python3 tools/repo-check check swift`.
 - For a behavior listed in `apps/orbit/tests/behaviors.tsv`, run
   `python3 scripts/check_ledger.py --base origin/main`.
 - For Rust, read the affected Cargo.toml and run `cargo test --locked -p <package>`.
