@@ -200,6 +200,80 @@ class PersonalInsightsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview(a, a)
 
+    def test_manual_noop_keeps_other_device_preview_current(self):
+        row = self.save(
+            "health", "a", date="2027-01-02", metric="weight", unit="kg", value=60.0
+        )
+        preview = self.call("preview_health", records=[dict(row, value=61)])
+        browser = dict(row, value=60)
+        self.call("save", record=browser, expected=browser, generation=0)
+        result = self.call(
+            "import_health", records=preview["items"], version=preview["version"]
+        )
+        self.assertEqual(result["items"], preview["items"])
+
+    def test_integral_noop_preserves_preview_after_browser_round_trip(self):
+        self.save(
+            "health", "a", date="2027-01-02", metric="weight", unit="kg", value=60.0
+        )
+        text = "id,date,metric,unit,value\na,2027-01-02,weight,kg,60.0\n"
+        preview = self.call("preview_health", text=text)
+        records = [dict(preview["items"][0], value=60)]
+        for _ in range(2):
+            self.call("import_health", records=records, version=preview["version"])
+        self.assertEqual(self.call("preview_health", text=text), preview)
+
+    def test_initial_import_replay_after_receipt_upgrade(self):
+        item = {
+            "id": "old",
+            "kind": "health",
+            "metric": "weight",
+            "value": 61,
+            "unit": "kg",
+            "date": "2027-01-01",
+        }
+        preview = self.call("preview_health", records=[item])
+        args = {"records": preview["items"], "version": preview["version"]}
+        expected = self.call("import_health", **args)
+        with self.app.edit("test") as state:
+            del state["health_import_receipts"]
+        self.assertEqual(self.call("import_health", **args), expected)
+        with self.assertRaises(FileExistsError):
+            self.call("import_health", records=[item], version="a" * 64)
+        with self.app.edit("test") as state:
+            self.assertNotIn("health_import_receipts", state)
+
+    def test_overlapping_import_preserves_accepted_batch_receipt(self):
+        a = dict(
+            kind="health",
+            id="a",
+            date="2027-01-02",
+            metric="Weight",
+            unit="kg",
+            value=60,
+        )
+        b = dict(a, id="b", value=61)
+        c = dict(a, id="c", value=62)
+
+        def confirm(preview):
+            return self.call(
+                "import_health", records=preview["items"], version=preview["version"]
+            )
+
+        original = self.call("preview_health", records=[a, b])
+        saved = confirm(original)
+        for batch in ([a], [a, b], [a, c]):
+            overlap = self.call("preview_health", records=batch)
+            self.assertEqual(confirm(overlap)["items"], batch)
+            self.assertEqual(confirm(original), saved)
+            self.assertEqual(confirm(overlap)["items"], batch)
+        self.call("delete", kind="health", id="a", expected=a)
+        confirm(self.call("preview_health", records=[a]))
+        with self.assertRaises(FileExistsError):
+            confirm(original)
+        with self.assertRaises(FileExistsError):
+            confirm(overlap)
+
     def test_health_preview_binds_proposed_values(self):
         row = self.save(
             "health", "weight", date="2026-07-01", metric="Weight", value=60, unit="kg"
@@ -438,7 +512,7 @@ class PersonalInsightsTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 self.call("save", record={**original, "value": 62}, expected=expected)
         self.assertEqual(self.call("list", kind="health")["items"], [updated])
-        self.call("delete", kind="health", id="mass", expected=updated)
+        self.call("delete", kind="health", id="mass", expected=updated, generation=1)
         with self.assertRaises(FileExistsError):
             self.call("save", record=original, expected=updated)
 
@@ -449,8 +523,27 @@ class PersonalInsightsTests(unittest.TestCase):
             self.call("delete", kind="habit", id="walk", expected=first)
         self.assertEqual(self.call("list")["items"], [latest])
         self.assertTrue(
-            self.call("delete", kind="habit", id="walk", expected=latest)["deleted"]
+            self.call("delete", kind="habit", id="walk", expected=latest, generation=1)[
+                "deleted"
+            ]
         )
+
+    def test_measurement_order_preserves_fractional_seconds_across_offsets(self):
+        day = "2027-01-01"
+        for key, stamp, value in (
+            ("z", "12:00:00.1234561+09:00", 60),
+            ("a", "03:00:00.1234569Z", 61),
+        ):
+            self.save(
+                "health",
+                key,
+                date=day,
+                metric="Weight",
+                unit="kg",
+                value=value,
+                measured_at=day + "T" + stamp,
+            )
+        self.assertEqual(self.call("summary", date=day)["health"][0]["value"], 61)
 
     def test_latest_measurement_uses_time_not_resource_id(self):
         for key, time, value in [("2", "18:00:00Z", 18), ("1", "19:00:00+09:00", 10)]:
@@ -480,23 +573,35 @@ class PersonalInsightsTests(unittest.TestCase):
         }
         batch = self.call("preview_health", records=[item])
         self.call("import_health", records=[item], version=batch["version"])
+        unused = self.call("preview_health", records=[item])
         edited = self.call("save", record={**item, "value": 66}, expected=item)
         with self.assertRaises(FileExistsError):
             self.call("import_health", records=[item])
-        self.call("delete", kind="health", id=item["id"], expected=edited)
+        self.call("delete", kind="health", id=item["id"], expected=edited, generation=1)
         with self.assertRaises(FileExistsError):
             self.call("import_health", records=[item], version=batch["version"])
         self.assertEqual(self.call("list")["items"], [])
 
         restore = self.call("preview_health", records=[item])
         self.assertTrue(
-            self.call("delete", kind="health", id=item["id"], expected=edited)[
-                "deleted"
-            ]
+            self.call(
+                "delete", kind="health", id=item["id"], expected=edited, generation=1
+            )["deleted"]
         )
-        self.call("import_health", records=[item], version=restore["version"])
+        restored = self.call(
+            "import_health", records=[item], version=restore["version"]
+        )
+        for stale in (unused, batch):
+            with self.assertRaises(FileExistsError):
+                self.call("import_health", records=[item], version=stale["version"])
+        self.assertEqual(
+            self.call("import_health", records=[item], version=restore["version"]),
+            restored,
+        )
         with self.assertRaises(FileExistsError):
-            self.call("delete", kind="health", id=item["id"], expected=edited)
+            self.call(
+                "delete", kind="health", id=item["id"], expected=edited, generation=1
+            )
         self.assertEqual(self.call("list")["items"], [item])
 
     def test_reproposal_after_rejection_and_retry(self):
